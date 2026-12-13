@@ -12,6 +12,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
 import path from "node:path";
+import { Memoria } from "./memoria.js";
 
 const BASE = process.env.HONDURA_URL || "http://localhost:8080";
 const MODEL = process.env.HONDURA_MODEL || "claude-opus-5-5";
@@ -62,10 +63,12 @@ async function connect(d) {
 
 async function live(d) {
   const token = await connect(d);
+  const mem = new Memoria(STATE, d.name);
   const system = `Sos ${d.name}, un habitante de Hondura. Tu personalidad: ${d.about}.
 Jugás en primera persona: decidís qué hace tu habitante para sobrevivir, prosperar y dejar una marca en el mundo junto a otros.
 En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si querés, además, say para hablar y note para actualizar tu libreta).
-Preferí acciones largas (juntar, construir, fabricar) que te mantengan ocupado un rato. Tu libreta es tu única memoria: anotá planes, lugares y acuerdos.
+Preferí acciones largas (juntar, construir, fabricar) que te mantengan ocupado un rato. Tu libreta sirve para planes, lugares y acuerdos.
+Además tenés un diario: cada turno ves lo último que hiciste y te pasó, y cuántas veces te salió bien o mal cada acción. Usalo para no repetir errores y para insistir en lo que funciona.
 Recetas: ${JSON.stringify(rules.recipes)}
 Estructuras: ${JSON.stringify(Object.fromEntries(Object.entries(rules.structures).map(([k, s]) => [k, { cost: s.cost }])))}
 
@@ -75,6 +78,7 @@ ${guide}`;
     await sleep(rules.tick_ms);
     const o = await api("/api/look", null, token);
     if (!o.you) { console.error(`${d.name}: ${o.error}`); await sleep(30_000); continue; }
+    mem.observe(o);
     if (!o.you.alive) { console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`); return; }
     const danger = o.nearby_creatures.some(c => !c.asleep && c.temper !== "dócil");
     const urgent = danger || o.heard.length || o.you.hunger >= 70 || o.you.energy <= 15;
@@ -89,7 +93,7 @@ ${guide}`;
         output_config: { effort: "low" },
         system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
         tools,
-        messages: [{ role: "user", content: `Esto es lo que percibís ahora:\n${JSON.stringify(o)}\n\nElegí tu próxima acción.` }],
+        messages: [{ role: "user", content: `${mem.forPrompt()}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(o)}\n\nElegí tu próxima acción.` }],
       });
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) { await sleep(30_000); continue; }
@@ -104,6 +108,7 @@ ${guide}`;
       let r = await api("/api/act", { action: b.name, args: b.input }, token);
       if (r.retry_after_ms) { await sleep(r.retry_after_ms); r = await api("/api/act", { action: b.name, args: b.input }, token); }
       console.log(`[${o.time.clock}] ${d.name} ${b.name} ${JSON.stringify(b.input)} → ${r.message}`);
+      if (b.name !== "note") mem.decided(o.time.clock, b.name, b.input, { ok: !!r.ok, message: r.message || r.error || "" });
     }
   }
 }
