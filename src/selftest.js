@@ -1,6 +1,7 @@
 // Prueba rápida de las reglas sociales, sin servidor: node src/selftest.js
 import assert from "node:assert/strict";
 import { World } from "./world.js";
+import { weaponOf, shieldOf, edge, weaponHint } from "./combat.js";
 
 const w = World.create(123);
 const A = w.agents[w.join("Ama", "", { vocation: "constructor" }).id];
@@ -90,6 +91,46 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   // mundos viejos: los habitantes sin habilidades las reciben al cargar
   delete B.skills; B.stats.dug = 5; w.migrate();
   assert.equal(B.skills.excavacion.xp, 25);
+}
+
+// armas: familias, equipar, distancia, escudo
+{
+  const G = w.agents[w.join("Guri", "", { vocation: "cazador" }).id];
+  assert.ok(G.skills.punta && G.skills.escudo, "el cazador tiene talento en todas las armas");
+  assert.ok(!w.act(G, "equip", { item: "axe" }).ok, "no se equipa lo que no tenés");
+  G.inventory.axe = 1; G.inventory.war_hammer = 1; G.inventory.wood_shield = 1;
+  assert.equal(weaponOf(G), "war_hammer", "sin elegir, usa la mejor de cuerpo a cuerpo");
+  assert.equal(shieldOf(G), null, "el martillo es a dos manos: sin escudo");
+  assert.ok(w.act(G, "equip", { item: "axe" }).ok);
+  assert.equal(weaponOf(G), "axe"); assert.equal(shieldOf(G), "wood_shield");
+  // ventajas: contra un caparazón, el golpe rinde más que el filo
+  const shell = { traits: ["crab", "mediana"], def: 4 }, soft = { traits: ["bird", "mediana"], def: 0 };
+  const hit = (fam, sp) => { const e = edge(fam, sp); return (10 + e.flat - sp.def * e.defMult) * e.mult; };
+  assert.ok(hit("golpe", shell) > hit("filo", shell) * 2, "el golpe atraviesa caparazones");
+  assert.ok(hit("filo", soft) > hit("golpe", soft), "el filo corta mejor la piel blanda");
+  assert.ok(/golpe/.test(weaponHint({ ...shell, thorns: 0 })), weaponHint(shell));
+  // a distancia: tira desde lejos y gasta munición sin moverse
+  const P = w.agents[w.join("Puntería", "", { vocation: "cazador" }).id];
+  const px = s.x - 6, py = s.y + 8; place(P, px, py);
+  P.inventory.sling = 1; P.inventory.stone = 3;
+  assert.ok(w.act(P, "equip", { item: "sling" }).ok);
+  const sp = w.species.findIndex(x => x.aggro === 0) >= 0 ? w.species.findIndex(x => x.aggro === 0) : 0;
+  const cr = w.spawnCreature(sp, px + 4, py);
+  const hp0 = cr.hp;
+  assert.ok(w.act(P, "attack", { target: cr.id }).ok);
+  w.advanceTask(P);
+  assert.equal(P.x, px, "no se acercó"); assert.equal(P.inventory.stone, 2, "gastó una piedra");
+  assert.ok(cr.hp < hp0 || !w.creatures[cr.id], "le pegó");
+  assert.ok(P.skills.distancia.xp > 10, "practicó distancia");
+  delete w.creatures[cr.id];
+  // escudo: con suerte para todo el golpe
+  const rnd = Math.random; Math.random = () => 0;
+  const h0 = G.health; w.hurtAgent({ sp, hp: 10 }, G); Math.random = rnd;
+  assert.equal(G.health, h0, "el escudo paró el golpe");
+  assert.ok(G.skills.escudo.xp > 10, "practicó escudo");
+  // mundos viejos: la habilidad única de combate pasa a la familia del arma
+  G.skills.combate = { xp: 100, peak: 3, used: w.tick }; delete G.skills.filo; w.migrate();
+  assert.ok(!G.skills.combate && G.skills.filo.xp === 100, "combate pasó a filo (usa hacha)");
 }
 
 // historia

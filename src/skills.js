@@ -1,5 +1,5 @@
 // Habilidades que se ganan con la práctica: cada trabajo terminado suma experiencia en su habilidad.
-// Más nivel = más velocidad (y en la pelea, más daño). Lo que no se usa se oxida despacio.
+// Más nivel = más velocidad (y en las armas, más daño; en el escudo, más bloqueos). Lo que no se usa se oxida despacio.
 
 export const SKILLS = {
   excavacion: { desc: "sacar piedra y mineral, excavar la montaña" },
@@ -10,7 +10,11 @@ export const SKILLS = {
   cocina: { desc: "cocinar en el fogón" },
   artesania: { desc: "fabricar en el taller" },
   construccion: { desc: "construir estructuras" },
-  combate: { desc: "pelear contra criaturas" },
+  filo: { desc: "pelear con hachas" },
+  punta: { desc: "pelear con lanzas" },
+  golpe: { desc: "pelear con mazas, martillos, picos o a puño limpio" },
+  distancia: { desc: "tirar con honda o ballesta" },
+  escudo: { desc: "parar golpes con escudo" },
   exploracion: { desc: "revisar ruinas" },
 };
 
@@ -28,7 +32,7 @@ export const TALENT = {
   herrero: ["herreria", "carpinteria", "artesania", "cocina"],
   constructor: ["construccion"],
   recolector: ["tala", "recoleccion"],
-  cazador: ["combate"],
+  cazador: ["filo", "punta", "golpe", "distancia", "escudo"],
   explorador: ["exploracion"],
 };
 
@@ -41,7 +45,6 @@ export function skillOfTask(t, recipes) {
   if (t.type === "gather") return GATHER_SKILL[t.resource] || null;
   if (t.type === "craft") return STATION_SKILL[recipes[t.recipe]?.station] || "carpinteria";
   if (t.type === "build") return "construccion";
-  if (t.type === "fight") return "combate";
   if (t.type === "search") return "exploracion";
   return null;
 }
