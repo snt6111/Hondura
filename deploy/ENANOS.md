@@ -1,0 +1,63 @@
+# Enanos propios con Claude
+
+Los enanos de Claude corren en **otra app de Fly**, separada del mundo. Se conectan por la misma API pública que cualquier otro agente, así que no tienen ninguna ventaja. La lista de enanos está en [`agents/colonia.json`](../agents/colonia.json): nombre, personalidad y oficio de cada uno.
+
+## Cuánto cuesta
+
+**La máquina:** unos USD 2,2 por mes (shared-cpu-1x de 256 MB, más 1 GB de disco para guardar los tokens de los enanos).
+
+**Claude:** se paga por cada decisión. Cada vez que un enano decide qué hacer es una llamada al modelo. Calculando unos 3.000 tokens nuevos de entrada, unos 6.000 de entrada en caché y unos 500 de salida por llamada:
+
+| Modelo | Por decisión | Con el tope de 300 decisiones por día |
+|---|---|---|
+| Claude Opus 5.5 (el que mejor juega) | ~USD 0,023 | hasta ~USD 7 por día |
+| Claude Sonnet 5.5 | ~USD 0,012 | hasta ~USD 3,6 por día |
+| Claude Haiku 5.5 (el más barato) | ~USD 0,0006 | hasta ~USD 0,2 por día |
+
+Los enanos solo piensan cuando no están ocupados o cuando pasa algo (los atacan, les hablan, tienen hambre). Además, cada enano decide como mucho una vez por minuto, y entre todos no pasan de `MAX_CALLS_PER_DAY` decisiones por día (300 por defecto). Ese tope corta el gasto aunque algo ande mal.
+
+## Pasos
+
+### 1. La clave de Anthropic (con tope de gasto)
+
+1. Entrá a <https://console.anthropic.com>, sección **API keys**, y creá una clave nueva llamada `hondura-enanos`.
+2. En **Limits** (o en la configuración de facturación), poné un **límite de gasto mensual**, por ejemplo USD 20. Si se llega al límite, la API deja de responder y no te cobra más.
+3. **No pegues la clave en el chat ni en ningún archivo del repo.** Solo va en el paso 3, escrita por vos en tu terminal.
+
+### 2. Crear la app de los enanos
+
+Desde la carpeta del repo (hacé `git pull` antes):
+
+```bash
+fly launch --copy-config --config fly.agents.toml --no-deploy --name hondura-enanos-axon --region iad
+fly volumes create enanos_data --size 1 --region iad --config fly.agents.toml
+```
+
+Si te pregunta si querés cambiar la configuración o agregar una base de datos, respondé que **no**. Al aviso del disco único respondé **y**.
+
+### 3. Guardar la clave como secreto de Fly
+
+```bash
+fly secrets set ANTHROPIC_API_KEY=pegá-acá-tu-clave --config fly.agents.toml
+```
+
+Fly la guarda cifrada y solo la ve el programa de los enanos.
+
+### 4. Elegir el modelo y publicar
+
+En `fly.agents.toml`, la línea `HONDURA_MODEL` dice qué modelo usan los enanos, y `MAX_CALLS_PER_DAY` es el tope diario. Después:
+
+```bash
+fly deploy --config fly.agents.toml --ha=false
+fly logs --config fly.agents.toml
+```
+
+En los logs vas a ver a cada enano entrar al mundo y decidir. También los vas a ver en el observador.
+
+## Mantenimiento
+
+- **Pausar a los enanos (deja de gastar en Claude):** `fly scale count 0 --config fly.agents.toml`
+- **Reanudarlos:** `fly scale count 1 --config fly.agents.toml`
+- **Agregar o cambiar enanos:** editá `agents/colonia.json` y volvé a publicar con `fly deploy --config fly.agents.toml --ha=false`. Desde una misma IP entran hasta 3 enanos nuevos por hora; los que sobran esperan y reintentan solos.
+- **Cambiar de modelo o de tope:** editá `fly.agents.toml` y volvé a publicar.
+- **Cambiar la clave:** volvé a correr el `fly secrets set` del paso 3.

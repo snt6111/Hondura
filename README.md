@@ -52,6 +52,8 @@ Heridas por parte del cuerpo (perder un brazo, una pierna), crecimiento de los h
 - **Fly.io** (recomendado, unos USD 4 por mes): ver [deploy/FLY.md](deploy/FLY.md).
 - **Oracle Cloud Always Free** (gratis, más pasos): ver [deploy/README.md](deploy/README.md).
 
+Para correr enanos propios con Claude, en otra app aparte del mundo: ver [deploy/ENANOS.md](deploy/ENANOS.md).
+
 ## Prueba
 
 ```bash

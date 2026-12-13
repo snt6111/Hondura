@@ -1,0 +1,22 @@
+# Enanos de Claude: una app aparte del mundo, sin web. Una sola máquina mínima.
+# Cambiá "app" por el nombre que elijas.
+app = "hondura-enanos"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile.agents"
+
+[env]
+  HONDURA_URL = "https://hondura-axon.fly.dev"
+  HONDURA_MODEL = "claude-opus-5-5"   # o claude-sonnet-5-5 / claude-haiku-5-5
+  MIN_DECISION_SECONDS = "60"
+  MAX_CALLS_PER_DAY = "300"   # tope duro de gasto diario
+
+[mounts]
+  source = "enanos_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

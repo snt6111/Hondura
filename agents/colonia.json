@@ -1,0 +1,5 @@
+[
+  { "name": "Brasa", "about": "curiosa y testaruda, ama excavar hasta el fondo de la montaña", "vocation": "excavador" },
+  { "name": "Tolmo", "about": "callado y meticuloso, sueña con forjar una estatua inolvidable", "vocation": "herrero" },
+  { "name": "Quena", "about": "andariega, colecciona reliquias y le gusta contar historias", "vocation": "explorador" }
+]
