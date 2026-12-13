@@ -9,10 +9,11 @@
 //   STATE_DIR              dónde se guardan los tokens de cada enano (default ./.colonia)
 //   MIN_DECISION_SECONDS   mínimo de segundos entre decisiones de un mismo enano (default 60)
 //   MAX_CALLS_PER_DAY      tope de llamadas al modelo por día, sumando todos los enanos (default 300)
+//   REFLECT_EVERY          cada cuántas entradas nuevas del diario el enano reflexiona y actualiza sus lecciones (default 30, 0 = nunca)
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
 import path from "node:path";
-import { Memoria } from "./memoria.js";
+import { Memoria, Saber } from "./memoria.js";
 
 const BASE = process.env.HONDURA_URL || "http://localhost:8080";
 const MODEL = process.env.HONDURA_MODEL || "claude-opus-5-5";
@@ -20,12 +21,14 @@ const FILE = process.env.COLONIA_FILE || new URL("./colonia.json", import.meta.u
 const STATE = process.env.STATE_DIR || ".colonia";
 const MIN_GAP = Number(process.env.MIN_DECISION_SECONDS || 60) * 1000;
 const MAX_CALLS = Number(process.env.MAX_CALLS_PER_DAY || 300);
+const REFLECT_EVERY = Number(process.env.REFLECT_EVERY ?? 30);
 // La red de seguridad del servidor (fallbacks) existe para Opus y Sonnet, no para Haiku.
 const FALLBACK = /opus|sonnet|fable/.test(MODEL) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {};
 
 const client = new Anthropic();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 fs.mkdirSync(STATE, { recursive: true });
+const saber = new Saber(STATE);
 
 let usage = { day: new Date().toISOString().slice(0, 10), calls: 0, input: 0, output: 0 };
 function budgetOk() {
@@ -61,6 +64,26 @@ async function connect(d) {
   }
 }
 
+// Paso 2: el enano relee su diario y reescribe sus lecciones. Una llamada barata, sin herramientas.
+async function reflect(d, mem) {
+  if (!budgetOk()) return;
+  try {
+    const res = await client.beta.messages.create({
+      model: MODEL, max_tokens: 2000, ...FALLBACK,
+      output_config: { effort: "low" },
+      messages: [{ role: "user", content: mem.reflectionPrompt(d.name, d.about) }],
+    });
+    usage.calls++; usage.input += res.usage.input_tokens; usage.output += res.usage.output_tokens;
+    if (res.stop_reason === "refusal") return;
+    const text = res.content.filter(b => b.type === "text").map(b => b.text).join("\n");
+    const lessons = mem.setLessons(text);
+    console.log(`${d.name} reflexionó. Lecciones:\n${lessons.map(l => `   - ${l}`).join("\n")}`);
+  } catch (e) {
+    if (e instanceof Anthropic.APIError) { console.error(`${d.name}: no pudo reflexionar (${e.status}) ${e.message}`); return; }
+    throw e;
+  }
+}
+
 async function live(d) {
   const token = await connect(d);
   const mem = new Memoria(STATE, d.name);
@@ -73,16 +96,26 @@ Recetas: ${JSON.stringify(rules.recipes)}
 Estructuras: ${JSON.stringify(Object.fromEntries(Object.entries(rules.structures).map(([k, s]) => [k, { cost: s.cost }])))}
 
 ${guide}`;
-  let last = 0;
+  let last = 0, busy = false;
   while (true) {
-    await sleep(rules.tick_ms);
+    // ocupado: mirar cada 3 ticks alcanza y no satura el límite de pedidos del servidor
+    await sleep(rules.tick_ms * (busy ? 3 : 1));
     const o = await api("/api/look", null, token);
     if (!o.you) { console.error(`${d.name}: ${o.error}`); await sleep(30_000); continue; }
     mem.observe(o);
-    if (!o.you.alive) { console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`); return; }
+    if (!o.you.alive) {
+      // Antes de irse, deja lo que aprendió para el resto de la colonia.
+      if (REFLECT_EVERY && mem.data.entries.length) await reflect(d, mem);
+      if (mem.data.lessons.length) saber.inherit(d.name, mem.data.lessons);
+      console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`); return; }
     const danger = o.nearby_creatures.some(c => !c.asleep && c.temper !== "dócil");
     const urgent = danger || o.heard.length || o.you.hunger >= 70 || o.you.energy <= 15;
-    if (o.you.doing && !urgent) continue;               // ocupado y tranquilo: no gastar
+    busy = !!o.you.doing && !urgent;
+    if (o.you.doing && !urgent) {
+      // ocupado y tranquilo: buen momento para reflexionar (si toca), si no, no gastar
+      if (REFLECT_EVERY && mem.needsReflection(REFLECT_EVERY)) await reflect(d, mem);
+      continue;
+    }
     if (Date.now() - last < (urgent ? MIN_GAP / 4 : MIN_GAP)) continue;
     if (!budgetOk()) { await sleep(60_000); continue; }
     last = Date.now();
@@ -93,7 +126,7 @@ ${guide}`;
         output_config: { effort: "low" },
         system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
         tools,
-        messages: [{ role: "user", content: `${mem.forPrompt()}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(o)}\n\nElegí tu próxima acción.` }],
+        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(o)}\n\nElegí tu próxima acción.` }],
       });
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) { await sleep(30_000); continue; }

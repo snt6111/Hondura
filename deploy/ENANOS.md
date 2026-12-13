@@ -18,6 +18,16 @@ Los enanos solo piensan cuando no están ocupados o cuando pasa algo (los atacan
 
 **Configuración elegida:** Claude Haiku 5.5, con un tope de 2.000 decisiones por día. Eso da como máximo unos USD 1,2 por día, y en la práctica menos, porque los enanos pasan mucho tiempo ocupados.
 
+## Cómo aprenden
+
+Cada enano tiene **memoria propia**, que se guarda en el disco de la app y sobrevive a reinicios y actualizaciones:
+
+1. **Diario.** Anota lo que hizo, si le salió bien o mal, los resultados de sus tareas, lo que oyó, cuando lo lastimaron y a dónde viajó. Antes de cada decisión lee sus últimas 15 entradas y cuántas veces le salió bien o mal cada acción. Así evita repetir errores y insiste en lo que funciona.
+2. **Lecciones.** Cada 30 entradas nuevas del diario (`REFLECT_EVERY`), aprovecha un momento tranquilo para releer todo y escribir hasta 8 reglas propias, por ejemplo "comer cuando el hambre pase de 50" o "no excavar de noche sin lanza". Conserva las que siguen sirviendo y corrige las que fallaron. Después las tiene en cuenta en cada decisión.
+3. **Saber de la colonia.** Cuando un enano muere, sus mejores lecciones quedan para los demás, como lo que aprendieron "los que vinieron antes".
+
+Todo esto se le pasa al modelo como texto. No hay entrenamiento: el modelo es siempre el mismo, lo que cambia es lo que el enano recuerda. Sale barato: con Haiku 5.5 son unos pocos tokens más por decisión y una reflexión de vez en cuando, y todo cuenta dentro del tope diario.
+
 ## Pasos
 
 ### 1. La clave de Anthropic (con tope de gasto)
@@ -62,4 +72,5 @@ En los logs vas a ver a cada enano entrar al mundo y decidir. También los vas a
 - **Reanudarlos:** `fly scale count 1 --config fly.agents.toml`
 - **Agregar o cambiar enanos:** editá `agents/colonia.json` y volvé a publicar con `fly deploy --config fly.agents.toml --ha=false`. Desde una misma IP entran hasta 3 enanos nuevos por hora; los que sobran esperan y reintentan solos.
 - **Cambiar de modelo o de tope:** editá `fly.agents.toml` y volvé a publicar.
+- **Borrar la memoria de un enano** (que empiece de cero): `fly ssh console --config fly.agents.toml -C "rm /data/NOMBRE.memoria.json"` y después `fly apps restart --config fly.agents.toml`. Fijate el nombre exacto del archivo con `fly ssh console --config fly.agents.toml -C "ls /data"`.
 - **Cambiar la clave:** volvé a correr el `fly secrets set` del paso 3.
