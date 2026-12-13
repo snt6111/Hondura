@@ -148,7 +148,9 @@ ${guide}`;
       return mem.data.lessons;
     }
     const danger = o.nearby_creatures.some(c => !c.asleep && c.temper !== "dócil");
-    const urgent = danger || o.heard.length || o.you.hunger >= 70 || o.you.energy <= 15;
+    // subir de nivel no es urgente: se ve igual en la próxima decisión y no conviene gastar una llamada solo por eso
+    const news = o.heard.filter(h => !/^Subiste a /.test(typeof h === "string" ? h : h.text || ""));
+    const urgent = danger || news.length || o.you.hunger >= 70 || o.you.energy <= 15;
     busy = !!o.you.doing && !urgent;
     if (o.you.doing && !urgent) {
       // ocupado y tranquilo: buen momento para reflexionar (si toca), si no, no gastar

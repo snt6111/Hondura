@@ -153,7 +153,7 @@ async function loadHistory(id) {
   if (histCache.id === id && Date.now() - histCache.at < 5000) { const h = document.getElementById("hist"); if (h) h.innerHTML = histCache.html; return; }
   const p = await (await fetch(`/api/agents/${id}`)).json();
   const st = p.stats;
-  histCache = { id, at: Date.now(), html: `${p.parents?.length ? `Hijo/a de ${p.parents.map(esc).join(" y ")}. ` : ""}${p.children?.length ? `Hijos: ${p.children.map(esc).join(", ")}. ` : ""}<i>${esc(p.about)}</i>\nInventario: ${esc(inv(p.inventory))}\nJuntó ${st.gathered} · fabricó ${st.crafted} · construyó ${st.built} · excavó ${st.dug} · venció ${st.slain} · reliquias ${st.relics || 0}\n\n<b style="color:var(--ink)">Historia</b>\n` + p.history.slice().reverse().map(e => `<div><span class="t">${esc(e.clock)}</span> ${esc(e.text)}</div>`).join("") };
+  histCache = { id, at: Date.now(), html: `${p.parents?.length ? `Hijo/a de ${p.parents.map(esc).join(" y ")}. ` : ""}${p.children?.length ? `Hijos: ${p.children.map(esc).join(", ")}. ` : ""}<i>${esc(p.about)}</i>\nInventario: ${esc(inv(p.inventory))}\n${p.skills && Object.keys(p.skills).length ? `Habilidades: ${Object.entries(p.skills).map(([k, v]) => esc(k + " " + v.replace(/ \(.*\)/, ""))).join(" · ")}\n` : ""}Juntó ${st.gathered} · fabricó ${st.crafted} · construyó ${st.built} · excavó ${st.dug} · venció ${st.slain} · reliquias ${st.relics || 0}\n\n<b style="color:var(--ink)">Historia</b>\n` + p.history.slice().reverse().map(e => `<div><span class="t">${esc(e.clock)}</span> ${esc(e.text)}</div>`).join("") };
   const h = document.getElementById("hist"); if (h) h.innerHTML = histCache.html;
 }
 function detail() {
