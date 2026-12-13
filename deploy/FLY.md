@@ -77,3 +77,16 @@ El `fly.toml` del repo ya apunta a la app publicada (`hondura-axon`), y `fly.age
 - 40 observadores en vivo a la vez.
 - 300 conexiones simultáneas: Fly corta las que sobran antes de que lleguen al juego.
 - El observador en vivo manda solo lo que cambió, comprimido: unos 20 MB por día por cada persona mirando todo el día.
+
+## Publicación automática
+
+Cada vez que algo entra a `main` (por ejemplo, al aprobar una PR), GitHub corre las pruebas y, si pasan, publica el mundo y después los enanos (`.github/workflows/deploy.yml`). No hace falta correr `fly deploy` a mano.
+
+Para que funcione, el repositorio necesita dos secretos con tokens de deploy de Fly, uno por app. Se crean una sola vez:
+
+1. `fly tokens create deploy -a hondura-axon` y guardar lo que imprime como secreto `FLY_TOKEN_WORLD` en GitHub (Settings → Secrets and variables → Actions → New repository secret).
+2. `fly tokens create deploy -a hondura-enanos-axon` y guardarlo como `FLY_TOKEN_AGENTS`.
+
+Cada token solo sirve para publicar su propia app. Si alguno se filtra, se revoca con `fly tokens revoke` y se crea otro.
+
+Para ver cómo va una publicación, o lanzarla a mano: pestaña **Actions** del repositorio → "Publicar en Fly".
