@@ -42,7 +42,7 @@ export function weaponOf(a) {
 
 export function shieldOf(a) {
   const w = WEAPONS[weaponOf(a)];
-  if (w?.hands === 2 || a.equip?.shield === "none") return null;
+  if (w?.hands === 2 || a.equip?.shield === "none" || (a.scars || []).some(x => x.id === "manco")) return null;
   const chosen = a.equip?.shield;
   if (chosen && a.inventory[chosen] && SHIELDS[chosen]) return chosen;
   return bestOf(a.inventory, SHIELDS, s => s.block);

@@ -15,6 +15,7 @@ export const SKILLS = {
   golpe: { desc: "pelear con mazas, martillos, picos o a puño limpio" },
   distancia: { desc: "tirar con honda o ballesta" },
   escudo: { desc: "parar golpes con escudo" },
+  medicina: { desc: "tratar heridas" },
   exploracion: { desc: "revisar ruinas" },
 };
 
@@ -34,6 +35,7 @@ export const TALENT = {
   recolector: ["tala", "recoleccion"],
   cazador: ["filo", "punta", "golpe", "distancia", "escudo"],
   explorador: ["exploracion"],
+  curandero: ["medicina"],
 };
 
 const STATION_SKILL = { forge: "herreria", campfire: "cocina", workshop: "artesania" };
@@ -46,6 +48,7 @@ export function skillOfTask(t, recipes) {
   if (t.type === "craft") return STATION_SKILL[recipes[t.recipe]?.station] || "carpinteria";
   if (t.type === "build") return "construccion";
   if (t.type === "search") return "exploracion";
+  if (t.type === "treat") return "medicina";
   return null;
 }
 

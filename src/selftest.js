@@ -133,6 +133,45 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   assert.ok(!G.skills.combate && G.skills.filo.xp === 100, "combate pasó a filo (usa hacha)");
 }
 
+// heridas: efectos, sangrado, tratamiento, curación y secuelas
+{
+  const K = w.agents[w.join("Kiri", "", { vocation: "curandero" }).id];
+  const V = w.agents[w.join("Vasco", "", { vocation: "excavador" }).id];
+  const kx = s.x + 3, ky = s.y - 3; place(K, kx, ky); place(V, kx + 1, ky);
+  assert.equal(K.skills.medicina.xp, 10, "la curandera arranca como aprendiz de medicina");
+  assert.ok(!w.act(K, "treat", { who: "Vasco" }).ok, "sin heridas no hay nada que tratar");
+  // una herida grave en el brazo: sangra, trabaja más lento y pega menos
+  const base = w.workRate(V, { type: "gather", resource: "stone" });
+  w.addWound(V, { zone: "brazos", kind: "corte", severity: 3, bleeding: true, treated: false, infected: false, tick: w.tick, left: 3 * 144 * 2 }, "una prueba");
+  assert.ok(w.workRate(V, { type: "gather", resource: "stone" }) < base, "con el brazo herido trabaja más lento");
+  assert.ok(w.observe(V).you.wounds[0].includes("sangra"));
+  const h0 = V.health; w.woundsStep(V); assert.ok(V.health < h0, "sangra");
+  // tratar pide venda
+  assert.ok(!w.act(K, "treat", { who: "Vasco" }).ok, "sin venda no se puede tratar un corte");
+  K.inventory.bandage = 2;
+  const rnd = Math.random; Math.random = () => 0;
+  assert.ok(w.act(K, "treat", { who: "Vasco" }).ok);
+  run(4);
+  Math.random = rnd;
+  assert.ok(!V.wounds[0].bleeding && V.wounds[0].treated, K.lastResult);
+  assert.equal(K.inventory.bandage, 1, "gastó una venda");
+  assert.ok(K.skills.medicina.xp > 10, "practicó medicina");
+  // tratada se cura en un día por punto de gravedad
+  V.wounds[0].left = 2; w.woundsStep(V);
+  assert.equal(V.wounds.length, 0, "se curó");
+  // pierna herida: camina un paso cada dos ticks
+  w.addWound(V, { zone: "piernas", kind: "golpe", severity: 2, bleeding: false, treated: false, infected: false, tick: w.tick, left: 999 }, "una prueba");
+  assert.ok(w.act(V, "move_to", { x: kx + 1, y: ky + 6 }).ok);
+  const y0 = V.y; run(4);
+  assert.ok(Math.abs(V.y - y0) <= 2, "rengueando avanza la mitad");
+  // secuela: manco no usa escudo
+  V.inventory.wood_shield = 1; V.inventory.axe = 1;
+  assert.equal(shieldOf(V), "wood_shield");
+  w.addScar(V, "brazos", "una prueba");
+  assert.equal(shieldOf(V), null, "sin una mano no hay escudo");
+  assert.ok(V.history.some(h => /perdió una mano/.test(h.text)));
+}
+
 // historia
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);

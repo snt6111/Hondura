@@ -5,6 +5,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { makeSpecies } from "./creatures.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
+import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, RUST_AFTER_DAYS, RUST_PER_DAY, TALENT, skillOfTask, levelOf, skillLevel, skillsView, bestSkill } from "./skills.js";
 
 export const W = 96;
@@ -62,6 +63,9 @@ export const RECIPES = {
   iron_shield: { in: { ingot: 2, plank: 1 }, out: { iron_shield: 1 }, ticks: 8, station: "forge" },
   hide_cap: { in: { hide: 1 }, out: { hide_cap: 1 }, ticks: 3, station: "workshop" },
   iron_helm: { in: { ingot: 1 }, out: { iron_helm: 1 }, ticks: 5, station: "forge" },
+  bandage: { in: { hide: 1 }, out: { bandage: 2 }, ticks: 2, station: "workshop" },
+  splint: { in: { plank: 1 }, out: { splint: 1 }, ticks: 2 },
+  salve: { in: { berries: 2, water: 1 }, out: { salve: 1 }, ticks: 3, station: "campfire" },
 };
 
 export { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES };
@@ -93,6 +97,7 @@ export const VOCATIONS = {
   recolector: { desc: "junta madera, bayas y agua más rápido", boost: ["gather:wood", "gather:berries", "gather:water"] },
   cazador: { desc: "pega más fuerte contra las criaturas", combat: 3 },
   explorador: { desc: "ve más lejos y revisa ruinas más rápido", sight: 3, boost: ["search"] },
+  curandero: { desc: "trata heridas más rápido y con más éxito", boost: ["treat"] },
 };
 
 // Tipos de fortaleza: cada uno favorece una forma de vida distinta dentro de su territorio.
@@ -330,7 +335,7 @@ export class World {
     if (f && FORTRESS_TYPES[f.type]?.boost?.includes(kind)) r += 0.5;
     const skill = skillOfTask(t, RECIPES);
     if (skill) r += skillLevel(a, skill) * SPEED_PER_LEVEL;
-    return r;
+    return r * workFactor(a);
   }
 
   // ---------- habilidades ----------
@@ -419,7 +424,7 @@ export class World {
       id: a.id, name: a.name, about: a.about, alive: a.alive, vocation: a.vocation, generation: a.generation,
       parents: a.parents, children: a.children.map(cid => this.agents[cid]?.name).filter(Boolean),
       fortress: f?.name || null, role: this.roleOf(a), renown: a.renown, region: this.regionOf(a.x, a.y)?.name,
-      born: a.bornClock, predecessor: a.predecessor || null, heir: a.heir ? this.agents[a.heir]?.name : null, stats: a.stats, skills: skillsView(a), inventory: a.inventory, history: a.history,
+      born: a.bornClock, predecessor: a.predecessor || null, heir: a.heir ? this.agents[a.heir]?.name : null, stats: a.stats, skills: skillsView(a), wounds: (a.wounds || []).map(describeWound), scars: (a.scars || []).map(x => x.desc), inventory: a.inventory, history: a.history,
     };
   }
 
@@ -752,6 +757,18 @@ export class World {
         agent.equip.shield = item;
         return ok(`Elegiste ${item}.${WEAPONS[weaponOf(agent)]?.hands === 2 ? " Ojo: tu arma es a dos manos y no deja usar escudo." : ""}`);
       }
+      case "treat": {
+        const pt = this.findAgent(args.who);
+        if (!pt || !pt.alive) return fail("No hay nadie con ese nombre.");
+        if (dist(pt, agent) > 1) return fail(`Tenés que estar al lado de ${pt.name}.`);
+        const w = worstWound(pt);
+        if (!w) return fail(`${pt.id === agent.id ? "No tenés" : `${pt.name} no tiene`} heridas para tratar.`);
+        const need = supplyFor(w);
+        if (need && !inv[need]) return fail(`Para tratar ${describeWound(w)} hace falta ${need}.`);
+        agent.task = { type: "treat", patient: pt.id, work: TREAT_TICKS, label: `tratar a ${pt.id === agent.id ? "sí mismo/a" : pt.name}` };
+        if (pt.id !== agent.id) this.notify(pt, `${agent.name} te está tratando la herida (${describeWound(w)}).`);
+        return ok(`Empezás a tratar ${describeWound(w)}${pt.id === agent.id ? " (curarse solo sale peor)" : ""}.`);
+      }
       case "teach": {
         const st = this.findAgent(args.who);
         if (!st || !st.alive || st.id === agent.id) return fail("No hay nadie con ese nombre.");
@@ -891,11 +908,12 @@ export class World {
         this.chronicle(a, `Llegó por primera vez a ${reg.name}.`);
       }
       a.hunger = Math.min(100, a.hunger + 0.25);
-      if (a.task?.type !== "sleep") a.energy = Math.max(0, a.energy - (this.isNight ? 0.6 : 0.3));
+      if (a.task?.type !== "sleep") a.energy = Math.max(0, a.energy - (this.isNight ? 0.6 : 0.3) - (tiresFaster(a) ? 0.15 : 0));
+      this.woundsStep(a);
       if (a.hunger >= 100 || a.energy <= 0) a.health -= 1;
-      else if (a.hunger < 60 && a.energy > 20) a.health = Math.min(100, a.health + 0.2);
+      else if (a.hunger < 60 && a.energy > 20 && !(a.wounds || []).some(w => w.bleeding || w.infected)) a.health = Math.min(100, a.health + 0.2);
       if (a.poison > 0) { a.health -= 1; a.poison--; }
-      if (a.health <= 0) this.kill(a, a.hunger >= 100 ? "de hambre" : a.energy <= 0 ? "de agotamiento" : "por el veneno");
+      if (a.health <= 0) this.kill(a, a.hunger >= 100 ? "de hambre" : a.energy <= 0 ? "de agotamiento" : a.poison > 0 ? "por el veneno" : (a.wounds || []).some(w => w.bleeding) ? "desangrado/a" : "por una infección");
     }
     this.creaturesStep();
     this.maybeRaid();
@@ -934,7 +952,7 @@ export class World {
     const crew = Object.values(this.agents).filter(o => o.alive && o.id !== a.id && dist(o, c) <= 1).length;
     const home = this.inOwnTerritory(a);
     const bonus = (VOCATIONS[a.vocation]?.combat || 0) + (home && FORTRESS_TYPES[home.type]?.combat || 0) + (home && this.roleOf(a) === "guardia" ? 3 : 0);
-    const raw = 3 + (w?.dmg || 0) + bonus + skillLevel(a, family) + crew * 2 + e.flat - s.def * e.defMult;
+    const raw = 3 + (w?.dmg || 0) + bonus + skillLevel(a, family) + crew * 2 + e.flat - s.def * e.defMult - combatPenalty(a);
     const dmg = Math.max(1, Math.round(raw * e.mult) + Math.floor(Math.random() * 3));
     c.hp -= dmg; c.asleep = false; c.target = a.id;
     this.gainXp(a, family, 1);
@@ -967,9 +985,65 @@ export class World {
     const dmg = Math.max(1, s.atk + Math.floor(Math.random() * 3) - armorValue(a) - (shield ? SHIELDS[shield].armor : 0) - guard - (a.inventory.bone_charm ? 1 : 0));
     a.health -= dmg;
     if (s.venom) a.poison = (a.poison || 0) + 5 * s.venom;
-    this.notify(a, `¡${s.title} te atacó! (-${dmg} de salud)`);
+    const wound = woundFromHit(dmg, this.tick);
+    this.notify(a, `¡${s.title} te atacó! (-${dmg} de salud)${wound ? ` Te dejó una herida: ${describeWound(wound)}.` : ""}`);
+    if (wound) this.addWound(a, wound, s.title);
     if (a.task?.type === "sleep") a.task = null;
     if (a.health <= 0) this.kill(a, `atacado por ${s.title}`);
+  }
+
+  // ---------- heridas ----------
+  addWound(a, wound, by) {
+    a.wounds ||= [];
+    if (a.wounds.length >= MAX_WOUNDS) {
+      // ya no entra otra: empeora la peor de esa zona (o cualquiera)
+      const w = a.wounds.find(x => x.zone === wound.zone) || a.wounds[0];
+      w.severity = Math.min(3, w.severity + 1); w.left += HEAL_TICKS; w.treated = false;
+    } else a.wounds.push(wound);
+    if (wound.severity === 3) {
+      this.chronicle(a, `${by} le dejó una herida grave (${describeWound(wound)}).`);
+      if (Math.random() < 0.1) this.addScar(a, wound.zone, by);
+    }
+  }
+
+  addScar(a, zone, by) {
+    const sc = SCARS[zone];
+    a.scars ||= [];
+    if (a.scars.some(x => x.id === sc.id)) return;
+    a.scars.push({ ...sc, tick: this.tick });
+    this.chronicle(a, `Por ${by}, ${sc.desc}.`);
+    this.notify(a, `Te quedó una secuela para siempre: ${sc.desc}.`);
+    this.emit("scar", `${a.name} ${sc.desc.split(":")[0]}.`, { agent: a.id });
+  }
+
+  woundsStep(a) {
+    if (!a.wounds?.length) return;
+    const inBed = a.task?.type === "sleep" && a.task.bed;
+    for (const w of a.wounds) {
+      const age = this.tick - w.tick;
+      if (w.bleeding) {
+        a.health -= BLEED_PER_TICK[w.severity];
+        if (w.severity < 3 && age >= (w.severity === 1 ? 20 : 60)) w.bleeding = false; // solo los graves sangran hasta que alguien los vende
+      }
+      if (w.kind === "corte" && !w.treated && !w.infected && age === TICKS_PER_DAY && Math.random() < INFECTION_CHANCE) {
+        w.infected = true; this.notify(a, `Se te infectó la herida (${w.zone}). Hace falta un ungüento (salve).`);
+      }
+      if (w.infected) {
+        a.health -= 0.08;
+        // sin ungüento, la infección se pasa sola a los dos días (si sobrevivís)
+        if (age >= 3 * TICKS_PER_DAY) { w.infected = false; this.notify(a, `Te bajó la fiebre: la herida (${w.zone}) ya no está infectada.`); }
+        continue;
+      }
+      if (w.bleeding) continue;
+      w.left -= (w.treated ? 2 : 1) * (inBed ? 2 : 1);
+    }
+    const healed = a.wounds.filter(w => w.left <= 0);
+    if (!healed.length) return;
+    a.wounds = a.wounds.filter(w => w.left > 0);
+    for (const w of healed) {
+      this.notify(a, `Se te curó la herida (${w.zone}: ${KINDS[w.kind].desc}).`);
+      if (w.severity === 3 && !w.treated && Math.random() < 0.5) this.addScar(a, w.zone, "una herida mal curada");
+    }
   }
 
   creaturesStep() {
@@ -1086,8 +1160,9 @@ export class World {
   advanceTask(a) {
     const t = a.task;
     if (!t) return;
-    // primero caminar
+    // primero caminar (con una pierna herida, un paso cada dos ticks)
     if (t.path && t.path.length) {
+      if (limps(a) && this.tick % 2) return;
       const [nx, ny] = t.path[0];
       if (!this.passable(nx, ny)) { a.task = null; a.lastResult = "El camino quedó bloqueado; te detuviste."; return; }
       if (this.occupied(nx, ny) && t.path.length > 1) {
@@ -1179,6 +1254,28 @@ export class World {
         this.hitCreature(a, c);
         return;
       }
+      case "treat": {
+        const pt = this.agents[t.patient];
+        if (!pt?.alive || dist(pt, a) > 1) { a.task = null; a.lastResult = "Tu paciente ya no está al lado."; return; }
+        if ((t.work -= this.workRate(a, t)) > 0) return;
+        a.task = null;
+        const w = worstWound(pt);
+        if (!w) { a.lastResult = "Ya no hay nada que tratar."; return; }
+        const need = supplyFor(w);
+        if (need && !inv[need]) { a.lastResult = `Te quedaste sin ${need}.`; return; }
+        if (need) take(inv, { [need]: 1 });
+        const self = pt.id === a.id;
+        const chance = Math.min(0.95, (0.55 + skillLevel(a, "medicina") * 0.08) * (self ? 0.5 : 1));
+        this.gainXp(a, "medicina", w.severity * 3);
+        if (Math.random() >= chance) { a.lastResult = `No te salió bien: ${describeWound(w)} sigue igual${need ? ` y se gastó ${need}` : ""}.`; return; }
+        w.bleeding = false; w.treated = true; if (need === "salve") w.infected = false;
+        a.lastResult = `Trataste ${self ? "tu herida" : `la herida de ${pt.name}`} (${w.zone}).`;
+        if (!self) {
+          this.notify(pt, `${a.name} te trató la herida (${w.zone}).`);
+          if (w.severity >= 2) { a.renown += 1; this.chronicle(a, `Le trató una herida ${w.severity === 3 ? "grave" : "seria"} a ${pt.name}.`); }
+        }
+        return;
+      }
       case "teach": {
         const st = this.agents[t.student];
         if (!st?.alive) { a.task = null; a.lastResult = "Ya no tenés a quién enseñarle."; return; }
@@ -1195,7 +1292,7 @@ export class World {
 
   // ---------- vistas ----------
   // Lo que un habitante percibe. Pensado para leerse como texto o JSON.
-  observe(agent, radius = 7 + (VOCATIONS[agent.vocation]?.sight || 0)) {
+  observe(agent, radius = Math.max(3, 7 + (VOCATIONS[agent.vocation]?.sight || 0) - sightPenalty(agent))) {
     const rows = [];
     for (let y = agent.y - radius; y <= agent.y + radius; y++) {
       let row = "";
@@ -1213,7 +1310,7 @@ export class World {
     }
     const nearbyAgents = Object.values(this.agents)
       .filter(o => o.id !== agent.id && dist(o, agent) <= radius)
-      .map(o => ({ name: o.name, x: o.x, y: o.y, alive: o.alive, best_skill: bestSkill(o), doing: o.task?.label || (o.alive ? "nada" : "yace muerto") }));
+      .map(o => ({ name: o.name, x: o.x, y: o.y, alive: o.alive, best_skill: bestSkill(o), ...(o.wounds?.length ? { wounds: o.wounds.map(describeWound) } : {}), doing: o.task?.label || (o.alive ? "nada" : "yace muerto") }));
     const nearbyStructures = Object.entries(this.structures)
       .map(([k, s]) => { const [x, y] = k.split(",").map(Number); return s.type === "ruin" ? { type: "ruin", name: s.name, x, y, searched: !!s.looted } : { type: s.type, x, y, by: s.by }; })
       .filter(s => dist(s, agent) <= radius * 2);
@@ -1244,7 +1341,8 @@ export class World {
         name: agent.name, x: agent.x, y: agent.y, alive: agent.alive,
         hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health),
         inventory: agent.inventory, doing: agent.task?.label || null, notes: agent.notes,
-        vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), region: this.regionOf(agent.x, agent.y)?.name,
+        vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent),
+        wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionOf(agent.x, agent.y)?.name,
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
         fortress: f ? f.name : null, role, crew_bonus: this.hasCrew(agent),
         pending_proposal_from: Object.values(this.agents).filter(o => o.proposal?.with === agent.id && this.tick - o.proposal.tick < 60).map(o => o.name),
