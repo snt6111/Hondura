@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { makeSpecies } from "./creatures.js";
+import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, RUST_AFTER_DAYS, RUST_PER_DAY, TALENT, skillOfTask, levelOf, skillLevel, skillsView, bestSkill } from "./skills.js";
 
 export const W = 96;
@@ -51,11 +52,19 @@ export const RECIPES = {
   hide_armor: { in: { hide: 3 }, out: { hide_armor: 1 }, ticks: 5, station: "workshop" },
   iron_armor: { in: { ingot: 3 }, out: { iron_armor: 1 }, ticks: 10, station: "forge" },
   bone_charm: { in: { bone: 2, hide: 1 }, out: { bone_charm: 1 }, ticks: 4, station: "workshop" },
+  club: { in: { wood: 3 }, out: { club: 1 }, ticks: 2 },
+  sling: { in: { hide: 1 }, out: { sling: 1 }, ticks: 2 },
+  battle_axe: { in: { ingot: 1, plank: 1 }, out: { battle_axe: 1 }, ticks: 6, station: "forge" },
+  war_hammer: { in: { ingot: 2, plank: 1 }, out: { war_hammer: 1 }, ticks: 8, station: "forge" },
+  crossbow: { in: { plank: 2, ingot: 1 }, out: { crossbow: 1 }, ticks: 8, station: "workshop" },
+  bolt: { in: { plank: 1 }, out: { bolt: 4 }, ticks: 2, station: "workshop" },
+  wood_shield: { in: { plank: 3 }, out: { wood_shield: 1 }, ticks: 4, station: "workshop" },
+  iron_shield: { in: { ingot: 2, plank: 1 }, out: { iron_shield: 1 }, ticks: 8, station: "forge" },
+  hide_cap: { in: { hide: 1 }, out: { hide_cap: 1 }, ticks: 3, station: "workshop" },
+  iron_helm: { in: { ingot: 1 }, out: { iron_helm: 1 }, ticks: 5, station: "forge" },
 };
 
-// Armas y armaduras: se usan solas si están en el inventario (la mejor).
-export const WEAPONS = { iron_spear: 12, spear: 7, pickaxe: 4, axe: 4 };
-export const ARMORS = { iron_armor: 6, hide_armor: 3 };
+export { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES };
 
 // Estructuras que se construyen sobre una casilla libre.
 // "blocksCreatures": las criaturas no pasan (las puertas dejan pasar solo a habitantes).
@@ -104,7 +113,7 @@ export const ROLES = {
   cronista: { max: 1, desc: "escribe la crónica de la fortaleza" },
   miembro: { max: 99, desc: "trabaja para la fortaleza" },
 };
-const VALUABLES = new Set(["ingot", "trophy", "iron_armor", "iron_spear"]);
+const VALUABLES = new Set(["ingot", "trophy", "iron_armor", "iron_spear", "battle_axe", "war_hammer", "crossbow", "iron_shield", "iron_helm"]);
 export const MAX_MEMBERS = 8;
 
 const MAX_LOG = 400;
@@ -248,7 +257,7 @@ export class World {
 
   describeCreature(c) {
     const s = this.speciesOf(c);
-    return { id: c.id, species: s.title, x: c.x, y: c.y, hp: Math.max(0, Math.round(c.hp)), max_hp: s.hp, danger: s.danger, temper: s.traits.at(-1), asleep: c.asleep, description: s.description };
+    return { id: c.id, species: s.title, x: c.x, y: c.y, hp: Math.max(0, Math.round(c.hp)), max_hp: s.hp, danger: s.danger, temper: s.traits.at(-1), asleep: c.asleep, description: s.description, weapons: weaponHint(s) };
   }
 
   // ---------- fortalezas ----------
@@ -424,6 +433,12 @@ export class World {
   // Mundos guardados con versiones anteriores: completar lo que falte sin perder nada.
   migrate() {
     for (const a of Object.values(this.agents)) {
+      // la vieja habilidad única de combate pasa a la familia del arma que usa
+      if (a.skills?.combate) {
+        const old = a.skills.combate; delete a.skills.combate;
+        const fam = familyOf(a);
+        a.skills[fam] = { xp: Math.max(old.xp, a.skills[fam]?.xp || 0), peak: Math.max(old.peak || 0, a.skills[fam]?.peak || 0), used: old.used };
+      }
       if (a.skills) continue;
       // lo que ya hizo cuenta como práctica: una parte de lo excavado, construido y vencido
       a.skills = {};
@@ -431,7 +446,7 @@ export class World {
       const st = a.stats || {};
       if (st.dug) this.addXp(a, "excavacion", st.dug * 3, { silent: true });
       if (st.built) this.addXp(a, "construccion", st.built * 3, { silent: true });
-      if (st.slain) this.addXp(a, "combate", st.slain * 4, { silent: true });
+      if (st.slain) this.addXp(a, familyOf(a), st.slain * 4, { silent: true });
       if (st.relics) this.addXp(a, "exploracion", st.relics * 8, { silent: true });
     }
   }
@@ -721,6 +736,22 @@ export class World {
         agent.task = { type: "search", key: ruin.key, work: 8, label: `revisar ${ruin.name}` };
         return ok(`Empezás a revolver entre ${ruin.name}.`);
       }
+      case "equip": {
+        const item = String(args.item || "");
+        agent.equip ||= {};
+        if (item === "auto") { agent.equip = {}; return ok(`Vas a usar lo mejor que tengas a mano: ${JSON.stringify(describeEquipment(agent))}.`); }
+        if (item === "no_shield") { agent.equip.shield = "none"; return ok("Peleás sin escudo."); }
+        if (!WEAPONS[item] && !SHIELDS[item]) return fail(`Eso no se equipa. Armas: ${Object.keys(WEAPONS).join(", ")}. Escudos: ${Object.keys(SHIELDS).join(", ")}. También "auto" o "no_shield". Armaduras y cascos se usan solos.`);
+        if (!inv[item]) return fail(`No tenés ${item}.`);
+        if (WEAPONS[item]) {
+          agent.equip.weapon = item;
+          const w = WEAPONS[item];
+          if (w.ammo && !inv[w.ammo]) return ok(`Elegiste ${item}, pero no tenés ${w.ammo} para tirar: hasta conseguir, peleás con otra cosa.`);
+          return ok(`Elegiste ${item} (${w.family}${w.hands === 2 ? ", a dos manos: sin escudo" : ""}${w.range ? `, alcance ${w.range}` : ""}).`);
+        }
+        agent.equip.shield = item;
+        return ok(`Elegiste ${item}.${WEAPONS[weaponOf(agent)]?.hands === 2 ? " Ojo: tu arma es a dos manos y no deja usar escudo." : ""}`);
+      }
       case "teach": {
         const st = this.findAgent(args.who);
         if (!st || !st.alive || st.id === agent.id) return fail("No hay nadie con ese nombre.");
@@ -895,14 +926,20 @@ export class World {
   // ---------- combate ----------
   hitCreature(a, c) {
     const s = this.speciesOf(c);
-    const weapon = best(a.inventory, WEAPONS);
+    const weapon = weaponOf(a), w = WEAPONS[weapon];
+    const family = familyOf(a);
+    const adjacent = dist(a, c) <= 1;
+    if (w?.ammo) take(a.inventory, { [w.ammo]: 1 });
+    const e = edge(family, s, adjacent);
     const crew = Object.values(this.agents).filter(o => o.alive && o.id !== a.id && dist(o, c) <= 1).length;
     const home = this.inOwnTerritory(a);
     const bonus = (VOCATIONS[a.vocation]?.combat || 0) + (home && FORTRESS_TYPES[home.type]?.combat || 0) + (home && this.roleOf(a) === "guardia" ? 3 : 0);
-    const dmg = Math.max(1, 3 + (WEAPONS[weapon] || 0) + bonus + skillLevel(a, "combate") + crew * 2 - s.def + Math.floor(Math.random() * 3));
+    const raw = 3 + (w?.dmg || 0) + bonus + skillLevel(a, family) + crew * 2 + e.flat - s.def * e.defMult;
+    const dmg = Math.max(1, Math.round(raw * e.mult) + Math.floor(Math.random() * 3));
     c.hp -= dmg; c.asleep = false; c.target = a.id;
-    this.gainXp(a, "combate", 1);
-    if (s.thorns) a.health -= s.thorns;
+    this.gainXp(a, family, 1);
+    if (s.thorns && adjacent) a.health -= s.thorns;
+    if (w?.ammo && !a.inventory[w.ammo]) this.notify(a, `Te quedaste sin ${w.ammo} para ${weapon}: seguís con lo que tengas a mano.`);
     if (c.hp <= 0) {
       delete this.creatures[c.id];
       const loot = { ...s.loot };
@@ -911,7 +948,7 @@ export class World {
       const f = this.fortressOf(a); if (f) f.slain++;
       a.task = null; a.lastResult = `Mataste a ${s.title}. Obtuviste ${fmtInv(loot)}.`;
       a.renown += Math.max(1, Math.round(s.danger / 5));
-      this.gainXp(a, "combate", Math.max(2, Math.round(s.danger / 3)));
+      this.gainXp(a, family, Math.max(2, Math.round(s.danger / 3)));
       this.chronicle(a, `Mató a ${s.title} en ${this.regionOf(a.x, a.y)?.name}.`);
       this.emit("slay", `${a.name} mató a ${s.title}${crew ? ` con ayuda de ${crew} compañero(s)` : ""}.`, { agent: a.id });
     }
@@ -919,10 +956,15 @@ export class World {
 
   hurtAgent(c, a) {
     const s = this.speciesOf(c);
-    const armor = best(a.inventory, ARMORS);
+    const shield = shieldOf(a);
+    if (shield) {
+      const chance = Math.min(MAX_BLOCK, SHIELDS[shield].block + skillLevel(a, "escudo") * BLOCK_PER_LEVEL);
+      this.gainXp(a, "escudo", 1);
+      if (Math.random() < chance) { this.notify(a, `Paraste con el escudo el ataque de ${s.title}.`); return; }
+    }
     const home = this.inOwnTerritory(a);
     const guard = (home && FORTRESS_TYPES[home.type]?.armor || 0) + (home && this.roleOf(a) === "guardia" ? 2 : 0);
-    const dmg = Math.max(1, s.atk + Math.floor(Math.random() * 3) - (ARMORS[armor] || 0) - guard - (a.inventory.bone_charm ? 1 : 0));
+    const dmg = Math.max(1, s.atk + Math.floor(Math.random() * 3) - armorValue(a) - (shield ? SHIELDS[shield].armor : 0) - guard - (a.inventory.bone_charm ? 1 : 0));
     a.health -= dmg;
     if (s.venom) a.poison = (a.poison || 0) + 5 * s.venom;
     this.notify(a, `¡${s.title} te atacó! (-${dmg} de salud)`);
@@ -1126,7 +1168,8 @@ export class World {
       case "fight": {
         const c = this.creatures[t.target];
         if (!c) { a.task = null; a.lastResult = "Tu objetivo ya no está."; return; }
-        if (dist(c, a) > 1) {
+        const wr = WEAPONS[weaponOf(a)]?.range || 1;
+        if (dist(c, a) > wr) {
           if (dist(c, a) > 15) { a.task = null; a.lastResult = "Se te escapó."; return; }
           const p = this.path(a, c, true, false, 800);
           if (!p || !p.length) { a.task = null; a.lastResult = "No podés llegar hasta la criatura."; return; }
@@ -1201,7 +1244,7 @@ export class World {
         name: agent.name, x: agent.x, y: agent.y, alive: agent.alive,
         hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health),
         inventory: agent.inventory, doing: agent.task?.label || null, notes: agent.notes,
-        vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), region: this.regionOf(agent.x, agent.y)?.name,
+        vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), region: this.regionOf(agent.x, agent.y)?.name,
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
         fortress: f ? f.name : null, role, crew_bonus: this.hasCrew(agent),
         pending_proposal_from: Object.values(this.agents).filter(o => o.proposal?.with === agent.id && this.tick - o.proposal.tick < 60).map(o => o.name),
@@ -1298,7 +1341,6 @@ function makeRelic(rnd) {
   const owner = placeName(rnd);
   return { item: `${id}_de_${owner.toLowerCase()}`, title: `la ${title} de ${owner}`.replace("la Martillo", "el Martillo").replace("la Mapa", "el Mapa").replace("la Libro", "el Libro"), desc };
 }
-function best(inv, table) { return Object.keys(table).sort((p, q) => table[q] - table[p]).find(k => inv[k]); }
 function hash(s) { return crypto.createHash("sha256").update(s).digest("hex"); }
 function ok(message) { return { ok: true, message }; }
 function fail(message) { return { ok: false, message }; }
