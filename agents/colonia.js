@@ -54,14 +54,40 @@ const tools = rules.actions.map(a => ({
   input_schema: { type: "object", properties: a.params, required: Object.keys(a.params), additionalProperties: false },
 }));
 
+const slug = s => s.toLowerCase().replace(/\W+/g, "_");
+
+// Entra al mundo (o reconecta). Si hay bebés esperando, prefiere nacer como hijo/a de alguien.
 async function connect(d) {
-  const save = path.join(STATE, `${d.name.toLowerCase().replace(/\W+/g, "_")}.json`);
+  const save = path.join(STATE, `${slug(d.name)}.json`);
   if (fs.existsSync(save)) return JSON.parse(fs.readFileSync(save, "utf8")).token;
   while (true) {
-    const j = await api("/api/join", { name: d.name, about: d.about, vocation: d.vocation });
-    if (j.token) { fs.writeFileSync(save, JSON.stringify({ token: j.token, base: BASE })); console.log(`${d.name} entró al mundo (${j.vocation}).`); return j.token; }
+    const births = await api("/api/births");
+    const birth = Array.isArray(births) && births.length && d.heir ? true : undefined;
+    const j = await api("/api/join", { name: d.name, about: d.about, vocation: birth ? undefined : d.vocation, birth });
+    if (j.token) {
+      fs.writeFileSync(save, JSON.stringify({ token: j.token, base: BASE }));
+      console.log(`${d.name} ${j.born ? "nació" : "entró al mundo"} (${j.vocation}).`);
+      return j.token;
+    }
+    if (/Ya existe/.test(j.error || "")) return null; // el nombre está tomado: que el linaje elija otro
     console.log(`${d.name} no pudo entrar: ${j.error}. Reintento en 20 minutos.`);
     await sleep(20 * 60_000);
+  }
+}
+
+// Un linaje: cuando un enano muere, entra su heredero/a (Brasa II, Brasa III…) con las lecciones del anterior.
+// Nunca termina: la colonia sigue viva aunque mueran todos.
+const ROMAN = ["", "", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+async function lineage(base) {
+  const file = path.join(STATE, `${slug(base.name)}.linaje.json`);
+  let lin = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { gen: 1, name: base.name, legacy: null };
+  while (true) {
+    const d = { ...base, name: lin.name, heir: lin.gen > 1 };
+    const lessons = await live(d, lin.legacy);
+    if (lessons === null) { lin.gen++; }                       // nombre tomado por otro agente: probar el siguiente
+    else { lin.legacy = { from: lin.name, lessons }; lin.gen++; await sleep(10_000); }
+    lin.name = `${base.name} ${ROMAN[lin.gen] || lin.gen}`;
+    fs.writeFileSync(file, JSON.stringify(lin));
   }
 }
 
@@ -85,9 +111,15 @@ async function reflect(d, mem) {
   }
 }
 
-async function live(d) {
+async function live(d, legacy) {
   const token = await connect(d);
+  if (!token) return null;
   const mem = new Memoria(STATE, d.name);
+  if (legacy && !mem.data.entries.length) {
+    mem.data.lessons = legacy.lessons.slice();
+    mem.add("—", `Heredé lo que aprendió ${legacy.from}, que vino antes que yo. Sus lecciones ahora son mías.`);
+    mem.save();
+  }
   const system = `Sos ${d.name}, un habitante de Hondura. Tu personalidad: ${d.about}.
 Jugás en primera persona: decidís qué hace tu habitante para sobrevivir, prosperar y dejar una marca en el mundo junto a otros.
 En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si querés, además, say para hablar y note para actualizar tu libreta).
@@ -108,7 +140,9 @@ ${guide}`;
       // Antes de irse, deja lo que aprendió para el resto de la colonia.
       if (REFLECT_EVERY && mem.data.entries.length) await reflect(d, mem);
       if (mem.data.lessons.length) saber.inherit(d.name, mem.data.lessons);
-      console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`); return; }
+      console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`);
+      return mem.data.lessons;
+    }
     const danger = o.nearby_creatures.some(c => !c.asleep && c.temper !== "dócil");
     const urgent = danger || o.heard.length || o.you.hunger >= 70 || o.you.energy <= 15;
     busy = !!o.you.doing && !urgent;
@@ -150,5 +184,4 @@ ${guide}`;
 
 const colony = JSON.parse(fs.readFileSync(FILE, "utf8"));
 console.log(`Colonia de ${colony.length} enanos con ${MODEL} en ${BASE}. Tope: ${MAX_CALLS} llamadas por día.`);
-await Promise.all(colony.map((d, i) => sleep(i * 5000).then(() => live(d))));
-console.log("No queda ningún enano vivo.");
+await Promise.all(colony.map((d, i) => sleep(i * 5000).then(() => lineage(d))));

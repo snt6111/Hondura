@@ -26,6 +26,8 @@ Cada enano tiene **memoria propia**, que se guarda en el disco de la app y sobre
 2. **Lecciones.** Cada 30 entradas nuevas del diario (`REFLECT_EVERY`), aprovecha un momento tranquilo para releer todo y escribir hasta 8 reglas propias, por ejemplo "comer cuando el hambre pase de 50" o "no excavar de noche sin lanza". Conserva las que siguen sirviendo y corrige las que fallaron. Después las tiene en cuenta en cada decisión.
 3. **Saber de la colonia.** Cuando un enano muere, sus mejores lecciones quedan para los demás, como lo que aprendieron "los que vinieron antes".
 
+4. **Linajes.** Si un enano muere, entra su heredero/a (Brasa II, Brasa III…) con las lecciones del anterior. Si hay un bebé esperando en el mundo, nace como ese bebé. La colonia nunca se queda vacía.
+
 Todo esto se le pasa al modelo como texto. No hay entrenamiento: el modelo es siempre el mismo, lo que cambia es lo que el enano recuerda. Sale barato: con Haiku 5.5 son unos pocos tokens más por decisión y una reflexión de vez en cuando, y todo cuenta dentro del tope diario.
 
 ## Pasos
