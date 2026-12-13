@@ -8,13 +8,18 @@ export const SKILLS = {
   carpinteria: { desc: "fabricar sin estación: tablones, hachas, picos, lanzas" },
   herreria: { desc: "fabricar en la forja" },
   cocina: { desc: "cocinar en el fogón" },
-  artesania: { desc: "fabricar en el taller" },
+  artesania: { desc: "fabricar en el taller y la curtiembre" },
+  alfareria: { desc: "trabajar en el horno: carbón, ladrillos, vasijas y vidrio" },
+  fundicion: { desc: "alear metales en la fundición: bronce y acero" },
+  tejeduria: { desc: "tejer en el telar" },
   construccion: { desc: "construir estructuras" },
   filo: { desc: "pelear con hachas" },
   punta: { desc: "pelear con lanzas" },
   golpe: { desc: "pelear con mazas, martillos, picos o a puño limpio" },
   distancia: { desc: "tirar con honda o ballesta" },
   escudo: { desc: "parar golpes con escudo" },
+  medicina: { desc: "tratar heridas" },
+  agricultura: { desc: "sembrar y cosechar" },
   exploracion: { desc: "revisar ruinas" },
 };
 
@@ -29,15 +34,16 @@ export const RUST_PER_DAY = 0.03; // se pierde el 3 % de la experiencia por día
 // Oficio de nacimiento → habilidades en las que tiene talento (aprende 1,5 veces más rápido).
 export const TALENT = {
   excavador: ["excavacion"],
-  herrero: ["herreria", "carpinteria", "artesania", "cocina"],
-  constructor: ["construccion"],
-  recolector: ["tala", "recoleccion"],
+  herrero: ["herreria", "fundicion", "carpinteria", "artesania", "cocina"],
+  constructor: ["construccion", "alfareria"],
+  recolector: ["tala", "recoleccion", "tejeduria", "agricultura"],
   cazador: ["filo", "punta", "golpe", "distancia", "escudo"],
   explorador: ["exploracion"],
+  curandero: ["medicina"],
 };
 
-const STATION_SKILL = { forge: "herreria", campfire: "cocina", workshop: "artesania" };
-const GATHER_SKILL = { stone: "excavacion", ore: "excavacion", wood: "tala", berries: "recoleccion", water: "recoleccion" };
+const STATION_SKILL = { forge: "herreria", campfire: "cocina", workshop: "artesania", tannery: "artesania", kiln: "alfareria", smelter: "fundicion", loom: "tejeduria" };
+const GATHER_SKILL = { copper_ore: "excavacion", tin_ore: "excavacion", clay: "recoleccion", sand: "recoleccion", fiber: "recoleccion", stone: "excavacion", ore: "excavacion", wood: "tala", berries: "recoleccion", water: "recoleccion" };
 
 // Qué habilidad usa una tarea en curso (o null si ninguna).
 export function skillOfTask(t, recipes) {
@@ -46,6 +52,8 @@ export function skillOfTask(t, recipes) {
   if (t.type === "craft") return STATION_SKILL[recipes[t.recipe]?.station] || "carpinteria";
   if (t.type === "build") return "construccion";
   if (t.type === "search") return "exploracion";
+  if (t.type === "treat") return "medicina";
+  if (t.type === "harvest") return "agricultura";
   return null;
 }
 

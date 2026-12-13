@@ -5,11 +5,15 @@
 export const WEAPONS = {
   axe: { dmg: 4, family: "filo", hands: 1 },
   battle_axe: { dmg: 11, family: "filo", hands: 1 },
+  steel_axe: { dmg: 15, family: "filo", hands: 1 },
   spear: { dmg: 7, family: "punta", hands: 1 },
   iron_spear: { dmg: 12, family: "punta", hands: 1 },
+  bronze_spear: { dmg: 9, family: "punta", hands: 1 },
+  steel_spear: { dmg: 16, family: "punta", hands: 1 },
   club: { dmg: 6, family: "golpe", hands: 1 },
   pickaxe: { dmg: 4, family: "golpe", hands: 2 },
   war_hammer: { dmg: 13, family: "golpe", hands: 2 },
+  steel_hammer: { dmg: 17, family: "golpe", hands: 2 },
   sling: { dmg: 4, family: "distancia", hands: 1, range: 5, ammo: "stone" },
   crossbow: { dmg: 10, family: "distancia", hands: 2, range: 6, ammo: "bolt" },
 };
@@ -23,7 +27,7 @@ export const FAMILIES = {
 
 // block: probabilidad base de parar un golpe entero. armor: lo que resta al daño cuando no para.
 export const SHIELDS = { wood_shield: { block: 0.15, armor: 1 }, iron_shield: { block: 0.25, armor: 2 } };
-export const ARMORS = { iron_armor: 6, hide_armor: 3 };
+export const ARMORS = { steel_armor: 9, iron_armor: 6, leather_armor: 4, hide_armor: 3 };
 export const HELMETS = { iron_helm: 2, hide_cap: 1 };
 
 export const BLOCK_PER_LEVEL = 0.05;
@@ -42,7 +46,7 @@ export function weaponOf(a) {
 
 export function shieldOf(a) {
   const w = WEAPONS[weaponOf(a)];
-  if (w?.hands === 2 || a.equip?.shield === "none") return null;
+  if (w?.hands === 2 || a.equip?.shield === "none" || (a.scars || []).some(x => x.id === "manco")) return null;
   const chosen = a.equip?.shield;
   if (chosen && a.inventory[chosen] && SHIELDS[chosen]) return chosen;
   return bestOf(a.inventory, SHIELDS, s => s.block);
