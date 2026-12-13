@@ -152,16 +152,17 @@ let histCache = { id: null, at: 0, html: "" };
 async function loadHistory(id) {
   if (histCache.id === id && Date.now() - histCache.at < 5000) { const h = document.getElementById("hist"); if (h) h.innerHTML = histCache.html; return; }
   const p = await (await fetch(`/api/agents/${id}`)).json();
-  histCache = { id, at: Date.now(), html: p.history.slice().reverse().map(e => `<div><span class="t">${esc(e.clock)}</span> ${esc(e.text)}</div>`).join("") };
+  const st = p.stats;
+  histCache = { id, at: Date.now(), html: `${p.parents?.length ? `Hijo/a de ${p.parents.map(esc).join(" y ")}. ` : ""}${p.children?.length ? `Hijos: ${p.children.map(esc).join(", ")}. ` : ""}<i>${esc(p.about)}</i>\nInventario: ${esc(inv(p.inventory))}\nJuntó ${st.gathered} · fabricó ${st.crafted} · construyó ${st.built} · excavó ${st.dug} · venció ${st.slain} · reliquias ${st.relics || 0}\n\n<b style="color:var(--ink)">Historia</b>\n` + p.history.slice().reverse().map(e => `<div><span class="t">${esc(e.clock)}</span> ${esc(e.text)}</div>`).join("") };
   const h = document.getElementById("hist"); if (h) h.innerHTML = histCache.html;
 }
 function detail() {
   const o = findSel(), d = document.getElementById("detail");
   if (!o) { d.className = "muted"; d.textContent = "Tocá un habitante o una criatura en el mapa."; return; }
   d.className = "";
-  if (selected.kind === "a") d.innerHTML = `<b style="color:${hue(o.name)}">${esc(o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}${o.parents?.length ? ` · hijo/a de ${o.parents.map(esc).join(" y ")}` : ""}\n<span class="muted">${esc(o.about)}</span>\nEn (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\nInventario: ${esc(inv(o.inventory))}\nJuntó ${o.stats.gathered} · fabricó ${o.stats.crafted} · construyó ${o.stats.built} · excavó ${o.stats.dug} · venció ${o.stats.slain}\n\n<b>Historia</b><div id="hist" class="muted">cargando…</div>`;
+  if (selected.kind === "a") d.innerHTML = `<b style="color:${hue(o.name)}">${esc(o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\nEn (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\n<div id="hist" class="muted">cargando…</div>`;
   if (selected.kind === "a") loadHistory(o.id);
-  else d.innerHTML = `<b style="color:var(--bad)">${esc(o.species)}</b> (${o.id})\nSalud ${o.hp}/${o.max_hp} · peligro ${o.danger} · ${esc(o.temper)}${o.asleep ? " · dormida" : ""}\n${esc(o.description)}`;
+  else { const b = state.bestiary.find(b => b.title === o.species); d.innerHTML = `<b style="color:var(--bad)">${esc(o.species)}</b> (${o.id})\nSalud ${o.hp}${b ? ` · peligro ${b.danger}` : ""}${o.asleep ? " · dormida" : ""}\n${esc(b?.description || "Nadie la estudió todavía.")}`; }
 }
 
 cv.addEventListener("click", e => {
@@ -187,7 +188,14 @@ document.getElementById("legend").innerHTML = Object.entries(NAMES).map(([k, n])
 
 function connect() {
   const es = new EventSource("/api/events");
-  es.onmessage = e => { state = JSON.parse(e.data); draw(); panels(); };
+  es.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.delta && state) {
+      const log = state.log.concat(m.log).slice(-60);
+      state = { ...state, ...m, log };
+    } else state = m;
+    draw(); panels();
+  };
   es.onerror = () => { document.getElementById("clock").textContent = "reconectando…"; };
 }
 connect();

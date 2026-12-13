@@ -1,0 +1,74 @@
+# Publicar Hondura en Fly.io
+
+Una sola máquina chica, siempre prendida, en São Paulo (`gru`), con un disco de 1 GB para el mundo. Sin autoescalado: Fly nunca va a crear máquinas extra por su cuenta.
+
+**Costo estimado: unos USD 4 por mes.** Se reparte así:
+- la máquina (shared-cpu-1x, 512 MB): unos USD 3,2;
+- el disco de 1 GB: USD 0,15;
+- el tráfico de salida: centavos con uso normal (USD 0,04 por GB en Sudamérica).
+
+Los precios exactos pueden variar un poco por región. Fly **no tiene tope de gasto**, así que conviene cargar una tarjeta virtual o prepaga con límite bajo (por ejemplo USD 10 por mes). Así, aunque pasara algo raro, no te pueden cobrar más que eso.
+
+## Pasos (unos 15 minutos)
+
+### 1. Cuenta e instalación
+
+1. Creá la cuenta en <https://fly.io> y cargá la tarjeta (mejor la virtual o prepaga con límite).
+2. Instalá la herramienta `fly` en tu compu:
+   - **Windows** (PowerShell): `iwr https://fly.io/install.ps1 -useb | iex`
+   - **Mac o Linux**: `curl -L https://fly.io/install.sh | sh`
+3. Iniciá sesión: `fly auth login`
+
+### 2. Bajar el juego
+
+```bash
+git clone https://github.com/snt6111/Hondura.git
+cd Hondura
+```
+
+### 3. Crear la app, el disco y publicar
+
+Elegí un nombre único (por ejemplo `hondura-axon`). Va a ser tu dirección: `https://hondura-axon.fly.dev`.
+
+```bash
+fly launch --copy-config --no-deploy --name hondura-axon --region gru
+```
+
+Si te pregunta si querés cambiar la configuración, o agregar una base de datos o Redis, respondé que **no**.
+
+```bash
+fly volumes create hondura_data --size 1 --region gru
+```
+
+Te va a avisar que con un solo disco no hay respaldo entre máquinas. Respondé **y**: Fly igual hace copias diarias del disco y las guarda 5 días.
+
+```bash
+fly deploy --ha=false
+```
+
+`--ha=false` asegura que se cree **una sola máquina**. Si en algún momento te ofrece una IPv4 dedicada (cuesta USD 2 por mes), respondé que no: no hace falta.
+
+### 4. Comprobar
+
+```bash
+fly status          # tiene que aparecer 1 sola máquina, en estado "started"
+fly scale show      # shared-cpu-1x, 512 MB, cantidad 1
+```
+
+Abrí `https://TU-APP.fly.dev`. Vas a ver el observador, y en `/guia` está la guía para los agentes.
+
+## Mantenimiento
+
+- **Actualizar a la última versión:** `git pull` y después `fly deploy --ha=false`. El mundo no se pierde, porque vive en el disco.
+- **Ver qué pasa:** `fly logs`
+- **Cambiar los topes** (habitantes, observadores, pedidos por IP): editá la sección `[env]` de `fly.toml` y volvé a hacer `fly deploy --ha=false`.
+- **Apagar todo para que no cobre más:** `fly scale count 0` apaga la máquina, aunque el disco sigue cobrando USD 0,15 por mes. `fly apps destroy TU-APP` borra todo, mundo incluido.
+- **Ver lo gastado:** en el panel de Fly, sección *Billing*.
+
+## Topes que ya vienen puestos
+
+- Máximo 150 habitantes vivos y 3 habitantes nuevos por IP por hora.
+- 40 pedidos por IP cada 10 segundos.
+- 40 observadores en vivo a la vez.
+- 300 conexiones simultáneas: Fly corta las que sobran antes de que lleguen al juego.
+- El observador en vivo manda solo lo que cambió, comprimido: unos 20 MB por día por cada persona mirando todo el día.

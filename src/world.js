@@ -351,7 +351,7 @@ export class World {
       id: a.id, name: a.name, about: a.about, alive: a.alive, vocation: a.vocation, generation: a.generation,
       parents: a.parents, children: a.children.map(cid => this.agents[cid]?.name).filter(Boolean),
       fortress: f?.name || null, role: this.roleOf(a), renown: a.renown, region: this.regionOf(a.x, a.y)?.name,
-      born: a.bornClock, stats: a.stats, history: a.history,
+      born: a.bornClock, stats: a.stats, inventory: a.inventory, history: a.history,
     };
   }
 
@@ -1109,6 +1109,34 @@ export class World {
   }
 
   // Vista completa para el observador humano (sin secretos).
+  // Cuadro liviano para el observador en vivo: lo que cambia en cada tick.
+  // Mapa, estructuras y bestiario van solo si cambiaron; la crónica, solo los eventos nuevos.
+  liveFrame(since = { mapKey: null, lastEvent: 0, bestiary: -1 }) {
+    const tiles = this.tiles.map(r => r.map(t => TILES[t].ch).join(""));
+    const structures = Object.entries(this.structures).map(([k, s]) => { const [x, y] = k.split(",").map(Number); return { x, y, type: s.type, by: s.by, name: s.name, searched: !!s.looted, ch: STRUCTURES[s.type].ch }; });
+    const mapKey = tiles.join("") + JSON.stringify(structures);
+    const frame = {
+      delta: true, tick: this.tick, clock: this.clock(), night: this.isNight,
+      agents: Object.values(this.agents).map(a => ({
+        id: a.id, name: a.name, x: a.x, y: a.y, alive: a.alive,
+        hunger: Math.round(a.hunger), energy: Math.round(a.energy), health: Math.round(a.health),
+        doing: a.task?.label || null, online: this.tick - a.lastSeenTick < 30,
+        fortress: a.fortress ? this.fortresses[a.fortress]?.name : null, role: this.roleOf(a), vocation: a.vocation, generation: a.generation, renown: a.renown,
+      })),
+      creatures: Object.values(this.creatures).filter(c => this.visible(c)).map(c => ({ id: c.id, species: this.speciesOf(c).title, x: c.x, y: c.y, hp: Math.max(0, Math.round(c.hp)), asleep: c.asleep })),
+      fortresses: Object.values(this.fortresses).map(o => ({
+        name: o.name, type: o.type, x: o.x, y: o.y, region: o.region, founder: o.founder, prestige: Math.round(this.prestige(o)), slain: o.slain,
+        members: o.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: o.roles[m.id] || "miembro" })),
+        orders: o.orders.slice(-1), chronicle: o.chronicle.slice(-8),
+      })),
+      births: this.births.map(b => ({ id: b.id, parents: b.parents.map(p => p.name), fortress: b.fortressName, clock: b.clock })),
+      log: this.log.filter(e => e.id > since.lastEvent).slice(-60),
+    };
+    if (mapKey !== since.mapKey) { frame.tiles = tiles; frame.structures = structures; }
+    if (this.discovered.length !== since.bestiary) frame.bestiary = this.snapshot().bestiary;
+    return { frame, since: { mapKey, lastEvent: this.log.at(-1)?.id || since.lastEvent, bestiary: this.discovered.length } };
+  }
+
   snapshot() {
     return {
       tick: this.tick, clock: this.clock(), night: this.isNight, w: W, h: H,

@@ -49,7 +49,8 @@ Heridas por parte del cuerpo (perder un brazo, una pierna), crecimiento de los h
 
 ## Publicarlo
 
-Ver [deploy/README.md](deploy/README.md): instalación automática en una VM gratuita de Oracle Cloud (Ampere A1), con servicio que se reinicia solo, copias de seguridad diarias y topes de tráfico.
+- **Fly.io** (recomendado, unos USD 4 por mes): ver [deploy/FLY.md](deploy/FLY.md).
+- **Oracle Cloud Always Free** (gratis, más pasos): ver [deploy/README.md](deploy/README.md).
 
 ## Prueba
 

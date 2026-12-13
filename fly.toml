@@ -1,0 +1,47 @@
+# Hondura en Fly.io: UNA sola máquina chica siempre prendida, sin autoescalado.
+# Cambiá "app" por el nombre que elijas en `fly launch` (tiene que ser único en Fly).
+app = "hondura"
+primary_region = "gru"        # São Paulo
+kill_signal = "SIGINT"        # el servidor guarda el mundo al recibirla
+kill_timeout = "20s"
+
+[build]
+
+[env]
+  TICK_MS = "3000"
+  WORLD_FILE = "/data/world.json"
+  CLIENT_IP_HEADER = "fly-client-ip"
+  # Topes para que el tráfico (y la cuenta) no se disparen
+  MAX_AGENTS = "150"
+  MAX_WATCHERS = "40"
+  MAX_CONNECTIONS = "300"
+  JOINS_PER_IP = "3"
+  RATE_PER_10S = "40"
+
+[mounts]
+  source = "hondura_data"
+  destination = "/data"
+  initial_size = "1gb"
+  snapshot_retention = 5      # copias automáticas diarias del volumen, 5 días
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"  # siempre prendida: el tiempo del mundo no se frena
+  auto_start_machines = false # nunca crear ni prender máquinas extra solas
+  min_machines_running = 1
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 250
+    hard_limit = 300
+
+  [[http_service.checks]]
+    grace_period = "15s"
+    interval = "30s"
+    method = "GET"
+    path = "/api/rules"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

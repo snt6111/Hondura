@@ -1,5 +1,6 @@
 // Servidor del mundo. Lo único que expone son acciones de juego: no hay forma de editar el mundo desde afuera.
 import http from "node:http";
+import zlib from "node:zlib";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +30,7 @@ const reqBucket = new Map(); // ip -> {n, t}
 function ipOf(req) {
   // Detrás de un proxy de confianza se puede activar TRUST_PROXY=1
   // (se usa la última IP de la lista: la que agregó nuestro proxy, que no se puede falsificar)
+  if (process.env.CLIENT_IP_HEADER && req.headers[process.env.CLIENT_IP_HEADER]) return String(req.headers[process.env.CLIENT_IP_HEADER]);
   if (process.env.TRUST_PROXY) return String(req.headers["x-forwarded-for"] || "").split(",").pop().trim() || req.socket.remoteAddress;
   return req.socket.remoteAddress;
 }
@@ -67,6 +69,7 @@ function authed(req) {
 }
 
 const sseClients = new Set();
+let liveSince = undefined;
 
 // ---------- rutas ----------
 const server = http.createServer(async (req, res) => {
@@ -91,11 +94,16 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/rules") return send(res, 200, { tick_ms: TICK_MS, ...rules() });
     if (req.method === "GET" && url.pathname === "/api/events") {
       if (sseClients.size >= MAX_WATCHERS) return send(res, 503, { error: "Hay demasiada gente mirando. Probá en un rato." });
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "access-control-allow-origin": "*" });
+      // Comprimido si el navegador acepta gzip: el observador en vivo es lo que más tráfico de salida genera.
+      const gzip = /\bgzip\b/.test(req.headers["accept-encoding"] || "");
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "access-control-allow-origin": "*", ...(gzip ? { "content-encoding": "gzip" } : {}) });
       req.socket.setTimeout(0);
-      res.write(`data: ${JSON.stringify(world.snapshot())}\n\n`);
-      sseClients.add(res);
-      req.on("close", () => sseClients.delete(res));
+      const out = gzip ? zlib.createGzip({ level: 6 }) : null;
+      if (out) out.pipe(res);
+      const client = { write: msg => { if (out) { out.write(msg); out.flush(); } else res.write(msg); } };
+      client.write(`data: ${JSON.stringify(world.snapshot())}\n\n`);
+      sseClients.add(client);
+      req.on("close", () => { sseClients.delete(client); out?.destroy(); });
       return;
     }
 
@@ -153,8 +161,11 @@ function baseUrl(req) {
 setInterval(() => {
   world.step();
   if (world.tick % 20 === 0) world.save(DATA);
+  // Un solo cuadro por tick para todos; quien se conecta recibe primero el mundo completo.
+  const { frame, since } = world.liveFrame(liveSince);
+  liveSince = since;
   if (sseClients.size) {
-    const msg = `data: ${JSON.stringify(world.snapshot())}\n\n`;
+    const msg = `data: ${JSON.stringify(frame)}\n\n`;
     for (const c of sseClients) c.write(msg);
   }
 }, TICK_MS);
