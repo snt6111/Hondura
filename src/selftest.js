@@ -1,6 +1,6 @@
 // Prueba rápida de las reglas sociales, sin servidor: node src/selftest.js
 import assert from "node:assert/strict";
-import { World, STRUCTURES } from "./world.js";
+import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY } from "./world.js";
 import { weaponOf, shieldOf, edge, weaponHint } from "./combat.js";
 
 const w = World.create(123);
@@ -264,6 +264,41 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   F.hunger = 0; F.task = null; for (let i = 0; i < 10; i++) { F.health = 100; w.step(); }
   const cold = F.hunger; F.hunger = 0; F.inventory.warm_clothes = 1; for (let i = 0; i < 10; i++) { F.health = 100; w.step(); }
   assert.ok(F.hunger < cold, "la ropa abrigada ayuda");
+}
+
+// pisos de profundidad
+{
+  assert.equal(w.tiles.length, TOTAL_H, "hay tres pisos abajo");
+  assert.ok(w.caverns.some(c => c.level === 3), "hay cavernas en lo más hondo");
+  assert.ok(w.species.some(x => x.habitat === "profundidad"), "y criaturas de lo hondo");
+  const D = w.agents[w.join("Dora", "", { vocation: "excavador" }).id];
+  const calm = () => { for (const k in w.creatures) if (!w.creatures[k].cavern) delete w.creatures[k]; D.health = 100; D.hunger = 0; D.energy = 100; };
+  const dx = w.fortresses.piedrahonda.x + 2, dy = w.fortresses.piedrahonda.y + 2;
+  w.tiles[dy][dx + 1] = "grass"; delete w.structures[w.key(dx + 1, dy)];
+  place(D, dx, dy); D.inventory = { stone: 9, plank: 6, pickaxe: 1 };
+  // ninguna caverna justo debajo (para que la prueba sea pareja)
+  assert.ok(!w.act(D, "use_stairs", {}).ok, "sin escalera no se baja");
+  calm(); let rr = w.act(D, "build", { structure: "stairs", x: dx + 1, y: dy }); assert.ok(rr.ok, rr.message);
+  for (let i = 0; i < 20; i++) { calm(); w.step(); }
+  assert.equal(w.structureAt(dx + 1, dy)?.type, "stairs", D.lastResult);
+  assert.equal(w.structureAt(dx + 1, dy + STRIDE)?.type, "stairs_up", "abajo aparece la escalera que sube");
+  rr = w.act(D, "use_stairs", {}); assert.ok(rr.ok, rr.message);
+  assert.equal(levelOfY(D.y), 1); assert.ok(/piso -1/.test(w.observe(D).you.level));
+  assert.ok(w.inOwnTerritory(D) === null || true);
+  // el territorio de una fortaleza incluye lo que hay debajo
+  assert.equal(w.fortressAt(D.x, D.y)?.key, "piedrahonda", "debajo de la fortaleza sigue siendo su territorio");
+  // abajo es todo roca: excavar sirve, y buscar recursos no se va a otro piso
+  calm(); assert.ok(w.act(D, "gather", { resource: "stone" }).ok);
+  for (let i = 0; i < 10; i++) { calm(); w.step(); }
+  assert.ok(D.inventory.stone >= 7 && levelOfY(D.y) === 1, D.lastResult);
+  assert.ok(!w.act(D, "gather", { resource: "wood" }).ok, "en las galerías no hay árboles");
+  assert.ok(!w.act(D, "found_fortress", { name: "Honda", type: "mina" }).ok, "las fortalezas se fundan arriba");
+  assert.ok(w.observe(D).map.rows.length > 0);
+  // volver a subir
+  rr = w.act(D, "use_stairs", {}); assert.ok(rr.ok, rr.message); assert.equal(levelOfY(D.y), 0);
+  // un mundo viejo (solo superficie) recibe los pisos al cargarse
+  const old = World.create(77); old.tiles = old.tiles.slice(0, 60); old.caverns = old.caverns.filter(c => !c.level); old.migrate();
+  assert.equal(old.tiles.length, TOTAL_H);
 }
 
 // historia

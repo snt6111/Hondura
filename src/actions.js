@@ -12,6 +12,7 @@ export const ACTIONS = [
   { name: "dig", description: "Excavar una casilla concreta de roca (^) o mineral (*) y dejar un túnel. Sirve para meterse en la montaña. Puede abrir cavernas ocultas.", params: { x: integer("columna"), y: integer("fila") } },
   { name: "craft", description: "Fabricar un objeto con una receta. Algunas necesitan estar cerca de una estación.", params: { recipe: str("receta", { enum: Object.keys(RECIPES) }) } },
   { name: "build", description: "Construir una estructura en una casilla libre (pasto, arena, tierra o túnel).", params: { structure: str("estructura", { enum: Object.keys(STRUCTURES).filter(k => !STRUCTURES[k].natural) }), x: integer("columna"), y: integer("fila") } },
+  { name: "use_stairs", description: "Usar una escalera que tengas al lado o debajo: > baja un piso, < sube uno. Las escaleras se construyen con build stairs y bajan hasta el piso -3.", params: {} },
   { name: "plant", description: "Sembrar en una parcela vacía (p) que tengas al lado, gastando su semilla. Los hongos solo crecen bajo tierra; lo demás, afuera y nunca en invierno. Se cosecha con gather.", params: { crop: str("cultivo", { enum: Object.keys(CROPS) }) } },
   { name: "eat", description: "Comer algo del inventario.", params: { item: str("comida", { enum: Object.keys(FOOD) }) } },
   { name: "sleep", description: "Dormir hasta recuperar energía. En una cama (B) se descansa el doble.", params: {} },

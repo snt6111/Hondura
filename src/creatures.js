@@ -73,12 +73,13 @@ function makeName(rnd) {
 // Una especie: el "molde" del que salen los individuos.
 export function makeSpecies(rnd, habitat) {
   const body = pick(rnd, BODIES);
-  const size = pickW(rnd, SIZES);
+  let size = pickW(rnd, SIZES);
+  if (habitat === "profundidad") { const s2 = pickW(rnd, SIZES); if (SIZES.indexOf(s2) > SIZES.indexOf(size)) size = s2; } // en lo hondo viven cosas más grandes
   const cover = pick(rnd, COVERINGS);
   const feats = [];
   while (feats.length < 1 + Math.floor(rnd() * 2)) { const f = pick(rnd, FEATURES); if (!feats.includes(f)) feats.push(f); }
   let temper = pick(rnd, TEMPERS);
-  if (habitat === "caverna" && temper.aggro === 0 && rnd() < 0.6) temper = TEMPERS[2];
+  if ((habitat === "caverna" || habitat === "profundidad") && temper.aggro === 0 && rnd() < 0.6) temper = TEMPERS[2];
   const name = makeName(rnd);
   const sum = k => feats.reduce((s, f) => s + (f[k] || 0), 0) + (cover[k] || 0);
   const hp = Math.round(size.hp * body.hp);
