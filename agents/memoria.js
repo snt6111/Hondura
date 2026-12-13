@@ -28,10 +28,11 @@ export class Memoria {
   }
 
   // Lo que el enano nota por sí mismo al mirar el mundo: resultados de tareas largas, lo que oyó, golpes que recibió.
-  observe(o) {
+  // skip(texto): lo que no vale la pena anotar (la charla de otros que no te nombra), para que no tape tus propios resultados.
+  observe(o, skip = () => false) {
     const d = this.data, p = d.prev, clock = o.time.clock;
     if (o.last_result && o.last_result !== p.lastResult && p.lastResult !== undefined) this.add(clock, `Resultado: ${o.last_result}`);
-    for (const h of o.heard || []) this.add(clock, `Oí/pasó: ${h.text}`);
+    for (const h of o.heard || []) if (!skip(h.text)) this.add(clock, `Oí/pasó: ${h.text}`);
     if (p.health != null && o.you.health <= p.health - 10) this.add(clock, `Perdí salud: ${p.health} → ${o.you.health} (hambre ${o.you.hunger}, energía ${o.you.energy}).`);
     if (p.region && o.you.region !== p.region) this.add(clock, `Llegué a ${o.you.region}.`);
     d.prev = { lastResult: o.last_result, health: o.you.health, region: o.you.region };
