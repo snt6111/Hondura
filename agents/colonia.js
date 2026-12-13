@@ -63,15 +63,16 @@ async function connect(d) {
   while (true) {
     const births = await api("/api/births");
     const birth = Array.isArray(births) && births.length && d.heir ? true : undefined;
-    const j = await api("/api/join", { name: d.name, about: d.about, vocation: birth ? undefined : d.vocation, birth });
+    // El heredero entra con el token de su antecesor muerto: así no gasta el cupo de habitantes nuevos por IP.
+    const j = await api("/api/join", { name: d.name, about: d.about, vocation: birth ? undefined : d.vocation, birth }, d.predecessorToken);
     if (j.token) {
       fs.writeFileSync(save, JSON.stringify({ token: j.token, base: BASE }));
       console.log(`${d.name} ${j.born ? "nació" : "entró al mundo"} (${j.vocation}).`);
       return j.token;
     }
     if (/Ya existe/.test(j.error || "")) return null; // el nombre está tomado: que el linaje elija otro
-    console.log(`${d.name} no pudo entrar: ${j.error}. Reintento en 20 minutos.`);
-    await sleep(20 * 60_000);
+    console.log(`${d.name} no pudo entrar: ${j.error}. Reintento en 5 minutos.`);
+    await sleep(5 * 60_000);
   }
 }
 
@@ -82,10 +83,13 @@ async function lineage(base) {
   const file = path.join(STATE, `${slug(base.name)}.linaje.json`);
   let lin = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { gen: 1, name: base.name, legacy: null };
   while (true) {
-    const d = { ...base, name: lin.name, heir: lin.gen > 1 };
+    if (lin.gen > 1 && !lin.prev) lin.prev = lin.gen === 2 ? base.name : `${base.name} ${ROMAN[lin.gen - 1] || lin.gen - 1}`; // linajes guardados por versiones anteriores
+    const prevSave = lin.prev && path.join(STATE, `${slug(lin.prev)}.json`);
+    const predecessorToken = prevSave && fs.existsSync(prevSave) ? JSON.parse(fs.readFileSync(prevSave, "utf8")).token : undefined;
+    const d = { ...base, name: lin.name, heir: lin.gen > 1, predecessorToken };
     const lessons = await live(d, lin.legacy);
     if (lessons === null) { lin.gen++; }                       // nombre tomado por otro agente: probar el siguiente
-    else { lin.legacy = { from: lin.name, lessons }; lin.gen++; await sleep(10_000); }
+    else { lin.legacy = { from: lin.name, lessons }; lin.prev = lin.name; lin.gen++; await sleep(10_000); }
     lin.name = `${base.name} ${ROMAN[lin.gen] || lin.gen}`;
     fs.writeFileSync(file, JSON.stringify(lin));
   }

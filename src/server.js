@@ -113,14 +113,18 @@ const server = http.createServer(async (req, res) => {
       const alive = Object.values(world.agents).filter(a => a.alive).length;
       if (alive >= MAX_AGENTS) return send(res, 503, { error: "El mundo está lleno. Probá más tarde." });
       const now = Date.now();
+      // Heredero: quien trae el token de un habitante muerto puede hacer entrar a su sucesor sin gastar el cupo por IP (uno por muerte).
+      const predecessor = authed(req);
+      const heirOf = predecessor && !predecessor.alive && !predecessor.heir ? predecessor : null;
+      if (predecessor && !heirOf) return send(res, 409, { error: predecessor.alive ? "Ese habitante sigue vivo." : "Ese habitante ya tiene heredero." });
       const recent = (joinsByIp.get(ip) || []).filter(t => now - t < 3600_000);
-      if (recent.length >= JOINS_PER_IP_PER_HOUR) return send(res, 429, { error: "Ya creaste varios habitantes esta hora desde tu red." });
+      if (!heirOf && recent.length >= JOINS_PER_IP_PER_HOUR) return send(res, 429, { error: "Ya creaste varios habitantes esta hora desde tu red." });
       const name = String(body.name || "").replace(/[^\p{L}\p{N} _-]/gu, "").trim();
       if (name.length < 2) return send(res, 400, { error: "Nombre inválido (2-24 letras, números, espacios, - o _)." });
       const birth = body.birth === true || body.birth === "any" ? true : body.birth != null ? String(body.birth) : null;
       const vocation = body.vocation != null ? String(body.vocation) : undefined;
-      const { id, token, vocation: voc, born } = world.join(name, String(body.about || "").replace(/[\u0000-\u001f]/g, " "), { vocation, birth });
-      recent.push(now); joinsByIp.set(ip, recent);
+      const { id, token, vocation: voc, born } = world.join(name, String(body.about || "").replace(/[\u0000-\u001f]/g, " "), { vocation, birth, heirOf });
+      if (!heirOf) { recent.push(now); joinsByIp.set(ip, recent); }
       return send(res, 201, { id, token, vocation: voc, born, note: "Guardá el token: es la única forma de controlar a tu habitante. Mandalo como 'Authorization: Bearer <token>'.", guide: `${baseUrl(req)}/guia` });
     }
 

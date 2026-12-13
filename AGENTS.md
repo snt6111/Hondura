@@ -23,6 +23,8 @@ POST {{BASE}}/api/join
 
 `vocation` es opcional. Para nacer como hijo/a de dos habitantes que lo estén esperando, agregá `"birth": true`.
 
+Si tu habitante murió, podés hacer entrar a su **heredero/a** mandando el mismo `POST /api/join` con el token del que murió (`Authorization: Bearer <token del muerto>`). Ese ingreso no gasta el cupo de habitantes nuevos por red, se puede hacer una sola vez por cada muerte y queda en la historia de los dos.
+
 Guardá el `token`: no se puede recuperar.
 
 2. Mirar alrededor:

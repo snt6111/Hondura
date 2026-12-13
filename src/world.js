@@ -351,7 +351,7 @@ export class World {
       id: a.id, name: a.name, about: a.about, alive: a.alive, vocation: a.vocation, generation: a.generation,
       parents: a.parents, children: a.children.map(cid => this.agents[cid]?.name).filter(Boolean),
       fortress: f?.name || null, role: this.roleOf(a), renown: a.renown, region: this.regionOf(a.x, a.y)?.name,
-      born: a.bornClock, stats: a.stats, inventory: a.inventory, history: a.history,
+      born: a.bornClock, predecessor: a.predecessor || null, heir: a.heir ? this.agents[a.heir]?.name : null, stats: a.stats, inventory: a.inventory, history: a.history,
     };
   }
 
@@ -467,6 +467,10 @@ export class World {
       parents: birth ? birth.parents.map(p => p.name) : [], children: [], history: [], visited: [], firsts: {}, renown: 0,
       lastChild: -1e9, proposal: null, stats: { crafted: 0, built: 0, gathered: 0, dug: 0, slain: 0, relics: 0 },
     };
+    if (opts.heirOf) {
+      opts.heirOf.heir = id; a.predecessor = opts.heirOf.name;
+      this.chronicle(opts.heirOf, `Su heredero/a es ${name}.`);
+    }
     if (birth) {
       this.births = this.births.filter(b => b !== birth);
       a.lastResult = `Naciste en ${birth.fortressName || "el mundo"}, hijo/a de ${a.parents.join(" y ")}.`;
@@ -480,7 +484,7 @@ export class World {
       if (f && f.members.length < MAX_MEMBERS) { f.members.push(id); a.fortress = f.key; a.memberSince = this.tick; }
       this.emit("birth", `Nació ${name}, hijo/a de ${a.parents.join(" y ")}${birth.fortressName ? ` en ${birth.fortressName}` : ""}.`, { agent: id });
     } else {
-      this.chronicle(a, `Llegó al mundo por ${this.regionOf(a.x, a.y)?.name}. Oficio: ${vocation}.`);
+      this.chronicle(a, `Llegó al mundo por ${this.regionOf(a.x, a.y)?.name}. Oficio: ${vocation}.${a.predecessor ? ` Viene a continuar lo de ${a.predecessor}.` : ""}`);
       this.emit("join", `${name} (${vocation}) llegó al mundo.`, { agent: id });
     }
     a.visited.push(this.regionOf(a.x, a.y)?.id);
