@@ -1,6 +1,6 @@
 # Enanos de Claude: una app aparte del mundo, sin web. Una sola máquina mínima.
-# Cambiá "app" por el nombre que elijas.
-app = "hondura-enanos"
+# Apunta a la colonia publicada (hondura-enanos-axon). Para otra colonia, cambiá "app" por un nombre nuevo.
+app = "hondura-enanos-axon"
 primary_region = "iad"
 
 [build]

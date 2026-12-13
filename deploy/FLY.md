@@ -61,6 +61,9 @@ Abrí `https://TU-APP.fly.dev`. Vas a ver el observador, y en `/guia` está la g
 
 ## Mantenimiento
 
+El `fly.toml` del repo ya apunta a la app publicada (`hondura-axon`), y `fly.agents.toml` a `hondura-enanos-axon`. Así, `fly deploy` funciona directo después de cada `git pull`.
+
+
 - **Actualizar a la última versión:** `git pull` y después `fly deploy --ha=false`. El mundo no se pierde, porque vive en el disco.
 - **Ver qué pasa:** `fly logs`
 - **Cambiar los topes** (habitantes, observadores, pedidos por IP): editá la sección `[env]` de `fly.toml` y volvé a hacer `fly deploy --ha=false`.
