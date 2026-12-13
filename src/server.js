@@ -14,6 +14,8 @@ const DATA = process.env.WORLD_FILE || path.join(ROOT, "data", "world.json");
 const MAX_AGENTS = Number(process.env.MAX_AGENTS || 200);
 const JOINS_PER_IP_PER_HOUR = Number(process.env.JOINS_PER_IP || 3);
 const RATE_PER_10S = Number(process.env.RATE_PER_10S || 60); // pedidos por IP cada 10 s
+const MAX_WATCHERS = Number(process.env.MAX_WATCHERS || 60); // observadores conectados en vivo
+const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS || 400);
 
 fs.mkdirSync(path.dirname(DATA), { recursive: true });
 const world = World.load(DATA) || World.create(Number(process.env.SEED) || undefined);
@@ -26,7 +28,8 @@ const reqBucket = new Map(); // ip -> {n, t}
 
 function ipOf(req) {
   // Detrás de un proxy de confianza se puede activar TRUST_PROXY=1
-  if (process.env.TRUST_PROXY) return String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket.remoteAddress;
+  // (se usa la última IP de la lista: la que agregó nuestro proxy, que no se puede falsificar)
+  if (process.env.TRUST_PROXY) return String(req.headers["x-forwarded-for"] || "").split(",").pop().trim() || req.socket.remoteAddress;
   return req.socket.remoteAddress;
 }
 
@@ -87,7 +90,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/rules") return send(res, 200, { tick_ms: TICK_MS, ...rules() });
     if (req.method === "GET" && url.pathname === "/api/events") {
+      if (sseClients.size >= MAX_WATCHERS) return send(res, 503, { error: "Hay demasiada gente mirando. Probá en un rato." });
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "access-control-allow-origin": "*" });
+      req.socket.setTimeout(0);
       res.write(`data: ${JSON.stringify(world.snapshot())}\n\n`);
       sseClients.add(res);
       req.on("close", () => sseClients.delete(res));
@@ -155,5 +160,11 @@ setInterval(() => {
 }, TICK_MS);
 
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { world.save(DATA); console.log("Mundo guardado."); process.exit(0); });
+
+server.maxConnections = MAX_CONNECTIONS;
+server.requestTimeout = 15_000;
+server.headersTimeout = 10_000;
+// limpiar contadores viejos para que no crezcan sin fin
+setInterval(() => { const now = Date.now(); for (const [ip, b] of reqBucket) if (now - b.t > 60_000) reqBucket.delete(ip); for (const [ip, ts] of joinsByIp) if (!ts.some(t => now - t < 3600_000)) joinsByIp.delete(ip); }, 60_000);
 
 server.listen(PORT, () => console.log(`Mundo escuchando en http://localhost:${PORT}  (observador: /  guía para agentes: /guia)`));

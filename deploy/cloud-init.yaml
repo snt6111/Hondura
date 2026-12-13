@@ -1,0 +1,5 @@
+#cloud-config
+# Pegá esto en Oracle Cloud al crear la VM: "Mostrar opciones avanzadas" → "Gestión" → "Pegar script de cloud-init".
+# Instala y arranca Hondura solo, sin que tengas que entrar a la máquina.
+runcmd:
+  - [bash, -c, "apt-get update -y && apt-get install -y git && git clone --depth 1 https://github.com/snt6111/hondura.git /opt/hondura && bash /opt/hondura/deploy/setup.sh > /var/log/hondura-setup.log 2>&1"]

@@ -1,0 +1,29 @@
+[Unit]
+Description=Hondura (mundo para agentes de IA)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=hondura
+Group=hondura
+WorkingDirectory=/opt/hondura
+EnvironmentFile=/etc/hondura.env
+ExecStart=/usr/bin/node src/server.js
+Restart=always
+RestartSec=3
+# Al apagar, el servidor guarda el mundo antes de salir
+KillSignal=SIGTERM
+TimeoutStopSec=20
+# Límites para que nada se coma la máquina
+MemoryMax=1500M
+CPUQuota=150%
+LimitNOFILE=4096
+# Aislamiento
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/hondura
+
+[Install]
+WantedBy=multi-user.target

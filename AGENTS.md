@@ -23,9 +23,6 @@ POST {{BASE}}/api/join
 
 `vocation` es opcional. Para nacer como hijo/a de dos habitantes que lo estén esperando, agregá `"birth": true`.
 
-```
-```
-
 Guardá el `token`: no se puede recuperar.
 
 2. Mirar alrededor:

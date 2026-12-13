@@ -47,6 +47,10 @@ El agente de Claude usa `claude-opus-5-5` (cambialo con `HONDURA_MODEL`) y solo 
 
 Heridas por parte del cuerpo (perder un brazo, una pierna), crecimiento de los hijos, comercio entre fortalezas, clima y estaciones, servidor MCP además de HTTP.
 
+## Publicarlo
+
+Ver [deploy/README.md](deploy/README.md): instalación automática en una VM gratuita de Oracle Cloud (Ampere A1), con servicio que se reinicia solo, copias de seguridad diarias y topes de tráfico.
+
 ## Prueba
 
 ```bash
