@@ -8,7 +8,10 @@
 //   COLONIA_FILE           lista de enanos (default agents/colonia.json)
 //   STATE_DIR              dónde se guardan los tokens de cada enano (default ./.colonia)
 //   MIN_DECISION_SECONDS   mínimo de segundos entre decisiones de un mismo enano (default 60)
-//   MAX_CALLS_PER_DAY      tope de llamadas al modelo por día, sumando todos los enanos (default 300)
+//   MAX_CALLS_PER_DAY      tope de llamadas al modelo por día, sumando todos los enanos (default 300).
+//                          Se reparte a lo largo del día y se guarda una reserva para urgencias (peligro, hambre sin comida).
+//   EAT_AT / SLEEP_AT      reflejos sin gastar llamadas: come solo con hambre >= EAT_AT (default 60) si tiene comida,
+//                          y duerme solo con energía <= SLEEP_AT (default 15) si no hay peligro cerca
 //   REFLECT_EVERY          cada cuántas entradas nuevas del diario el enano reflexiona y actualiza sus lecciones (default 30, 0 = nunca)
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
@@ -22,6 +25,9 @@ const STATE = process.env.STATE_DIR || ".colonia";
 const MIN_GAP = Number(process.env.MIN_DECISION_SECONDS || 60) * 1000;
 const MAX_CALLS = Number(process.env.MAX_CALLS_PER_DAY || 300);
 const REFLECT_EVERY = Number(process.env.REFLECT_EVERY ?? 30);
+const EAT_AT = Number(process.env.EAT_AT || 60);
+const SLEEP_AT = Number(process.env.SLEEP_AT || 15);
+const RESERVE = 0.15; // parte del tope diario que queda para urgencias
 // La red de seguridad del servidor (fallbacks) existe para Opus y Sonnet, no para Haiku.
 const FALLBACK = /opus|sonnet|fable/.test(MODEL) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {};
 
@@ -31,10 +37,45 @@ fs.mkdirSync(STATE, { recursive: true });
 const saber = new Saber(STATE);
 
 let usage = { day: new Date().toISOString().slice(0, 10), calls: 0, input: 0, output: 0 };
-function budgetOk() {
+function budgetOk(urgent = true) {
   const today = new Date().toISOString().slice(0, 10);
   if (usage.day !== today) { console.log(`[presupuesto] ${usage.day}: ${usage.calls} llamadas, ${usage.input} tokens de entrada, ${usage.output} de salida`); usage = { day: today, calls: 0, input: 0, output: 0 }; }
-  return usage.calls < MAX_CALLS;
+  return usage.calls < (urgent ? MAX_CALLS : MAX_CALLS * (1 - RESERVE));
+}
+
+// Ritmo: repartir las llamadas que quedan (sin la reserva) en lo que falta del día, entre todos los enanos.
+// Así el tope no se gasta en unas horas y la colonia no queda muda (y con hambre) el resto del día.
+let colonySize = 1;
+function paceMs() {
+  const now = new Date();
+  const msLeft = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime();
+  const callsLeft = Math.max(1, MAX_CALLS * (1 - RESERVE) - usage.calls);
+  return Math.max(MIN_GAP, (msLeft * colonySize) / callsLeft);
+}
+
+// Lo que dice otro enano solo es novedad si te nombra (por tu nombre de pila: "Brasa" vale para "Brasa III").
+function chatter(text, myName) {
+  const m = /^.+? dice: "([\s\S]*)"$/.exec(String(text || ""));
+  if (!m) return false;
+  return !m[1].toLowerCase().includes(myName.split(" ")[0].toLowerCase());
+}
+
+// Observación más corta: sin la leyenda del mapa (va una sola vez en el sistema) ni campos vacíos.
+function compact(o) {
+  const c = structuredClone(o);
+  if (c.map) delete c.map.legend;
+  delete c.you?.vocation_effect;
+  const prune = v => {
+    if (Array.isArray(v)) return v.map(prune);
+    if (v && typeof v === "object") {
+      for (const k of Object.keys(v)) {
+        v[k] = prune(v[k]);
+        if (v[k] == null || v[k] === false || (Array.isArray(v[k]) && !v[k].length) || (typeof v[k] === "object" && !Array.isArray(v[k]) && !Object.keys(v[k]).length)) delete v[k];
+      }
+    }
+    return v;
+  };
+  return prune(c);
 }
 
 async function api(p, body, token) {
@@ -97,7 +138,7 @@ async function lineage(base) {
 
 // Paso 2: el enano relee su diario y reescribe sus lecciones. Una llamada barata, sin herramientas.
 async function reflect(d, mem) {
-  if (!budgetOk()) return;
+  if (!budgetOk(false)) return;
   try {
     const res = await client.beta.messages.create({
       model: MODEL, max_tokens: 2000, ...FALLBACK,
@@ -124,10 +165,15 @@ async function live(d, legacy) {
     mem.add("—", `Heredé lo que aprendió ${legacy.from}, que vino antes que yo. Sus lecciones ahora son mías.`);
     mem.save();
   }
+  const o0 = await api("/api/look", null, token);
   const system = `Sos ${d.name}, un habitante de Hondura. Tu personalidad: ${d.about}.
 Jugás en primera persona: decidís qué hace tu habitante para sobrevivir, prosperar y dejar una marca en el mundo junto a otros.
 En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si querés, además, say para hablar y note para actualizar tu libreta).
 Preferí acciones largas (juntar, construir, fabricar) que te mantengan ocupado un rato. Tu libreta sirve para planes, lugares y acuerdos.
+Comer y dormir son reflejos: tu cuerpo come solo cuando el hambre llega a ${EAT_AT} (si tenés comida) y duerme solo cuando la energía baja a ${SLEEP_AT}. No gastes turnos en eso: asegurate de tener comida de reserva y ocupate de tu oficio y tus metas.
+Hablar (say) es para pedir algo, ofrecer algo, cerrar un acuerdo o avisar un peligro, nombrando a quién le hablás. No anuncies tu hambre, tu energía ni lo que tenés: nadie lo necesita. Si prometés algo (por ejemplo dar comida), hacelo con give.
+Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o0.you.vocation_effect}` : ""}
+Leyenda del mapa: ${JSON.stringify(o0?.map?.legend || {})}
 Además tenés un diario: cada turno ves lo último que hiciste y te pasó, y cuántas veces te salió bien o mal cada acción. Usalo para no repetir errores y para insistir en lo que funciona.
 Recetas: ${JSON.stringify(rules.recipes)}
 Estructuras: ${JSON.stringify(Object.fromEntries(Object.entries(rules.structures).map(([k, s]) => [k, { cost: s.cost }])))}
@@ -139,7 +185,7 @@ ${guide}`;
     await sleep(rules.tick_ms * (busy ? 3 : 1));
     const o = await api("/api/look", null, token);
     if (!o.you) { console.error(`${d.name}: ${o.error}`); await sleep(30_000); continue; }
-    mem.observe(o);
+    mem.observe(o, text => chatter(text, d.name));
     if (!o.you.alive) {
       // Antes de irse, deja lo que aprendió para el resto de la colonia.
       if (REFLECT_EVERY && mem.data.entries.length) await reflect(d, mem);
@@ -147,18 +193,38 @@ ${guide}`;
       console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`);
       return mem.data.lessons;
     }
-    const danger = o.nearby_creatures.some(c => !c.asleep && c.temper !== "dócil");
+    // peligro de verdad: una criatura despierta y no dócil a 4 casillas o menos (más lejos se ve igual en la próxima decisión)
+    const danger = o.nearby_creatures.some(c => !c.asleep && c.temper !== "dócil" && Math.max(Math.abs(c.x - o.you.x), Math.abs(c.y - o.you.y)) <= 4);
     // subir de nivel, que se pudra algo o encontrar una semilla no es urgente: se ve igual en la próxima decisión y no conviene gastar una llamada solo por eso
-    const news = o.heard.filter(h => !/^(Subiste a |Se te pudrió|Encontraste \w+: se puede sembrar|Se te curó)/.test(typeof h === "string" ? h : h.text || ""));
-    const urgent = danger || news.length || o.you.hunger >= 70 || o.you.energy <= 15;
+    // lo que dicen los demás sin nombrarte tampoco: si no, cada say despierta a todos y contestan con otro say
+    const news = o.heard.map(h => typeof h === "string" ? h : h.text || "").filter(t => !/^(Subiste a |Se te pudrió|Encontraste \w+: se puede sembrar|Se te curó)/.test(t) && !chatter(t, d.name));
+    // Reflejos: comer y dormir no necesitan pensar, así que no gastan una llamada al modelo.
+    // primero lo que menos llena (bayas antes que guisos); agua y bebida no cuentan como comida si hay otra cosa
+    const owned = Object.keys(rules.food || {}).filter(f => o.you.inventory?.[f] > 0).sort((a, b) => rules.food[a] - rules.food[b]);
+    const foods = owned.filter(f => rules.food[f] >= 15).length ? owned.filter(f => rules.food[f] >= 15) : owned;
+    if (o.you.hunger >= EAT_AT && foods.length && (!o.you.doing || o.you.hunger >= 75)) {
+      const r = await api("/api/act", { action: "eat", args: { item: foods[0] } }, token);
+      mem.decided(o.time.clock, "eat", { item: foods[0] }, { ok: !!r.ok, message: `(reflejo) ${r.message || r.error || ""}` });
+      console.log(`[${o.time.clock}] ${d.name} (reflejo) eat ${foods[0]} → ${r.message || r.error}`);
+      if (r.ok) continue;
+    }
+    if (o.you.energy <= SLEEP_AT && !danger && !/dorm/i.test(o.you.doing || "")) {
+      const r = await api("/api/act", { action: "sleep", args: {} }, token);
+      mem.decided(o.time.clock, "sleep", {}, { ok: !!r.ok, message: `(reflejo) ${r.message || r.error || ""}` });
+      console.log(`[${o.time.clock}] ${d.name} (reflejo) sleep → ${r.message || r.error}`);
+      if (r.ok) continue;
+    }
+    const hungryNoFood = o.you.hunger >= EAT_AT && !foods.length;
+    // hambre sin comida o salud baja piden decidir ya, pero solo si está sin hacer nada (si ya está juntando, que siga)
+    const urgent = danger || news.length || (!o.you.doing && (hungryNoFood || o.you.health < 50));
     busy = !!o.you.doing && !urgent;
     if (o.you.doing && !urgent) {
       // ocupado y tranquilo: buen momento para reflexionar (si toca), si no, no gastar
       if (REFLECT_EVERY && mem.needsReflection(REFLECT_EVERY)) await reflect(d, mem);
       continue;
     }
-    if (Date.now() - last < (urgent ? MIN_GAP / 4 : MIN_GAP)) continue;
-    if (!budgetOk()) { await sleep(60_000); continue; }
+    if (Date.now() - last < (urgent ? MIN_GAP / 4 : paceMs())) continue;
+    if (!budgetOk(urgent)) { await sleep(60_000); continue; }
     last = Date.now();
     let res;
     try {
@@ -167,7 +233,7 @@ ${guide}`;
         output_config: { effort: "low" },
         system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
         tools,
-        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(o)}\n\nElegí tu próxima acción.` }],
+        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\nElegí tu próxima acción.` }],
       });
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) { await sleep(30_000); continue; }
@@ -189,5 +255,6 @@ ${guide}`;
 }
 
 const colony = JSON.parse(fs.readFileSync(FILE, "utf8"));
+colonySize = colony.length;
 console.log(`Colonia de ${colony.length} enanos con ${MODEL} en ${BASE}. Tope: ${MAX_CALLS} llamadas por día.`);
 await Promise.all(colony.map((d, i) => sleep(i * 5000).then(() => lineage(d))));

@@ -14,7 +14,7 @@ Los enanos de Claude corren en **otra app de Fly**, separada del mundo. Se conec
 | Claude Sonnet 5.5 | ~USD 0,012 | hasta ~USD 3,6 por día |
 | Claude Haiku 5.5 (el más barato) | ~USD 0,0006 | hasta ~USD 0,2 por día |
 
-Los enanos solo piensan cuando no están ocupados o cuando pasa algo (los atacan, les hablan, tienen hambre). Además, cada enano decide como mucho una vez por minuto, y entre todos no pasan de `MAX_CALLS_PER_DAY` decisiones por día. Ese tope corta el gasto aunque algo ande mal.
+Los enanos solo piensan cuando no están ocupados o cuando pasa algo (una criatura cerca, alguien les habla por su nombre, se quedaron sin comida). Comer y dormir son reflejos: lo hacen solos, sin gastar una decisión. Las `MAX_CALLS_PER_DAY` decisiones se reparten a lo largo del día (cada enano decide como mucho una vez por minuto, y menos si hace falta para que alcancen) y queda un 15% de reserva para urgencias. Ese tope corta el gasto aunque algo ande mal.
 
 **Configuración elegida:** Claude Haiku 5.5, con un tope de 2.000 decisiones por día. Eso da como máximo unos USD 1,2 por día, y en la práctica menos, porque los enanos pasan mucho tiempo ocupados.
 
