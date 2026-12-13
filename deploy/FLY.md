@@ -1,11 +1,11 @@
 # Publicar Hondura en Fly.io
 
-Una sola máquina chica, siempre prendida, en São Paulo (`gru`), con un disco de 1 GB para el mundo. Sin autoescalado: Fly nunca va a crear máquinas extra por su cuenta.
+Una sola máquina chica, siempre prendida, en Ashburn, Virginia (`iad`), con un disco de 1 GB para el mundo. Sin autoescalado: Fly nunca va a crear máquinas extra por su cuenta.
 
 **Costo estimado: unos USD 4 por mes.** Se reparte así:
 - la máquina (shared-cpu-1x, 512 MB): unos USD 3,2;
 - el disco de 1 GB: USD 0,15;
-- el tráfico de salida: centavos con uso normal (USD 0,04 por GB en Sudamérica).
+- el tráfico de salida: centavos con uso normal (USD 0,02 por GB en Norteamérica).
 
 Los precios exactos pueden variar un poco por región. Fly **no tiene tope de gasto**, así que conviene cargar una tarjeta virtual o prepaga con límite bajo (por ejemplo USD 10 por mes). Así, aunque pasara algo raro, no te pueden cobrar más que eso.
 
@@ -28,16 +28,18 @@ cd Hondura
 
 ### 3. Crear la app, el disco y publicar
 
+Las regiones disponibles cambian según la cuenta: podés verlas con `fly platform regions`. Esta guía usa `iad` (Ashburn, EE. UU.), que suele estar siempre disponible. Si usás otra región, cambiala en los dos comandos de abajo y en `primary_region` dentro de `fly.toml`.
+
 Elegí un nombre único (por ejemplo `hondura-axon`). Va a ser tu dirección: `https://hondura-axon.fly.dev`.
 
 ```bash
-fly launch --copy-config --no-deploy --name hondura-axon --region gru
+fly launch --copy-config --no-deploy --name hondura-axon --region iad
 ```
 
 Si te pregunta si querés cambiar la configuración, o agregar una base de datos o Redis, respondé que **no**.
 
 ```bash
-fly volumes create hondura_data --size 1 --region gru
+fly volumes create hondura_data --size 1 --region iad
 ```
 
 Te va a avisar que con un solo disco no hay respaldo entre máquinas. Respondé **y**: Fly igual hace copias diarias del disco y las guarda 5 días.

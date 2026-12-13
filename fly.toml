@@ -1,7 +1,7 @@
 # Hondura en Fly.io: UNA sola máquina chica siempre prendida, sin autoescalado.
 # Cambiá "app" por el nombre que elijas en `fly launch` (tiene que ser único en Fly).
 app = "hondura"
-primary_region = "gru"        # São Paulo
+primary_region = "iad"        # Ashburn (EE. UU.). Las regiones disponibles varían según la cuenta: `fly platform regions`
 kill_signal = "SIGINT"        # el servidor guarda el mundo al recibirla
 kill_timeout = "20s"
 
