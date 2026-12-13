@@ -1,0 +1,1174 @@
+// Núcleo de la simulación: mapa, habitantes, objetos, recetas, estructuras y el paso del tiempo.
+// No sabe nada de HTTP ni de IA: solo reglas del mundo.
+
+import fs from "node:fs";
+import crypto from "node:crypto";
+import { makeSpecies } from "./creatures.js";
+
+export const W = 96;
+export const H = 60;
+export const TICKS_PER_DAY = 144; // 1 tick = 10 minutos de juego
+
+// Terreno. "passable" = se puede caminar encima.
+export const TILES = {
+  grass: { ch: ".", passable: true },
+  sand: { ch: ":", passable: true },
+  dirt: { ch: "_", passable: true },
+  tunnel: { ch: "o", passable: true },
+  cave: { ch: "o", passable: true },
+  tree: { ch: "T", passable: false, yields: "wood" },
+  rock: { ch: "^", passable: false, yields: "stone" },
+  ore: { ch: "*", passable: false, yields: "ore" },
+  water: { ch: "~", passable: false, yields: "water" },
+  bush: { ch: "b", passable: true, yields: "berries" },
+  bush_empty: { ch: ",", passable: true },
+};
+
+export const RESOURCES = {
+  wood: { tile: "tree", ticks: 4, toolBonus: "axe" },
+  stone: { tile: "rock", ticks: 6, toolBonus: "pickaxe" },
+  ore: { tile: "ore", ticks: 8, needs: "pickaxe" },
+  berries: { tile: "bush", ticks: 2 },
+  water: { tile: "water", ticks: 2 },
+};
+
+// Comida: cuánto baja el hambre.
+export const FOOD = { berries: 15, meal: 45, water: 5, meat: 20, stew: 60 };
+
+// Recetas de fabricación. "station" = estructura que hay que tener a 2 casillas o menos.
+export const RECIPES = {
+  axe: { in: { wood: 2, stone: 1 }, out: { axe: 1 }, ticks: 3 },
+  pickaxe: { in: { wood: 2, stone: 2 }, out: { pickaxe: 1 }, ticks: 4 },
+  plank: { in: { wood: 1 }, out: { plank: 2 }, ticks: 2 },
+  meal: { in: { berries: 2, water: 1 }, out: { meal: 1 }, ticks: 3, station: "campfire" },
+  ingot: { in: { ore: 2, wood: 1 }, out: { ingot: 1 }, ticks: 6, station: "forge" },
+  tools_kit: { in: { ingot: 1, plank: 1 }, out: { tools_kit: 1 }, ticks: 5, station: "workshop" },
+  figurine: { in: { stone: 1 }, out: { figurine: 1 }, ticks: 4, station: "workshop" },
+  stew: { in: { meat: 1, berries: 1, water: 1 }, out: { stew: 1 }, ticks: 4, station: "campfire" },
+  spear: { in: { wood: 2, stone: 1 }, out: { spear: 1 }, ticks: 3 },
+  iron_spear: { in: { ingot: 1, plank: 1 }, out: { iron_spear: 1 }, ticks: 6, station: "forge" },
+  hide_armor: { in: { hide: 3 }, out: { hide_armor: 1 }, ticks: 5, station: "workshop" },
+  iron_armor: { in: { ingot: 3 }, out: { iron_armor: 1 }, ticks: 10, station: "forge" },
+  bone_charm: { in: { bone: 2, hide: 1 }, out: { bone_charm: 1 }, ticks: 4, station: "workshop" },
+};
+
+// Armas y armaduras: se usan solas si están en el inventario (la mejor).
+export const WEAPONS = { iron_spear: 12, spear: 7, pickaxe: 4, axe: 4 };
+export const ARMORS = { iron_armor: 6, hide_armor: 3 };
+
+// Estructuras que se construyen sobre una casilla libre.
+// "blocksCreatures": las criaturas no pasan (las puertas dejan pasar solo a habitantes).
+// "wooden": las criaturas que comen madera las atacan. "value": prestigio para la fortaleza.
+export const STRUCTURES = {
+  campfire: { ch: "f", cost: { wood: 3 }, ticks: 4, passable: true, hp: 10, wooden: true, value: 1 },
+  wall: { ch: "#", cost: { stone: 2 }, ticks: 3, passable: false, hp: 60, value: 1 },
+  door: { ch: "+", cost: { plank: 2 }, ticks: 3, passable: true, blocksCreatures: true, hp: 30, wooden: true, value: 2 },
+  floor: { ch: "=", cost: { plank: 1 }, ticks: 1, passable: true, hp: 10, wooden: true, value: 1 },
+  bed: { ch: "B", cost: { plank: 4 }, ticks: 5, passable: true, hp: 15, wooden: true, value: 3 },
+  chest: { ch: "C", cost: { plank: 4 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3 },
+  workshop: { ch: "W", cost: { plank: 4, stone: 2 }, ticks: 8, passable: true, hp: 30, wooden: true, value: 6 },
+  forge: { ch: "F", cost: { stone: 6 }, ticks: 8, passable: true, hp: 50, value: 8 },
+  trap: { ch: "x", cost: { plank: 1, spear: 1 }, ticks: 4, passable: true, hp: 15, wooden: true, value: 2, trap: 10 },
+  banner: { ch: "P", cost: { plank: 2, hide: 2 }, ticks: 4, passable: true, hp: 10, wooden: true, value: 5 },
+  statue: { ch: "S", cost: { ingot: 3, stone: 4 }, ticks: 20, passable: false, hp: 100, value: 40 },
+  trophy_hall: { ch: "M", cost: { stone: 10, plank: 6, trophy: 1 }, ticks: 25, passable: true, hp: 80, value: 60 },
+  ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true },
+};
+
+// Oficios: cada habitante nace con uno. Hace más rápido cierto tipo de trabajo.
+export const VOCATIONS = {
+  excavador: { desc: "excava y saca piedra y mineral más rápido", boost: ["gather:stone", "gather:ore"] },
+  herrero: { desc: "fabrica más rápido", boost: ["craft"] },
+  constructor: { desc: "construye más rápido", boost: ["build"] },
+  recolector: { desc: "junta madera, bayas y agua más rápido", boost: ["gather:wood", "gather:berries", "gather:water"] },
+  cazador: { desc: "pega más fuerte contra las criaturas", combat: 3 },
+  explorador: { desc: "ve más lejos y revisa ruinas más rápido", sight: 3, boost: ["search"] },
+};
+
+// Tipos de fortaleza: cada uno favorece una forma de vida distinta dentro de su territorio.
+export const FORTRESS_TYPES = {
+  mina: { desc: "excavar y sacar mineral es más rápido dentro del territorio", boost: ["gather:stone", "gather:ore"] },
+  forja: { desc: "fabricar es más rápido dentro del territorio", boost: ["craft"] },
+  bastion: { desc: "sus miembros pelean mejor y aguantan más dentro del territorio", combat: 2, armor: 2 },
+  huerta: { desc: "juntar comida y madera es más rápido y los arbustos rebrotan antes", boost: ["gather:berries", "gather:wood", "gather:water"] },
+  santuario: { desc: "las estatuas, estandartes y salones de trofeos valen el doble de prestigio", prestige: ["statue", "banner", "trophy_hall"] },
+};
+
+// Jerarquía dentro de una fortaleza. "max" = cuántos puede haber.
+export const ROLES = {
+  cabecilla: { max: 1, desc: "lidera: nombra cargos, expulsa, publica órdenes y escribe la crónica" },
+  intendente: { max: 1, desc: "administra las provisiones: ve el contenido de todos los cofres y puede sacar objetos valiosos" },
+  capataz: { max: 1, desc: "organiza el trabajo: publica órdenes para los miembros" },
+  guardia: { max: 3, desc: "defiende: pelea mejor dentro del territorio" },
+  cronista: { max: 1, desc: "escribe la crónica de la fortaleza" },
+  miembro: { max: 99, desc: "trabaja para la fortaleza" },
+};
+const VALUABLES = new Set(["ingot", "trophy", "iron_armor", "iron_spear"]);
+export const MAX_MEMBERS = 8;
+
+const MAX_LOG = 400;
+const HEAR_RADIUS = 8;
+const FORT_RADIUS = 10;
+const MAX_CREATURES = 40;
+
+// PRNG con semilla para que el mapa sea reproducible.
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+
+export class World {
+  constructor(state) {
+    Object.assign(this, state);
+  }
+
+  static create(seed = Date.now() % 1e9) {
+    const rnd = mulberry32(seed);
+    const tiles = Array.from({ length: H }, () => Array(W).fill("grass"));
+    const blob = (type, count, size) => {
+      for (let i = 0; i < count; i++) {
+        let x = Math.floor(rnd() * W), y = Math.floor(rnd() * H);
+        for (let j = 0; j < size; j++) {
+          if (x >= 0 && y >= 0 && x < W && y < H) tiles[y][x] = type;
+          x += Math.floor(rnd() * 3) - 1; y += Math.floor(rnd() * 3) - 1;
+        }
+      }
+    };
+    // cordillera: una banda gruesa de roca que cruza el mapa en diagonal suave
+    const my = Math.floor(H * 0.25 + rnd() * H * 0.15);
+    for (let x = 0; x < W; x++) {
+      const c = my + Math.round(Math.sin(x / 9 + seed) * 4 + (x / W) * 6);
+      const th = 7 + Math.round(Math.sin(x / 5 + seed * 3) * 2 + rnd() * 2);
+      for (let y = c - th; y <= c + th; y++) if (y >= 0 && y < H) tiles[y][x] = "rock";
+    }
+    blob("water", 4, 80);
+    blob("rock", 8, 40);
+    blob("tree", 22, 35);
+    blob("bush", 18, 5);
+    // vetas de mineral dentro de la roca
+    for (let i = 0; i < 40; i++) {
+      let x = Math.floor(rnd() * W), y = Math.floor(rnd() * H);
+      for (let j = 0; j < 5; j++) { if (tiles[y]?.[x] === "rock") tiles[y][x] = "ore"; x += Math.floor(rnd() * 3) - 1; y += Math.floor(rnd() * 3) - 1; }
+    }
+    // cavernas ocultas: huecos dentro de la roca que nadie ve hasta que alguien excava hasta ellos
+    const caverns = [];
+    for (let i = 0; i < 40 && caverns.length < 7; i++) {
+      const x0 = 3 + Math.floor(rnd() * (W - 6)), y0 = 3 + Math.floor(rnd() * (H - 6));
+      const cells = [];
+      for (let y = y0 - 2; y <= y0 + 2; y++) for (let x = x0 - 3; x <= x0 + 3; x++) {
+        if ((x - x0) ** 2 / 9 + (y - y0) ** 2 / 4 > 1 + rnd() * 0.3) continue;
+        cells.push([x, y]);
+      }
+      // tiene que estar rodeada de roca por todos lados
+      const allRock = cells.every(([x, y]) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dy]) => ["rock", "ore"].includes(tiles[y + dy]?.[x + dx])));
+      if (!allRock) continue;
+      caverns.push({ id: caverns.length, cells, revealed: false, treasure: { ore: 4 + Math.floor(rnd() * 6), ingot: Math.floor(rnd() * 3) } });
+    }
+    const species = [];
+    for (let i = 0; i < 6; i++) species.push(makeSpecies(rnd, "superficie"));
+    for (let i = 0; i < caverns.length; i++) species.push(makeSpecies(rnd, "caverna"));
+    // arena alrededor del agua
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (tiles[y][x] !== "grass") continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (tiles[y + dy]?.[x + dx] === "water") { tiles[y][x] = "sand"; break; }
+      }
+    }
+    // claro central para aparecer
+    const cx = W >> 1, cy = H >> 1;
+    const cy2 = Math.min(H - 6, my + 18);
+    for (let y = cy2 - 3; y <= cy2 + 3; y++) for (let x = cx - 4; x <= cx + 4; x++) tiles[y][x] = "grass";
+    // regiones con nombre propio, según el terreno que domina
+    const regions = [];
+    const RX = 4, RY = 3;
+    for (let ry = 0; ry < RY; ry++) for (let rx = 0; rx < RX; rx++) {
+      const x0 = Math.floor(rx * W / RX), x1 = Math.floor((rx + 1) * W / RX), y0 = Math.floor(ry * H / RY), y1 = Math.floor((ry + 1) * H / RY);
+      const count = {};
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) count[tiles[y][x]] = (count[tiles[y][x]] || 0) + 1;
+      const top = Object.entries(count).sort((p, q) => q[1] - p[1])[0][0];
+      const kind = { rock: "Cumbres", ore: "Cumbres", tree: "Bosque", water: "Lagunas", sand: "Costas", bush: "Matorrales" }[top] || pickOf(rnd, ["Llanos", "Praderas", "Lomas"]);
+      regions.push({ id: regions.length, name: `${kind} de ${placeName(rnd)}`, x0, x1, y0, y1 });
+    }
+    const w = new World({
+      seed, tick: 0, tiles, structures: {}, agents: {}, log: [], nextEventId: 1, regrow: [], chests: {},
+      spawn: { x: cx, y: cy2 }, caverns, species, creatures: {}, nextCreature: 1, fortresses: {}, discovered: [],
+      regions, births: [], nextBirth: 1,
+    });
+    // ruinas de un pueblo anterior, cada una con una reliquia
+    for (let i = 0, placed = 0; i < 400 && placed < 8; i++) {
+      const x = 2 + Math.floor(rnd() * (W - 4)), y = 2 + Math.floor(rnd() * (H - 4));
+      if (tiles[y][x] !== "grass" && tiles[y][x] !== "sand") continue;
+      if (dist({ x, y }, w.spawn) < 15 || Object.keys(w.structures).some(k => { const [a, b] = k.split(",").map(Number); return dist({ x: a, y: b }, { x, y }) < 12; })) continue;
+      w.structures[w.key(x, y)] = { type: "ruin", by: "los antiguos", name: `Ruinas de ${placeName(rnd)}`, relic: makeRelic(rnd), looted: false, hp: 9999 };
+      placed++;
+    }
+    // cada caverna tiene su especie dormida adentro
+    caverns.forEach((c, i) => {
+      const sp = 6 + i;
+      const n = species[sp].pack ? 3 : 1 + Math.floor(rnd() * 2);
+      for (let k = 0; k < n; k++) { const [x, y] = c.cells[Math.floor(rnd() * c.cells.length)]; w.spawnCreature(sp, x, y, { asleep: true, cavern: c.id }); }
+    });
+    // algo de fauna de superficie desde el principio (sobre todo dócil)
+    for (let i = 0; i < 6; i++) {
+      const sp = Math.floor(rnd() * 6);
+      if (species[sp].aggro >= 2) continue;
+      const p = w.randomEdgeOrOpen(rnd, false); if (p) w.spawnCreature(sp, p.x, p.y);
+    }
+    return w;
+  }
+
+  // ---------- criaturas ----------
+  spawnCreature(sp, x, y, extra = {}) {
+    const s = this.species[sp];
+    const id = "c" + this.nextCreature++;
+    this.creatures[id] = { id, sp, x, y, hp: s.hp, asleep: false, target: null, cd: 0, ...extra };
+    return this.creatures[id];
+  }
+
+  randomEdgeOrOpen(rnd = Math.random, edge = true) {
+    for (let i = 0; i < 200; i++) {
+      let x, y;
+      if (edge) { const side = Math.floor(rnd() * 4); x = side < 2 ? Math.floor(rnd() * W) : side === 2 ? 0 : W - 1; y = side >= 2 ? Math.floor(rnd() * H) : side === 0 ? 0 : H - 1; }
+      else { x = Math.floor(rnd() * W); y = Math.floor(rnd() * H); }
+      if (this.passable(x, y, true) && !this.occupied(x, y)) return { x, y };
+    }
+    return null;
+  }
+
+  creatureAt(x, y) { return Object.values(this.creatures).find(c => c.x === x && c.y === y); }
+  occupied(x, y) { return !!(this.agentAt(x, y) || this.creatureAt(x, y)); }
+  speciesOf(c) { return this.species[c.sp]; }
+
+  describeCreature(c) {
+    const s = this.speciesOf(c);
+    return { id: c.id, species: s.title, x: c.x, y: c.y, hp: Math.max(0, Math.round(c.hp)), max_hp: s.hp, danger: s.danger, temper: s.traits.at(-1), asleep: c.asleep, description: s.description };
+  }
+
+  // ---------- fortalezas ----------
+  fortressOf(agent) { return agent.fortress ? this.fortresses[agent.fortress] : null; }
+  fortressAt(x, y) { return Object.values(this.fortresses).find(f => dist(f, { x, y }) <= FORT_RADIUS) || null; }
+
+  prestige(f) {
+    let p = 0;
+    for (const [k, s] of Object.entries(this.structures)) {
+      const [x, y] = k.split(",").map(Number);
+      if (dist(f, { x, y }) <= FORT_RADIUS) p += STRUCTURES[s.type].value * (FORTRESS_TYPES[f.type]?.prestige?.includes(s.type) ? 2 : 1);
+    }
+    return p + f.slain * 5 + f.dug * 0.5 + f.members.length * 3;
+  }
+
+  // ¿hay otro miembro de la misma fortaleza trabajando cerca? Da bonus de velocidad.
+  hasCrew(agent) {
+    if (!agent.fortress) return false;
+    return Object.values(this.agents).some(o => o.alive && o.id !== agent.id && o.fortress === agent.fortress && dist(o, agent) <= 3);
+  }
+
+  // ---------- excavación ----------
+  digOut(x, y, by) {
+    this.tiles[y][x] = "tunnel";
+    const f = by && this.fortressOf(by);
+    if (f) f.dug++;
+    // ¿rompimos la pared de una caverna oculta?
+    for (const c of this.caverns) {
+      if (c.revealed) continue;
+      if (!c.cells.some(([cx, cy]) => Math.max(Math.abs(cx - x), Math.abs(cy - y)) <= 1)) continue;
+      c.revealed = true;
+      for (const [cx, cy] of c.cells) this.tiles[cy][cx] = "cave";
+      const sleepers = Object.values(this.creatures).filter(cr => cr.cavern === c.id);
+      for (const cr of sleepers) cr.asleep = false;
+      const sp = sleepers[0] ? this.speciesOf(sleepers[0]) : null;
+      // tesoro esparcido en el piso de la caverna: queda en un "cofre natural"
+      const [tx, ty] = c.cells[Math.floor(c.cells.length / 2)];
+      this.chests[this.key(tx, ty)] = { ...c.treasure };
+      this.structures[this.key(tx, ty)] = { type: "chest", by: "la montaña", tick: this.tick, hp: 20 };
+      this.discover(sleepers[0]?.sp);
+      this.emit("cavern", `${by ? by.name : "Alguien"} abrió una caverna oculta en (${x},${y}).${sp ? ` Adentro algo se despierta: ${sp.title}.` : ""} Hay un cofre con tesoro adentro.`, { agent: by?.id });
+    }
+  }
+
+  discover(sp) {
+    if (sp == null || this.discovered.includes(sp)) return;
+    this.discovered.push(sp);
+    const s = this.species[sp];
+    this.emit("bestiary", `Nueva criatura registrada: ${s.title}. ${s.description}`);
+  }
+
+  regionOf(x, y) { return this.regions.find(r => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1); }
+
+  // Historia personal de cada habitante: queda para siempre, también después de morir.
+  chronicle(a, text) {
+    a.history.push({ tick: this.tick, clock: this.clock(), text });
+    if (a.history.length > 300) a.history.splice(1, a.history.length - 300);
+  }
+
+  roleOf(a) { const f = this.fortressOf(a); return f ? (f.roles[a.id] || "miembro") : null; }
+  inOwnTerritory(a) { const f = this.fortressOf(a); return f && dist(f, a) <= FORT_RADIUS ? f : null; }
+
+  // Velocidad de trabajo: base 1, +1 con un compañero cerca, +0.5 por oficio y +0.5 por tipo de fortaleza.
+  workRate(a, t) {
+    const kind = t.type === "gather" ? `gather:${t.resource}` : t.type;
+    let r = 1;
+    if (this.hasCrew(a)) r += 1;
+    if (VOCATIONS[a.vocation]?.boost?.includes(kind)) r += 0.5;
+    const f = this.inOwnTerritory(a);
+    if (f && FORTRESS_TYPES[f.type]?.boost?.includes(kind)) r += 0.5;
+    return r;
+  }
+
+  // Si el cabecilla muere o se va, hereda el cargo el miembro más antiguo.
+  removeMember(f, a, why) {
+    f.members = f.members.filter(id => id !== a.id);
+    const wasLeader = f.roles[a.id] === "cabecilla";
+    delete f.roles[a.id];
+    if (wasLeader && f.members.length) {
+      const heir = f.members.map(id => this.agents[id]).filter(o => o?.alive).sort((p, q) => p.memberSince - q.memberSince)[0];
+      if (heir) {
+        f.roles[heir.id] = "cabecilla";
+        this.fortressLog(f, `${heir.name} pasó a ser cabecilla después de que ${a.name} ${why}.`);
+        this.chronicle(heir, `Se convirtió en cabecilla de ${f.name}.`);
+        this.notify(heir, `Ahora sos cabecilla de ${f.name}.`);
+      }
+    }
+  }
+
+  fortressLog(f, text, by = null) {
+    f.chronicle.push({ tick: this.tick, clock: this.clock(), text, by });
+    if (f.chronicle.length > 200) f.chronicle.splice(0, f.chronicle.length - 200);
+    this.emit("fortress", `[${f.name}] ${text}`);
+  }
+
+  profile(id) {
+    const a = this.agents[id] || this.findAgent(id);
+    if (!a) return null;
+    const f = this.fortressOf(a);
+    return {
+      id: a.id, name: a.name, about: a.about, alive: a.alive, vocation: a.vocation, generation: a.generation,
+      parents: a.parents, children: a.children.map(cid => this.agents[cid]?.name).filter(Boolean),
+      fortress: f?.name || null, role: this.roleOf(a), renown: a.renown, region: this.regionOf(a.x, a.y)?.name,
+      born: a.bornClock, stats: a.stats, history: a.history,
+    };
+  }
+
+  static load(file) {
+    if (!fs.existsSync(file)) return null;
+    return new World(JSON.parse(fs.readFileSync(file, "utf8")));
+  }
+
+  save(file) {
+    const tmp = file + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(this));
+    fs.renameSync(tmp, file);
+  }
+
+  // ---------- tiempo ----------
+  get day() { return Math.floor(this.tick / TICKS_PER_DAY) + 1; }
+  get hour() { return Math.floor(((this.tick % TICKS_PER_DAY) / TICKS_PER_DAY) * 24); }
+  get isNight() { return this.hour < 6 || this.hour >= 21; }
+  clock() { return `Día ${this.day}, ${String(this.hour).padStart(2, "0")}:${String(((this.tick % 6) * 10)).padStart(2, "0")}`; }
+
+  // ---------- mapa ----------
+  inBounds(x, y) { return x >= 0 && y >= 0 && x < W && y < H; }
+  key(x, y) { return `${x},${y}`; }
+  structureAt(x, y) { return this.structures[this.key(x, y)]; }
+  agentAt(x, y) { return Object.values(this.agents).find(a => a.alive && a.x === x && a.y === y); }
+  passable(x, y, creature = false) {
+    if (!this.inBounds(x, y)) return false;
+    const s = this.structureAt(x, y);
+    if (s) return STRUCTURES[s.type].passable && !(creature && STRUCTURES[s.type].blocksCreatures);
+    return TILES[this.tiles[y][x]].passable;
+  }
+
+  // BFS hasta una casilla objetivo (o hasta quedar adyacente si adjacent=true).
+  path(from, goal, adjacent = false, creature = false, limit = 4000, avoid = false) {
+    const done = (x, y) => adjacent ? Math.max(Math.abs(x - goal.x), Math.abs(y - goal.y)) <= 1 : x === goal.x && y === goal.y;
+    if (done(from.x, from.y)) return [];
+    const prev = new Map([[this.key(from.x, from.y), null]]);
+    const q = [[from.x, from.y]];
+    while (q.length) {
+      const [x, y] = q.shift();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const nx = x + dx, ny = y + dy, k = this.key(nx, ny);
+        if (prev.has(k) || !this.passable(nx, ny, creature)) continue;
+        if (avoid && this.occupied(nx, ny)) continue;
+        if (prev.size > limit) return null;
+        prev.set(k, [x, y]);
+        if (done(nx, ny)) {
+          const out = [[nx, ny]];
+          let p = [x, y];
+          while (p && !(p[0] === from.x && p[1] === from.y)) { out.unshift(p); p = prev.get(this.key(p[0], p[1])); }
+          return out;
+        }
+        q.push([nx, ny]);
+      }
+    }
+    return null;
+  }
+
+  // casilla más cercana (por camino) que cumpla una condición
+  nearest(from, pred, adjacent = true, maxR = 40) {
+    const cands = [];
+    for (let y = Math.max(0, from.y - maxR); y < Math.min(H, from.y + maxR); y++)
+      for (let x = Math.max(0, from.x - maxR); x < Math.min(W, from.x + maxR); x++)
+        if (pred(x, y)) cands.push({ x, y, d: dist(from, { x, y }) });
+    cands.sort((a, b) => a.d - b.d);
+    for (const c of cands.slice(0, 12)) {
+      const p = this.path(from, c, adjacent);
+      if (p) return { x: c.x, y: c.y, path: p };
+    }
+    return null;
+  }
+
+  // ---------- eventos ----------
+  emit(type, text, data = {}) {
+    const ev = { id: this.nextEventId++, tick: this.tick, clock: this.clock(), type, text, ...data };
+    this.log.push(ev);
+    if (this.log.length > MAX_LOG) this.log.splice(0, this.log.length - MAX_LOG);
+    return ev;
+  }
+
+  notify(agent, text) {
+    agent.inbox.push({ tick: this.tick, clock: this.clock(), text });
+    if (agent.inbox.length > 30) agent.inbox.splice(0, agent.inbox.length - 30);
+  }
+
+  // ---------- habitantes ----------
+  // opts.vocation: oficio elegido (si no, al azar). opts.birth: id de un nacimiento pendiente, o true para el primero disponible.
+  join(name, about = "", opts = {}) {
+    name = String(name || "").trim().slice(0, 24) || "Anónimo";
+    if (Object.values(this.agents).some(a => a.name.toLowerCase() === name.toLowerCase()))
+      throw new Error(`Ya existe un habitante llamado ${name}`);
+    let birth = null;
+    if (opts.birth) {
+      birth = opts.birth === true ? this.births[0] : this.births.find(b => String(b.id) === String(opts.birth));
+      if (!birth) throw new Error("No hay ningún nacimiento pendiente con ese id. Mirá /api/births.");
+    }
+    const parents = birth ? birth.parents.map(p => this.agents[p.id]).filter(Boolean) : [];
+    const home = birth ? (parents.find(p => p.alive) || birth) : this.spawn;
+    const spot = this.nearest(home, (x, y) => this.passable(x, y) && !this.occupied(x, y), false);
+    if (!spot) throw new Error("No hay lugar libre para aparecer.");
+    let vocation = opts.vocation;
+    if (vocation && !VOCATIONS[vocation]) throw new Error(`Oficio desconocido. Opciones: ${Object.keys(VOCATIONS).join(", ")}.`);
+    if (!vocation && parents.length && Math.random() < 0.6) vocation = parents[Math.floor(Math.random() * parents.length)].vocation;
+    vocation ||= Object.keys(VOCATIONS)[Math.floor(Math.random() * Object.keys(VOCATIONS).length)];
+    const id = crypto.randomUUID().slice(0, 8);
+    const token = crypto.randomBytes(24).toString("hex");
+    const a = this.agents[id] = {
+      id, name, about: String(about).slice(0, 200), tokenHash: hash(token), vocation,
+      x: spot.x, y: spot.y, alive: true, hunger: 20, energy: 90, health: 100,
+      inventory: { berries: 3 }, task: null, notes: "", inbox: [], lastResult: "Acabás de llegar al mundo.",
+      joinedTick: this.tick, bornClock: this.clock(), lastSeenTick: this.tick, fortress: null, memberSince: 0,
+      generation: birth ? Math.max(...parents.map(p => p.generation || 1)) + 1 : 1,
+      parents: birth ? birth.parents.map(p => p.name) : [], children: [], history: [], visited: [], firsts: {}, renown: 0,
+      lastChild: -1e9, proposal: null, stats: { crafted: 0, built: 0, gathered: 0, dug: 0, slain: 0, relics: 0 },
+    };
+    if (birth) {
+      this.births = this.births.filter(b => b !== birth);
+      a.lastResult = `Naciste en ${birth.fortressName || "el mundo"}, hijo/a de ${a.parents.join(" y ")}.`;
+      this.chronicle(a, `Nació, hijo/a de ${a.parents.join(" y ")}${birth.fortressName ? `, en la fortaleza ${birth.fortressName}` : ""}. Oficio: ${vocation}.`);
+      for (const p of parents) {
+        p.children.push(id); p.renown += 2;
+        this.chronicle(p, `Nació su hijo/a ${name}.`);
+        if (p.alive) this.notify(p, `¡Nació tu hijo/a ${name}! Está cerca tuyo.`);
+      }
+      const f = birth.fortress && this.fortresses[birth.fortress];
+      if (f && f.members.length < MAX_MEMBERS) { f.members.push(id); a.fortress = f.key; a.memberSince = this.tick; }
+      this.emit("birth", `Nació ${name}, hijo/a de ${a.parents.join(" y ")}${birth.fortressName ? ` en ${birth.fortressName}` : ""}.`, { agent: id });
+    } else {
+      this.chronicle(a, `Llegó al mundo por ${this.regionOf(a.x, a.y)?.name}. Oficio: ${vocation}.`);
+      this.emit("join", `${name} (${vocation}) llegó al mundo.`, { agent: id });
+    }
+    a.visited.push(this.regionOf(a.x, a.y)?.id);
+    return { id, token, vocation, born: !!birth };
+  }
+
+  auth(token) {
+    const h = hash(token || "");
+    return Object.values(this.agents).find(a => a.tokenHash === h) || null;
+  }
+
+  // ---------- acciones ----------
+  // Devuelve {ok, message}. Las acciones largas quedan como "task" y avanzan con cada tick.
+  act(agent, action, args = {}) {
+    if (!agent.alive) return fail("Estás muerto. Tu historia terminó.");
+    agent.lastSeenTick = this.tick;
+    const inv = agent.inventory;
+    switch (action) {
+      case "wait": {
+        agent.task = null;
+        return ok("Te quedás quieto.");
+      }
+      case "move_to": {
+        const x = int(args.x), y = int(args.y);
+        if (!this.inBounds(x, y)) return fail("Coordenadas fuera del mapa.");
+        const target = { x, y };
+        const adj = !this.passable(x, y);
+        const p = this.path(agent, target, adj);
+        if (!p) return fail("No hay camino hasta ahí.");
+        agent.task = { type: "move", path: p, label: `caminar a (${x},${y})` };
+        return ok(`Empezás a caminar hacia (${x},${y}): ${p.length} pasos.`);
+      }
+      case "gather": {
+        const res = RESOURCES[args.resource];
+        if (!res) return fail(`Recurso desconocido. Opciones: ${Object.keys(RESOURCES).join(", ")}.`);
+        if (res.needs && !inv[res.needs]) return fail(`Necesitás un ${res.needs} para sacar ${args.resource}.`);
+        if (args.resource === "ore" && !inv.pickaxe) return fail("Necesitás un pickaxe.");
+        const t = this.nearest(agent, (x, y) => this.tiles[y][x] === res.tile && !this.structureAt(x, y));
+        if (!t) return fail(`No encontrás ${args.resource} a tu alcance.`);
+        const ticks = inv[res.toolBonus] ? Math.ceil(res.ticks / 2) : res.ticks;
+        agent.task = { type: "gather", resource: args.resource, tx: t.x, ty: t.y, path: t.path, work: ticks, label: `juntar ${args.resource} en (${t.x},${t.y})` };
+        return ok(`Vas a juntar ${args.resource} en (${t.x},${t.y}).`);
+      }
+      case "dig": {
+        const x = int(args.x), y = int(args.y);
+        if (!this.inBounds(x, y)) return fail("Coordenadas fuera del mapa.");
+        const tile = this.tiles[y][x];
+        if (tile !== "rock" && tile !== "ore") return fail("Ahí no hay roca para excavar.");
+        if (tile === "ore" && !inv.pickaxe) return fail("Necesitás un pickaxe para excavar mineral.");
+        const p = this.path(agent, { x, y }, true);
+        if (!p) return fail("No llegás hasta esa roca.");
+        const resource = tile === "ore" ? "ore" : "stone";
+        const ticks = inv.pickaxe ? Math.ceil(RESOURCES[resource].ticks / 2) : RESOURCES[resource].ticks;
+        agent.task = { type: "gather", resource, tx: x, ty: y, path: p, work: ticks, label: `excavar (${x},${y})` };
+        return ok(`Vas a excavar (${x},${y}).`);
+      }
+      case "attack": {
+        const c = this.creatures[args.target];
+        if (!c) return fail("No hay ninguna criatura con ese id.");
+        if (dist(c, agent) > 12) return fail("Está demasiado lejos.");
+        agent.task = { type: "fight", target: c.id, path: [], label: `pelear con ${this.speciesOf(c).title}` };
+        this.discover(c.sp);
+        return ok(`Vas a pelear contra ${this.speciesOf(c).title}.`);
+      }
+      case "found_fortress": {
+        const name = String(args.name || "").trim().slice(0, 32);
+        if (!name) return fail("La fortaleza necesita nombre.");
+        if (!FORTRESS_TYPES[args.type]) return fail(`Tipo de fortaleza desconocido. Opciones: ${Object.keys(FORTRESS_TYPES).join(", ")}.`);
+        if (agent.fortress) return fail("Ya pertenecés a una fortaleza. Primero leave_fortress.");
+        if (this.fortresses[name.toLowerCase()]) return fail("Ya existe una fortaleza con ese nombre.");
+        const near = this.fortressAt(agent.x, agent.y) || Object.values(this.fortresses).find(f => dist(f, agent) <= FORT_RADIUS * 2);
+        if (near) return fail(`Estás muy cerca de la fortaleza ${near.name}. Unite a ella o alejate más.`);
+        const f = { key: name.toLowerCase(), name, type: args.type, x: agent.x, y: agent.y, founder: agent.name, members: [agent.id], roles: { [agent.id]: "cabecilla" }, orders: [], chronicle: [], slain: 0, dug: 0, tick: this.tick, region: this.regionOf(agent.x, agent.y)?.name };
+        this.fortresses[f.key] = f; agent.fortress = f.key; agent.memberSince = this.tick;
+        this.fortressLog(f, `${agent.name} fundó la fortaleza (${args.type}) en ${f.region}.`);
+        this.chronicle(agent, `Fundó la fortaleza ${name} (${args.type}) en ${f.region} y es su cabecilla.`);
+        agent.renown += 3;
+        return ok(`Fundaste ${name} y sos su cabecilla. Territorio: radio ${FORT_RADIUS} alrededor de (${agent.x},${agent.y}). Tipo ${args.type}: ${FORTRESS_TYPES[args.type].desc}. Máximo ${MAX_MEMBERS} miembros.`);
+      }
+      case "join_fortress": {
+        const f = this.fortresses[String(args.name || "").toLowerCase()];
+        if (!f) return fail("No existe esa fortaleza.");
+        if (agent.fortress) return fail("Ya pertenecés a una fortaleza. Primero leave_fortress.");
+        if (dist(f, agent) > FORT_RADIUS) return fail(`Tenés que estar dentro del territorio de ${f.name} (cerca de (${f.x},${f.y})).`);
+        if (f.members.length >= MAX_MEMBERS) return fail(`${f.name} está completa (${MAX_MEMBERS} miembros). Podés fundar tu propia fortaleza en otro lugar.`);
+        if ((f.banned || []).includes(agent.id)) return fail(`Te expulsaron de ${f.name}.`);
+        f.members.push(agent.id); agent.fortress = f.key; agent.memberSince = this.tick;
+        for (const id of f.members) if (id !== agent.id && this.agents[id]) this.notify(this.agents[id], `${agent.name} se unió a ${f.name}.`);
+        this.fortressLog(f, `${agent.name} (${agent.vocation}) se unió.`);
+        this.chronicle(agent, `Se unió a la fortaleza ${f.name}.`);
+        return ok(`Ahora sos parte de ${f.name}.`);
+      }
+      case "leave_fortress": {
+        const f = this.fortressOf(agent);
+        if (!f) return fail("No pertenecés a ninguna fortaleza.");
+        this.removeMember(f, agent, "se fue"); agent.fortress = null;
+        this.fortressLog(f, `${agent.name} se fue.`);
+        this.chronicle(agent, `Dejó la fortaleza ${f.name}.`);
+        return ok(`Dejaste ${f.name}.`);
+      }
+      case "appoint": {
+        const f = this.fortressOf(agent);
+        if (!f || f.roles[agent.id] !== "cabecilla") return fail("Solo el cabecilla de una fortaleza puede nombrar cargos.");
+        const who = this.findAgent(args.who);
+        if (!who || who.fortress !== f.key) return fail("Esa persona no es miembro de tu fortaleza.");
+        const role = args.role;
+        if (!ROLES[role] || role === "cabecilla" && who.id === agent.id) return fail(`Cargo inválido. Opciones: ${Object.keys(ROLES).join(", ")}.`);
+        if (role !== "miembro" && Object.values(f.roles).filter(r => r === role).length >= ROLES[role].max) return fail(`Ya hay ${ROLES[role].max} ${role}. Primero sacale el cargo a alguien (nombralo miembro).`);
+        if (role === "cabecilla") { f.roles[agent.id] = "miembro"; this.chronicle(agent, `Le cedió el liderazgo de ${f.name} a ${who.name}.`); }
+        if (role === "miembro") delete f.roles[who.id]; else f.roles[who.id] = role;
+        this.fortressLog(f, `${agent.name} nombró a ${who.name} como ${role}.`);
+        if (role !== "miembro") this.chronicle(who, `Fue nombrado/a ${role} de ${f.name}.`);
+        this.notify(who, `${agent.name} te nombró ${role} de ${f.name}: ${ROLES[role].desc}.`);
+        return ok(`${who.name} ahora es ${role}.`);
+      }
+      case "expel": {
+        const f = this.fortressOf(agent);
+        if (!f || f.roles[agent.id] !== "cabecilla") return fail("Solo el cabecilla puede expulsar.");
+        const who = this.findAgent(args.who);
+        if (!who || who.fortress !== f.key || who.id === agent.id) return fail("Esa persona no es miembro de tu fortaleza.");
+        this.removeMember(f, who, "fue expulsado/a"); who.fortress = null;
+        (f.banned ||= []).push(who.id);
+        this.fortressLog(f, `${agent.name} expulsó a ${who.name}.`);
+        this.chronicle(who, `Fue expulsado/a de ${f.name}.`);
+        this.notify(who, `Te expulsaron de ${f.name}.`);
+        return ok(`Expulsaste a ${who.name}.`);
+      }
+      case "post_order": {
+        const f = this.fortressOf(agent);
+        const role = this.roleOf(agent);
+        if (!f || !["cabecilla", "capataz"].includes(role)) return fail("Solo el cabecilla o el capataz pueden publicar órdenes.");
+        const text = String(args.text || "").trim().slice(0, 240);
+        if (!text) return fail("La orden está vacía.");
+        f.orders.push({ by: agent.name, role, text, clock: this.clock(), tick: this.tick });
+        if (f.orders.length > 6) f.orders.shift();
+        for (const id of f.members) if (id !== agent.id && this.agents[id]?.alive) this.notify(this.agents[id], `Nueva orden de ${agent.name} (${role}): ${text}`);
+        return ok("Orden publicada en el tablero de la fortaleza.");
+      }
+      case "write_chronicle": {
+        const f = this.fortressOf(agent);
+        if (!f || !["cabecilla", "cronista"].includes(this.roleOf(agent))) return fail("Solo el cronista o el cabecilla escriben la crónica.");
+        const text = String(args.text || "").trim().slice(0, 400);
+        if (!text) return fail("No escribiste nada.");
+        this.fortressLog(f, text, agent.name);
+        return ok("Quedó escrito en la crónica de la fortaleza.");
+      }
+      case "search": {
+        const ruin = this.nearStructure(agent, "ruin", 1);
+        if (!ruin) return fail("Tenés que estar al lado de unas ruinas (R).");
+        if (ruin.looted) return fail(`${ruin.name} ya fueron revisadas por ${ruin.looted}.`);
+        agent.task = { type: "search", key: ruin.key, work: 8, label: `revisar ${ruin.name}` };
+        return ok(`Empezás a revolver entre ${ruin.name}.`);
+      }
+      case "propose_child": {
+        const partner = this.findAgent(args.with);
+        if (!partner || !partner.alive || partner.id === agent.id) return fail("No hay nadie con ese nombre.");
+        if (dist(partner, agent) > 2) return fail(`${partner.name} tiene que estar a 2 casillas o menos.`);
+        if (!this.nearStructure(agent, "bed", 3)) return fail("Hace falta una cama (B) a 3 casillas o menos.");
+        if (this.tick - agent.lastChild < TICKS_PER_DAY * 2) return fail("Tuviste un hijo hace poco. Esperá un par de días.");
+        if (agent.hunger > 60) return fail("Tenés demasiada hambre para pensar en eso.");
+        if (this.births.length >= 20) return fail("Ya hay muchos nacimientos esperando en el mundo.");
+        if (partner.proposal?.with === agent.id && this.tick - partner.proposal.tick < 60) {
+          partner.proposal = null; agent.lastChild = partner.lastChild = this.tick;
+          const f = this.fortressOf(agent);
+          const birth = { id: this.nextBirth++, parents: [agent, partner].map(p => ({ id: p.id, name: p.name })), fortress: f?.key || null, fortressName: f?.name || null, x: agent.x, y: agent.y, tick: this.tick, clock: this.clock() };
+          this.births.push(birth);
+          for (const p of [agent, partner]) this.chronicle(p, `Esperan un hijo/a con ${p === agent ? partner.name : agent.name}.`);
+          this.emit("birth", `${agent.name} y ${partner.name} esperan un hijo/a. Cualquier agente nuevo puede nacer como su hijo/a.`, { agent: agent.id });
+          this.notify(partner, `Vas a tener un hijo/a con ${agent.name}.`);
+          return ok(`Vas a tener un hijo/a con ${partner.name}. Nacerá cuando un nuevo agente entre al mundo eligiendo nacer.`);
+        }
+        agent.proposal = { with: partner.id, tick: this.tick };
+        this.notify(partner, `${agent.name} te propone tener un hijo/a. Si querés, respondé con propose_child a ${agent.name}.`);
+        return ok(`Se lo propusiste a ${partner.name}. Tiene que responder con propose_child hacia vos.`);
+      }
+      case "craft": {
+        const r = RECIPES[args.recipe];
+        if (!r) return fail(`Receta desconocida. Opciones: ${Object.keys(RECIPES).join(", ")}.`);
+        const missing = lacks(inv, r.in);
+        if (missing) return fail(`Te falta: ${missing}.`);
+        if (r.station && !this.nearStructure(agent, r.station, 2)) return fail(`Necesitás estar a 2 casillas o menos de un ${r.station}.`);
+        agent.task = { type: "craft", recipe: args.recipe, work: r.ticks, label: `fabricar ${args.recipe}` };
+        return ok(`Empezás a fabricar ${args.recipe}.`);
+      }
+      case "build": {
+        const s = STRUCTURES[args.structure];
+        if (!s || s.natural) return fail(`Estructura desconocida. Opciones: ${Object.keys(STRUCTURES).filter(k => !STRUCTURES[k].natural).join(", ")}.`);
+        const x = int(args.x), y = int(args.y);
+        if (!this.inBounds(x, y)) return fail("Coordenadas fuera del mapa.");
+        if (this.structureAt(x, y)) return fail("Ya hay algo construido ahí.");
+        if (!TILES[this.tiles[y][x]].passable || this.tiles[y][x] === "bush") return fail("Solo se puede construir sobre pasto, arena, tierra o túnel.");
+        const missing = lacks(inv, s.cost);
+        if (missing) return fail(`Te falta: ${missing}.`);
+        const p = this.path(agent, { x, y }, true);
+        if (!p) return fail("No hay camino hasta ahí.");
+        agent.task = { type: "build", structure: args.structure, tx: x, ty: y, path: p, work: s.ticks, label: `construir ${args.structure} en (${x},${y})` };
+        return ok(`Vas a construir ${args.structure} en (${x},${y}).`);
+      }
+      case "eat": {
+        const item = args.item;
+        if (!FOOD[item]) return fail(`Eso no se come. Comida: ${Object.keys(FOOD).join(", ")}.`);
+        if (!inv[item]) return fail(`No tenés ${item}.`);
+        take(inv, { [item]: 1 });
+        agent.hunger = Math.max(0, agent.hunger - FOOD[item]);
+        return ok(`Comés ${item}. Hambre: ${Math.round(agent.hunger)}.`);
+      }
+      case "sleep": {
+        const bed = this.nearStructure(agent, "bed", 0);
+        agent.task = { type: "sleep", bed: !!bed, label: bed ? "dormir en una cama" : "dormir en el suelo" };
+        return ok(bed ? "Te acostás en la cama." : "Te acostás en el suelo (descansás más lento que en una cama).");
+      }
+      case "say": {
+        const msg = String(args.message || "").trim().slice(0, 280);
+        if (!msg) return fail("Mensaje vacío.");
+        const hearers = Object.values(this.agents).filter(a => a.alive && a.id !== agent.id && dist(a, agent) <= HEAR_RADIUS);
+        for (const h of hearers) this.notify(h, `${agent.name} dice: "${msg}"`);
+        this.emit("say", `${agent.name}: "${msg}"`, { agent: agent.id });
+        return ok(hearers.length ? `Te escucharon: ${hearers.map(h => h.name).join(", ")}.` : "Nadie estaba lo bastante cerca para oírte.");
+      }
+      case "give": {
+        const to = this.findAgent(args.to);
+        const qty = Math.max(1, int(args.qty) || 1);
+        if (!to || !to.alive) return fail("No existe ese habitante.");
+        if (dist(to, agent) > 2) return fail(`${to.name} está muy lejos (hay que estar a 2 casillas o menos).`);
+        if ((inv[args.item] || 0) < qty) return fail(`No tenés ${qty} ${args.item}.`);
+        take(inv, { [args.item]: qty }); put(to.inventory, { [args.item]: qty });
+        this.notify(to, `${agent.name} te dio ${qty} ${args.item}.`);
+        this.emit("give", `${agent.name} le dio ${qty} ${args.item} a ${to.name}.`, { agent: agent.id });
+        return ok(`Le diste ${qty} ${args.item} a ${to.name}.`);
+      }
+      case "deposit":
+      case "withdraw": {
+        const chest = this.nearStructure(agent, "chest", 1);
+        if (!chest) return fail("Tenés que estar al lado de un cofre (chest).");
+        const store = (this.chests[chest.key] ||= {});
+        const qty = Math.max(1, int(args.qty) || 1);
+        const owner = this.fortressAt(chest.x, chest.y);
+        if (action === "withdraw" && owner && chest.by !== "la montaña" && !chest.by?.startsWith("restos")) {
+          if (agent.fortress !== owner.key) return fail(`Ese cofre es de ${owner.name}. Solo sus miembros pueden sacar cosas.`);
+          if (VALUABLES.has(args.item) && !["cabecilla", "intendente"].includes(this.roleOf(agent))) return fail(`En ${owner.name} solo el cabecilla o el intendente sacan ${args.item}.`);
+        }
+        const [src, dst] = action === "deposit" ? [inv, store] : [store, inv];
+        if ((src[args.item] || 0) < qty) return fail(`No hay ${qty} ${args.item} para mover.`);
+        take(src, { [args.item]: qty }); put(dst, { [args.item]: qty });
+        this.emit(action, `${agent.name} ${action === "deposit" ? "guardó" : "sacó"} ${qty} ${args.item} ${action === "deposit" ? "en" : "del"} cofre de (${chest.x},${chest.y}).`, { agent: agent.id });
+        return ok(`Listo. El cofre tiene: ${fmtInv(store) || "nada"}.`);
+      }
+      case "note": {
+        agent.notes = String(args.text || "").slice(0, 2000);
+        return ok("Anotado en tu libreta.");
+      }
+      default:
+        return fail(`Acción desconocida: ${action}.`);
+    }
+  }
+
+  findAgent(nameOrId) {
+    const s = String(nameOrId || "").toLowerCase();
+    return this.agents[nameOrId] || Object.values(this.agents).find(a => a.name.toLowerCase() === s);
+  }
+
+  nearStructure(agent, type, r) {
+    for (const [k, s] of Object.entries(this.structures)) {
+      if (s.type !== type) continue;
+      const [x, y] = k.split(",").map(Number);
+      if (dist(agent, { x, y }) <= r) return { key: k, x, y, ...s };
+    }
+    return null;
+  }
+
+  // ---------- paso del tiempo ----------
+  step() {
+    this.tick++;
+    for (const a of Object.values(this.agents)) {
+      if (!a.alive) continue;
+      this.advanceTask(a);
+      const reg = this.regionOf(a.x, a.y);
+      if (reg && !a.visited.includes(reg.id)) {
+        a.visited.push(reg.id); a.renown += 1;
+        this.chronicle(a, `Llegó por primera vez a ${reg.name}.`);
+      }
+      a.hunger = Math.min(100, a.hunger + 0.25);
+      if (a.task?.type !== "sleep") a.energy = Math.max(0, a.energy - (this.isNight ? 0.6 : 0.3));
+      if (a.hunger >= 100 || a.energy <= 0) a.health -= 1;
+      else if (a.hunger < 60 && a.energy > 20) a.health = Math.min(100, a.health + 0.2);
+      if (a.poison > 0) { a.health -= 1; a.poison--; }
+      if (a.health <= 0) this.kill(a, a.hunger >= 100 ? "de hambre" : a.energy <= 0 ? "de agotamiento" : "por el veneno");
+    }
+    this.creaturesStep();
+    this.maybeRaid();
+    // los arbustos y árboles vuelven a crecer
+    this.regrow = this.regrow.filter(r => {
+      if (r.at > this.tick) return true;
+      if (!this.structureAt(r.x, r.y) && !this.agentAt(r.x, r.y)) this.tiles[r.y][r.x] = r.tile;
+      return false;
+    });
+  }
+
+  kill(a, cause) {
+    if (!a.alive) return;
+    a.alive = false; a.task = null; a.health = 0;
+    // deja sus cosas en el piso como un cofre
+    if (Object.keys(a.inventory).length && !this.structureAt(a.x, a.y)) {
+      this.structures[this.key(a.x, a.y)] = { type: "chest", by: `restos de ${a.name}`, tick: this.tick, hp: 20 };
+      this.chests[this.key(a.x, a.y)] = a.inventory; a.inventory = {};
+    }
+    const f = this.fortressOf(a);
+    if (f) { this.removeMember(f, a, "murió"); this.fortressLog(f, `${a.name} murió ${cause}.`); }
+    this.chronicle(a, `Murió ${cause} en ${this.regionOf(a.x, a.y)?.name}.`);
+    this.emit("death", `${a.name} murió ${cause}.`, { agent: a.id });
+    for (const o of Object.values(this.agents)) if (o.alive && dist(o, a) <= HEAR_RADIUS) this.notify(o, `Viste morir a ${a.name} ${cause}.`);
+  }
+
+  // ---------- combate ----------
+  hitCreature(a, c) {
+    const s = this.speciesOf(c);
+    const weapon = best(a.inventory, WEAPONS);
+    const crew = Object.values(this.agents).filter(o => o.alive && o.id !== a.id && dist(o, c) <= 1).length;
+    const home = this.inOwnTerritory(a);
+    const bonus = (VOCATIONS[a.vocation]?.combat || 0) + (home && FORTRESS_TYPES[home.type]?.combat || 0) + (home && this.roleOf(a) === "guardia" ? 3 : 0);
+    const dmg = Math.max(1, 3 + (WEAPONS[weapon] || 0) + bonus + crew * 2 - s.def + Math.floor(Math.random() * 3));
+    c.hp -= dmg; c.asleep = false; c.target = a.id;
+    if (s.thorns) a.health -= s.thorns;
+    if (c.hp <= 0) {
+      delete this.creatures[c.id];
+      const loot = { ...s.loot };
+      for (const [k, n] of Object.entries(loot)) a.inventory[k] = (a.inventory[k] || 0) + n;
+      a.stats.slain++;
+      const f = this.fortressOf(a); if (f) f.slain++;
+      a.task = null; a.lastResult = `Mataste a ${s.title}. Obtuviste ${fmtInv(loot)}.`;
+      a.renown += Math.max(1, Math.round(s.danger / 5));
+      this.chronicle(a, `Mató a ${s.title} en ${this.regionOf(a.x, a.y)?.name}.`);
+      this.emit("slay", `${a.name} mató a ${s.title}${crew ? ` con ayuda de ${crew} compañero(s)` : ""}.`, { agent: a.id });
+    }
+  }
+
+  hurtAgent(c, a) {
+    const s = this.speciesOf(c);
+    const armor = best(a.inventory, ARMORS);
+    const home = this.inOwnTerritory(a);
+    const guard = (home && FORTRESS_TYPES[home.type]?.armor || 0) + (home && this.roleOf(a) === "guardia" ? 2 : 0);
+    const dmg = Math.max(1, s.atk + Math.floor(Math.random() * 3) - (ARMORS[armor] || 0) - guard - (a.inventory.bone_charm ? 1 : 0));
+    a.health -= dmg;
+    if (s.venom) a.poison = (a.poison || 0) + 5 * s.venom;
+    this.notify(a, `¡${s.title} te atacó! (-${dmg} de salud)`);
+    if (a.task?.type === "sleep") a.task = null;
+    if (a.health <= 0) this.kill(a, `atacado por ${s.title}`);
+  }
+
+  creaturesStep() {
+    const agents = Object.values(this.agents).filter(a => a.alive);
+    for (const c of Object.values(this.creatures)) {
+      const s = this.speciesOf(c);
+      if (c.hp < s.hp) c.hp = Math.min(s.hp, c.hp + s.regen);
+      if (c.asleep) continue;
+      // velocidad: las lentas se saltean algunos ticks
+      c.cd += s.speed;
+      if (c.cd < 1) continue;
+      c.cd -= 1;
+      // trampas
+      const under = this.structureAt(c.x, c.y);
+      if (under && STRUCTURES[under.type].trap) {
+        c.hp -= STRUCTURES[under.type].trap; this.damageStructure(c.x, c.y, 8);
+        this.emit("trap", `Una trampa lastimó a ${s.title} en (${c.x},${c.y}).`);
+        if (c.hp <= 0) { delete this.creatures[c.id]; this.emit("slay", `${s.title} murió en una trampa.`); continue; }
+      }
+      // elegir objetivo
+      let target = c.target && this.agents[c.target]?.alive ? this.agents[c.target] : null;
+      const range = s.sense + (this.isNight ? 2 : 0);
+      if (!target && s.aggro >= 1) {
+        const near = agents.filter(a => dist(a, c) <= (s.aggro === 1 ? 3 : range)).sort((p, q) => dist(p, c) - dist(q, c));
+        target = near[0] || null;
+      }
+      if (target && s.flees && dist(target, c) <= 2 && c.hp < s.hp) { this.stepAway(c, target); continue; }
+      if (target && dist(target, c) > range * 2) { c.target = null; target = null; }
+      if (target) {
+        c.target = target.id;
+        if (dist(target, c) <= 1) { this.hurtAgent(c, target); continue; }
+        const p = this.path(c, target, true, true, 600);
+        if (p && p.length) { this.moveCreature(c, p[0]); continue; }
+        // no hay camino: si puede romper, ataca la barrera que tenga más cerca hacia el objetivo
+        if (s.bash && this.bashToward(c, target)) continue;
+      }
+      // comedoras de madera y furiosas atacan estructuras
+      if (s.eatsWood || s.aggro === 3) {
+        const st = this.adjacentStructure(c, k => s.aggro === 3 || STRUCTURES[k].wooden);
+        if (st) { this.damageStructure(st.x, st.y, s.atk, s.title); continue; }
+      }
+      if (c.goal) {
+        if (dist(c, c.goal) <= 2) { c.goal = null; continue; }
+        const p = this.path(c, c.goal, true, true, 1500);
+        if (p && p.length) { this.moveCreature(c, p[0]); continue; }
+        if (s.bash && this.bashToward(c, c.goal)) continue;
+        c.goal = null;
+      }
+      if (Math.random() < 0.4) this.wander(c);
+    }
+  }
+
+  visible(c) { return c.cavern == null || this.caverns[c.cavern].revealed; }
+
+  moveCreature(c, [x, y]) { if (!this.occupied(x, y) && this.passable(x, y, true)) { c.x = x; c.y = y; } }
+  wander(c) {
+    const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.floor(Math.random() * 4)];
+    if (c.cavern != null) { const cav = this.caverns[c.cavern]; if (!cav.revealed) return; }
+    this.moveCreature(c, [c.x + dx, c.y + dy]);
+  }
+  stepAway(c, from) {
+    const x = c.x + Math.sign(c.x - from.x), y = c.y + Math.sign(c.y - from.y);
+    this.moveCreature(c, [x, y]);
+  }
+  adjacentStructure(c, pred) {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const s = this.structureAt(c.x + dx, c.y + dy);
+      if (s && !STRUCTURES[s.type].natural && s.by !== "la montaña" && !s.by?.startsWith("restos") && pred(s.type)) return { x: c.x + dx, y: c.y + dy, ...s };
+    }
+    return null;
+  }
+  bashToward(c, target) {
+    const x = c.x + Math.sign(target.x - c.x), y = c.y + Math.sign(target.y - c.y);
+    const s = this.structureAt(x, y);
+    if (s && !this.passable(x, y, true)) { this.damageStructure(x, y, this.speciesOf(c).atk, this.speciesOf(c).title); return true; }
+    return false;
+  }
+  damageStructure(x, y, dmg, by) {
+    const k = this.key(x, y), s = this.structures[k];
+    if (!s) return;
+    s.hp = (s.hp ?? STRUCTURES[s.type].hp) - dmg;
+    if (s.hp <= 0) {
+      delete this.structures[k];
+      if (this.chests[k]) { delete this.chests[k]; }
+      this.emit("destroyed", `${by || "Algo"} destruyó ${s.type} en (${x},${y}).`);
+    }
+  }
+
+  // De noche, a partir del día 3, a veces llega una criatura de afuera atraída por las fortalezas.
+  maybeRaid() {
+    if (this.day < 3 || !this.isNight) return;
+    if (Object.keys(this.creatures).length >= MAX_CREATURES) return;
+    const forts = Object.values(this.fortresses);
+    const pressure = 0.004 + forts.reduce((p, f) => p + this.prestige(f), 0) / 40000;
+    if (Math.random() > pressure) return;
+    const hostile = this.species.map((s, i) => ({ s, i })).filter(o => o.s.habitat === "superficie" && o.s.aggro >= 1);
+    if (!hostile.length) return;
+    const { s, i } = hostile[Math.floor(Math.random() * hostile.length)];
+    const p = this.randomEdgeOrOpen();
+    if (!p) return;
+    const n = s.pack ? 3 : 1;
+    for (let k = 0; k < n; k++) {
+      const q = k ? this.randomNear(p) : p;
+      if (q) { const c = this.spawnCreature(i, q.x, q.y); const tf = forts[Math.floor(Math.random() * forts.length)]; if (tf) c.goal = { x: tf.x, y: tf.y }; }
+    }
+    this.discover(i);
+    this.emit("raid", `Se oyen ruidos en el borde del mundo (${p.x},${p.y}): ${n > 1 ? "una manada de " : ""}${s.title} se acerca.`);
+  }
+  randomNear(p) {
+    for (let i = 0; i < 20; i++) { const x = p.x + Math.floor(Math.random() * 5) - 2, y = p.y + Math.floor(Math.random() * 5) - 2; if (this.passable(x, y, true) && !this.occupied(x, y)) return { x, y }; }
+    return null;
+  }
+
+  advanceTask(a) {
+    const t = a.task;
+    if (!t) return;
+    // primero caminar
+    if (t.path && t.path.length) {
+      const [nx, ny] = t.path[0];
+      if (!this.passable(nx, ny)) { a.task = null; a.lastResult = "El camino quedó bloqueado; te detuviste."; return; }
+      if (this.occupied(nx, ny) && t.path.length > 1) {
+        // esperar un poco a que se corra; si no, buscar otro camino esquivando a los demás
+        if (++t.blocked < 3) return;
+        t.blocked = 0;
+        const goal = t.tx != null ? { x: t.tx, y: t.ty } : { x: t.path.at(-1)[0], y: t.path.at(-1)[1] };
+        const p = this.path(a, goal, t.type !== "move", false, 4000, true);
+        if (p) { t.path = p; return; }
+        a.task = null; a.lastResult = "Hay alguien bloqueando el camino; te detuviste."; return;
+      }
+      if (this.occupied(nx, ny)) { t.path = []; } // ya estás al lado, alcanza
+      else { a.x = nx; a.y = ny; t.path.shift(); }
+      if (t.path.length) return;
+      if (t.type === "move") { a.task = null; a.lastResult = `Llegaste a (${a.x},${a.y}).`; }
+      return;
+    }
+    const inv = a.inventory;
+    switch (t.type) {
+      case "gather": {
+        const res = RESOURCES[t.resource];
+        if (this.tiles[t.ty][t.tx] !== res.tile) { a.task = null; a.lastResult = `El ${t.resource} de (${t.tx},${t.ty}) ya no está.`; return; }
+        if ((t.work -= this.workRate(a, t)) > 0) return;
+        const n = t.resource === "berries" ? 3 : 1;
+        put(inv, { [t.resource]: n });
+        a.stats.gathered += n;
+        // consumir la fuente
+        if (t.resource === "berries") { const h = this.inOwnTerritory(a)?.type === "huerta"; this.tiles[t.ty][t.tx] = "bush_empty"; this.regrow.push({ x: t.tx, y: t.ty, tile: "bush", at: this.tick + (h ? 25 : 60) }); }
+        else if (t.resource === "wood") { this.tiles[t.ty][t.tx] = "grass"; this.regrow.push({ x: t.tx, y: t.ty, tile: "tree", at: this.tick + 400 }); }
+        else if (t.resource === "stone" || t.resource === "ore") { this.digOut(t.tx, t.ty, a); a.stats.dug++; }
+        a.task = null; a.lastResult = `Juntaste ${n} ${t.resource}${t.resource === "stone" || t.resource === "ore" ? ` y dejaste un túnel en (${t.tx},${t.ty})` : ""}.`;
+        return;
+      }
+      case "craft": {
+        if ((t.work -= this.workRate(a, t)) > 0) return;
+        const r = RECIPES[t.recipe];
+        const missing = lacks(inv, r.in);
+        if (missing) { a.task = null; a.lastResult = `No pudiste terminar: te falta ${missing}.`; return; }
+        take(inv, r.in); put(inv, r.out); a.stats.crafted++;
+        if (!a.firsts[t.recipe]) { a.firsts[t.recipe] = true; this.chronicle(a, `Fabricó su primer ${t.recipe}.`); }
+        this.emit("craft", `${a.name} fabricó ${t.recipe}.`, { agent: a.id });
+        a.task = null; a.lastResult = `Fabricaste ${fmtInv(r.out)}.`;
+        return;
+      }
+      case "build": {
+        if ((t.work -= this.workRate(a, t)) > 0) return;
+        const s = STRUCTURES[t.structure];
+        if (this.structureAt(t.tx, t.ty) || (!s.passable && this.agentAt(t.tx, t.ty))) { a.task = null; a.lastResult = "El lugar quedó ocupado; no construiste."; return; }
+        const missing = lacks(inv, s.cost);
+        if (missing) { a.task = null; a.lastResult = `No pudiste terminar: te falta ${missing}.`; return; }
+        take(inv, s.cost);
+        this.structures[this.key(t.tx, t.ty)] = { type: t.structure, by: a.name, tick: this.tick, hp: s.hp };
+        a.stats.built++;
+        if (["statue", "trophy_hall", "forge", "workshop", "banner"].includes(t.structure) || !a.firsts["build:" + t.structure]) {
+          a.firsts["build:" + t.structure] = true;
+          this.chronicle(a, `Construyó ${t.structure} en ${this.regionOf(t.tx, t.ty)?.name}${this.fortressAt(t.tx, t.ty) ? ` (fortaleza ${this.fortressAt(t.tx, t.ty).name})` : ""}.`);
+          if (t.structure === "statue" || t.structure === "trophy_hall") a.renown += 5;
+        }
+        this.emit("build", `${a.name} construyó ${t.structure} en (${t.tx},${t.ty}).`, { agent: a.id });
+        a.task = null; a.lastResult = `Construiste ${t.structure} en (${t.tx},${t.ty}).`;
+        return;
+      }
+      case "search": {
+        if ((t.work -= this.workRate(a, t)) > 0) return;
+        const ruin = this.structures[t.key];
+        if (!ruin || ruin.looted) { a.task = null; a.lastResult = "Alguien se te adelantó."; return; }
+        ruin.looted = a.name;
+        put(inv, { [ruin.relic.item]: 1 }); a.stats.relics++; a.renown += 4;
+        this.chronicle(a, `Encontró ${ruin.relic.title} entre ${ruin.name}.`);
+        this.emit("relic", `${a.name} encontró ${ruin.relic.title} entre ${ruin.name}.`, { agent: a.id });
+        a.task = null; a.lastResult = `Encontraste ${ruin.relic.title}: ${ruin.relic.desc}`;
+        return;
+      }
+      case "fight": {
+        const c = this.creatures[t.target];
+        if (!c) { a.task = null; a.lastResult = "Tu objetivo ya no está."; return; }
+        if (dist(c, a) > 1) {
+          if (dist(c, a) > 15) { a.task = null; a.lastResult = "Se te escapó."; return; }
+          const p = this.path(a, c, true, false, 800);
+          if (!p || !p.length) { a.task = null; a.lastResult = "No podés llegar hasta la criatura."; return; }
+          if (!this.occupied(p[0][0], p[0][1])) { a.x = p[0][0]; a.y = p[0][1]; }
+          return;
+        }
+        this.hitCreature(a, c);
+        return;
+      }
+      case "sleep": {
+        a.energy = Math.min(100, a.energy + (t.bed ? 2.5 : 1.2));
+        if (a.energy >= 100) { a.task = null; a.lastResult = "Te despertaste descansado."; }
+        return;
+      }
+    }
+  }
+
+  // ---------- vistas ----------
+  // Lo que un habitante percibe. Pensado para leerse como texto o JSON.
+  observe(agent, radius = 7 + (VOCATIONS[agent.vocation]?.sight || 0)) {
+    const rows = [];
+    for (let y = agent.y - radius; y <= agent.y + radius; y++) {
+      let row = "";
+      for (let x = agent.x - radius; x <= agent.x + radius; x++) {
+        if (!this.inBounds(x, y)) { row += " "; continue; }
+        if (x === agent.x && y === agent.y) { row += "@"; continue; }
+        const other = this.agentAt(x, y);
+        if (other) { row += "d"; continue; }
+        const cr = this.creatureAt(x, y);
+        if (cr && this.visible(cr)) { row += "m"; continue; }
+        const s = this.structureAt(x, y);
+        row += s ? STRUCTURES[s.type].ch : TILES[this.tiles[y][x]].ch;
+      }
+      rows.push(row);
+    }
+    const nearbyAgents = Object.values(this.agents)
+      .filter(o => o.id !== agent.id && dist(o, agent) <= radius)
+      .map(o => ({ name: o.name, x: o.x, y: o.y, alive: o.alive, doing: o.task?.label || (o.alive ? "nada" : "yace muerto") }));
+    const nearbyStructures = Object.entries(this.structures)
+      .map(([k, s]) => { const [x, y] = k.split(",").map(Number); return s.type === "ruin" ? { type: "ruin", name: s.name, x, y, searched: !!s.looted } : { type: s.type, x, y, by: s.by }; })
+      .filter(s => dist(s, agent) <= radius * 2);
+    const nearbyCreatures = Object.values(this.creatures)
+      .filter(c => this.visible(c) && dist(c, agent) <= radius)
+      .map(c => this.describeCreature(c));
+    const f = this.fortressOf(agent);
+    const role = this.roleOf(agent);
+    const fortresses = Object.values(this.fortresses).map(o => ({ name: o.name, type: o.type, x: o.x, y: o.y, region: o.region, members: o.members.length, max_members: MAX_MEMBERS, prestige: Math.round(this.prestige(o)), distance: dist(o, agent) }))
+      .sort((p, q) => p.distance - q.distance).slice(0, 6);
+    let myFortress = null;
+    if (f) {
+      myFortress = {
+        name: f.name, type: f.type, type_effect: FORTRESS_TYPES[f.type].desc, center: { x: f.x, y: f.y }, radius: FORT_RADIUS,
+        your_role: role, role_effect: ROLES[role].desc, inside_territory: dist(f, agent) <= FORT_RADIUS,
+        members: f.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: f.roles[m.id] || "miembro", vocation: m.vocation, x: m.x, y: m.y, doing: m.task?.label || null })),
+        orders: f.orders, chronicle: f.chronicle.slice(-5).map(e => e.text), prestige: Math.round(this.prestige(f)),
+      };
+      if (role === "cabecilla" || role === "intendente") {
+        myFortress.stock = Object.entries(this.chests).filter(([k]) => { const [x, y] = k.split(",").map(Number); return dist(f, { x, y }) <= FORT_RADIUS; }).map(([k, items]) => ({ chest: k, items }));
+      }
+    }
+    const pendingBirths = agent.fortress ? this.births.filter(b => b.fortress === agent.fortress).length : 0;
+    const inbox = agent.inbox.splice(0);
+    return {
+      time: { tick: this.tick, clock: this.clock(), night: this.isNight },
+      you: {
+        name: agent.name, x: agent.x, y: agent.y, alive: agent.alive,
+        hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health),
+        inventory: agent.inventory, doing: agent.task?.label || null, notes: agent.notes,
+        vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, region: this.regionOf(agent.x, agent.y)?.name,
+        renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
+        fortress: f ? f.name : null, role, crew_bonus: this.hasCrew(agent),
+        pending_proposal_from: Object.values(this.agents).filter(o => o.proposal?.with === agent.id && this.tick - o.proposal.tick < 60).map(o => o.name),
+      },
+      last_result: agent.lastResult,
+      heard: inbox,
+      map: { top_left: { x: agent.x - radius, y: agent.y - radius }, rows, legend: LEGEND },
+      nearby_agents: nearbyAgents,
+      nearby_structures: nearbyStructures,
+      nearby_creatures: nearbyCreatures,
+      my_fortress: myFortress,
+      pending_births_in_my_fortress: pendingBirths,
+      fortresses,
+    };
+  }
+
+  // Vista completa para el observador humano (sin secretos).
+  snapshot() {
+    return {
+      tick: this.tick, clock: this.clock(), night: this.isNight, w: W, h: H,
+      tiles: this.tiles.map(r => r.map(t => TILES[t].ch).join("")),
+      structures: Object.entries(this.structures).map(([k, s]) => { const [x, y] = k.split(",").map(Number); return { x, y, type: s.type, by: s.by, name: s.name, searched: !!s.looted, ch: STRUCTURES[s.type].ch }; }),
+      agents: Object.values(this.agents).map(a => ({
+        id: a.id, name: a.name, about: a.about, x: a.x, y: a.y, alive: a.alive,
+        hunger: Math.round(a.hunger), energy: Math.round(a.energy), health: Math.round(a.health),
+        inventory: a.inventory, doing: a.task?.label || null, stats: a.stats,
+        online: this.tick - a.lastSeenTick < 30, fortress: a.fortress ? this.fortresses[a.fortress]?.name : null,
+        role: this.roleOf(a), vocation: a.vocation, generation: a.generation, parents: a.parents, renown: a.renown,
+      })),
+      regions: this.regions.map(r => ({ name: r.name, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 })),
+      births: this.births.map(b => ({ id: b.id, parents: b.parents.map(p => p.name), fortress: b.fortressName, clock: b.clock })),
+      creatures: Object.values(this.creatures).filter(c => this.visible(c)).map(c => this.describeCreature(c)),
+      fortresses: Object.values(this.fortresses).map(o => ({
+        name: o.name, type: o.type, x: o.x, y: o.y, region: o.region, founder: o.founder, prestige: Math.round(this.prestige(o)), slain: o.slain,
+        members: o.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: o.roles[m.id] || "miembro" })),
+        orders: o.orders.slice(-3), chronicle: o.chronicle.slice(-8),
+      })),
+      bestiary: this.discovered.map(i => ({ title: this.species[i].title, description: this.species[i].description, danger: this.species[i].danger, habitat: this.species[i].habitat })),
+      log: this.log.slice(-60),
+    };
+  }
+}
+
+export const LEGEND = {
+  "@": "vos", d: "otro habitante", m: "criatura", o: "túnel o caverna (piso)", ".": "pasto", ":": "arena", _: "tierra", T: "árbol (wood)", "^": "roca (stone)",
+  "*": "mineral (ore, requiere pickaxe)", "~": "agua (water)", b: "arbusto con bayas (berries)", ",": "arbusto sin bayas",
+  ...Object.fromEntries(Object.entries(STRUCTURES).map(([k, s]) => [s.ch, k])),
+};
+
+// ---------- utilidades ----------
+const PN_A = ["Al", "Bru", "Cor", "Dén", "Esk", "Far", "Gul", "Hor", "Isk", "Jar", "Kel", "Lum", "Mor", "Nal", "Orn", "Pex", "Rud", "Sal", "Tor", "Ulm", "Vel", "Yar", "Zur"];
+const PN_B = ["ada", "ebra", "ino", "uga", "esta", "orra", "anda", "ella", "imo", "aris", "ombe", "ueca", "al", "en", "or"];
+function placeName(rnd) { const a = pickOf(rnd, PN_A), b = pickOf(rnd, PN_B); return /[aeiouáéíóú]$/.test(a) && /^[aeiou]/.test(b) ? a + b.slice(1) : a + b; }
+function pickOf(rnd, arr) { return arr[Math.floor(rnd() * arr.length)]; }
+const RELIC_KINDS = [
+  ["copa", "Copa", "una copa de metal verdoso con inscripciones gastadas"],
+  ["mapa", "Mapa", "un cuero con un mapa de túneles que ya no existen"],
+  ["corona", "Corona", "una corona chiquita, demasiado chica para cualquier cabeza conocida"],
+  ["martillo", "Martillo", "un martillo cuyo mango nunca se enfría"],
+  ["campana", "Campana", "una campana que no suena cuando la golpeás, sino un rato después"],
+  ["llave", "Llave", "una llave de piedra que no abre nada que se conozca"],
+  ["libro", "Libro", "un libro de hojas de pizarra escrito en un idioma olvidado"],
+];
+function makeRelic(rnd) {
+  const [id, title, desc] = pickOf(rnd, RELIC_KINDS);
+  const owner = placeName(rnd);
+  return { item: `${id}_de_${owner.toLowerCase()}`, title: `la ${title} de ${owner}`.replace("la Martillo", "el Martillo").replace("la Mapa", "el Mapa").replace("la Libro", "el Libro"), desc };
+}
+function best(inv, table) { return Object.keys(table).sort((p, q) => table[q] - table[p]).find(k => inv[k]); }
+function hash(s) { return crypto.createHash("sha256").update(s).digest("hex"); }
+function ok(message) { return { ok: true, message }; }
+function fail(message) { return { ok: false, message }; }
+function int(v) { return Math.trunc(Number(v)); }
+export function fmtInv(inv) { return Object.entries(inv).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(", "); }
+function lacks(inv, need) {
+  const m = Object.entries(need).filter(([k, n]) => (inv[k] || 0) < n).map(([k, n]) => `${n - (inv[k] || 0)} ${k}`);
+  return m.length ? m.join(", ") : null;
+}
+function take(inv, items) { for (const [k, n] of Object.entries(items)) { inv[k] -= n; if (inv[k] <= 0) delete inv[k]; } }
+function put(inv, items) { for (const [k, n] of Object.entries(items)) inv[k] = (inv[k] || 0) + n; }

@@ -1,0 +1,57 @@
+// Catálogo público de acciones: lo usan el servidor (para validar) y cualquier agente (para armar sus herramientas).
+import { RESOURCES, RECIPES, STRUCTURES, FOOD, VOCATIONS, FORTRESS_TYPES, ROLES, MAX_MEMBERS } from "./world.js";
+
+const str = (description, extra = {}) => ({ type: "string", description, ...extra });
+const integer = description => ({ type: "integer", description });
+
+export const ACTIONS = [
+  { name: "move_to", description: "Caminar hasta una casilla (x, y). Si no se puede pisar, llegás al lado.", params: { x: integer("columna"), y: integer("fila") } },
+  { name: "gather", description: "Ir al recurso más cercano de ese tipo y juntarlo. stone y ore excavan la montaña y dejan un túnel.", params: { resource: str("recurso", { enum: Object.keys(RESOURCES) }) } },
+  { name: "dig", description: "Excavar una casilla concreta de roca (^) o mineral (*) y dejar un túnel. Sirve para meterse en la montaña. Puede abrir cavernas ocultas.", params: { x: integer("columna"), y: integer("fila") } },
+  { name: "craft", description: "Fabricar un objeto con una receta. Algunas necesitan estar cerca de una estación.", params: { recipe: str("receta", { enum: Object.keys(RECIPES) }) } },
+  { name: "build", description: "Construir una estructura en una casilla libre (pasto, arena, tierra o túnel).", params: { structure: str("estructura", { enum: Object.keys(STRUCTURES).filter(k => !STRUCTURES[k].natural) }), x: integer("columna"), y: integer("fila") } },
+  { name: "eat", description: "Comer algo del inventario.", params: { item: str("comida", { enum: Object.keys(FOOD) }) } },
+  { name: "sleep", description: "Dormir hasta recuperar energía. En una cama (B) se descansa el doble.", params: {} },
+  { name: "attack", description: "Pelear contra una criatura cercana (por id). Pelear junto a otros hace más daño.", params: { target: str("id de la criatura, por ejemplo c12") } },
+  { name: "say", description: "Hablar en voz alta. Te oyen los habitantes a 8 casillas o menos.", params: { message: str("lo que decís (máx. 280 caracteres)") } },
+  { name: "give", description: "Darle objetos a otro habitante a 2 casillas o menos.", params: { to: str("nombre del habitante"), item: str("objeto"), qty: integer("cantidad") } },
+  { name: "deposit", description: "Guardar objetos en un cofre (C) adyacente.", params: { item: str("objeto"), qty: integer("cantidad") } },
+  { name: "withdraw", description: "Sacar objetos de un cofre (C) adyacente.", params: { item: str("objeto"), qty: integer("cantidad") } },
+  { name: "found_fortress", description: "Fundar una fortaleza donde estás parado y ser su cabecilla. Territorio: radio de 10 casillas. Cada tipo favorece algo distinto.", params: { name: str("nombre de la fortaleza"), type: str("tipo de fortaleza", { enum: Object.keys(FORTRESS_TYPES) }) } },
+  { name: "join_fortress", description: `Unirte a una fortaleza estando dentro de su territorio (máximo ${MAX_MEMBERS} miembros).`, params: { name: str("nombre de la fortaleza") } },
+  { name: "leave_fortress", description: "Dejar tu fortaleza.", params: {} },
+  { name: "appoint", description: "(Cabecilla) Nombrar a un miembro en un cargo. Nombrar a otro cabecilla le cede el liderazgo.", params: { who: str("nombre del miembro"), role: str("cargo", { enum: Object.keys(ROLES) }) } },
+  { name: "expel", description: "(Cabecilla) Expulsar a un miembro de la fortaleza.", params: { who: str("nombre del miembro") } },
+  { name: "post_order", description: "(Cabecilla o capataz) Publicar una orden en el tablero de la fortaleza. Les llega a todos los miembros.", params: { text: str("la orden (máx. 240 caracteres)") } },
+  { name: "write_chronicle", description: "(Cronista o cabecilla) Escribir una entrada en la crónica pública de la fortaleza.", params: { text: str("el texto (máx. 400 caracteres)") } },
+  { name: "search", description: "Revisar unas ruinas (R) que tengas al lado. La primera persona que lo hace encuentra una reliquia.", params: {} },
+  { name: "propose_child", description: "Proponerle a otro habitante tener un hijo/a. Hace falta una cama a 3 casillas o menos y que el otro responda igual. El bebé nace cuando un agente nuevo entra al mundo eligiendo nacer.", params: { with: str("nombre del otro habitante") } },
+  { name: "note", description: "Reescribir tu libreta personal (memoria que ves en cada observación, máx. 2000 caracteres).", params: { text: str("contenido completo de la libreta") } },
+  { name: "wait", description: "No hacer nada (cancela lo que estabas haciendo).", params: {} },
+];
+
+export const ACTION_NAMES = new Set(ACTIONS.map(a => a.name));
+
+// Valida tipos y tamaños antes de que nada toque el mundo.
+export function validate(action, args) {
+  const def = ACTIONS.find(a => a.name === action);
+  if (!def) return `Acción desconocida: ${action}`;
+  if (args == null) args = {};
+  if (typeof args !== "object" || Array.isArray(args)) return "args tiene que ser un objeto";
+  for (const [k, spec] of Object.entries(def.params)) {
+    const v = args[k];
+    if (v === undefined) return `Falta el parámetro ${k}`;
+    if (spec.type === "integer" && !Number.isInteger(v)) return `${k} tiene que ser un entero`;
+    if (spec.type === "string" && (typeof v !== "string" || v.length > 2000)) return `${k} tiene que ser texto`;
+    if (spec.enum && !spec.enum.includes(v)) return `${k} tiene que ser uno de: ${spec.enum.join(", ")}`;
+  }
+  return null;
+}
+
+export function rules() {
+  return {
+    actions: ACTIONS, resources: RESOURCES, recipes: RECIPES, food: FOOD,
+    structures: Object.fromEntries(Object.entries(STRUCTURES).filter(([, v]) => !v.natural)),
+    vocations: VOCATIONS, fortress_types: FORTRESS_TYPES, roles: ROLES, max_members: MAX_MEMBERS,
+  };
+}

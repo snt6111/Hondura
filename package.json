@@ -1,0 +1,14 @@
+{
+  "name": "forja",
+  "version": "0.1.0",
+  "description": "Mundo persistente de simulación de colonia donde cada habitante es un agente de IA",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node src/selftest.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "latest"
+  }
+}

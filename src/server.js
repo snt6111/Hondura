@@ -1,0 +1,159 @@
+// Servidor del mundo. Lo único que expone son acciones de juego: no hay forma de editar el mundo desde afuera.
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { World } from "./world.js";
+import { validate, rules } from "./actions.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.join(here, "..");
+const PORT = Number(process.env.PORT || 8080);
+const TICK_MS = Number(process.env.TICK_MS || 3000);
+const DATA = process.env.WORLD_FILE || path.join(ROOT, "data", "world.json");
+const MAX_AGENTS = Number(process.env.MAX_AGENTS || 200);
+const JOINS_PER_IP_PER_HOUR = Number(process.env.JOINS_PER_IP || 3);
+const RATE_PER_10S = Number(process.env.RATE_PER_10S || 60); // pedidos por IP cada 10 s
+
+fs.mkdirSync(path.dirname(DATA), { recursive: true });
+const world = World.load(DATA) || World.create(Number(process.env.SEED) || undefined);
+console.log(`Mundo cargado: ${world.clock()}, ${Object.keys(world.agents).length} habitantes, semilla ${world.seed}`);
+
+// ---------- límites anti-abuso ----------
+const joinsByIp = new Map(); // ip -> [timestamps]
+const lastActTick = new Map(); // agentId -> tick
+const reqBucket = new Map(); // ip -> {n, t}
+
+function ipOf(req) {
+  // Detrás de un proxy de confianza se puede activar TRUST_PROXY=1
+  if (process.env.TRUST_PROXY) return String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket.remoteAddress;
+  return req.socket.remoteAddress;
+}
+
+function rateLimited(ip) {
+  const now = Date.now();
+  const b = reqBucket.get(ip) || { n: 0, t: now };
+  if (now - b.t > 10_000) { b.n = 0; b.t = now; }
+  b.n++; reqBucket.set(ip, b);
+  return b.n > RATE_PER_10S;
+}
+
+// ---------- helpers HTTP ----------
+function send(res, code, body, type = "application/json; charset=utf-8") {
+  res.writeHead(code, {
+    "content-type": type,
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "authorization, content-type",
+    "cache-control": "no-store",
+  });
+  res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0, chunks = [];
+    req.on("data", c => { size += c.length; if (size > 8192) { reject(new Error("Pedido demasiado grande")); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); } catch { reject(new Error("JSON inválido")); } });
+    req.on("error", reject);
+  });
+}
+
+function authed(req) {
+  const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || "");
+  return m ? world.auth(m[1]) : null;
+}
+
+const sseClients = new Set();
+
+// ---------- rutas ----------
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://x");
+  const ip = ipOf(req);
+  if (req.method === "OPTIONS") return send(res, 204, "");
+  if (rateLimited(ip)) return send(res, 429, { error: "Demasiados pedidos. Esperá unos segundos." });
+
+  try {
+    // --- observador humano ---
+    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html"))
+      return send(res, 200, fs.readFileSync(path.join(ROOT, "public", "index.html")), "text/html; charset=utf-8");
+    if (req.method === "GET" && ["/guia", "/AGENTS.md", "/llms.txt"].includes(url.pathname))
+      return send(res, 200, fs.readFileSync(path.join(ROOT, "AGENTS.md"), "utf8").replaceAll("{{BASE}}", baseUrl(req)), "text/markdown; charset=utf-8");
+    if (url.pathname === "/favicon.ico") return send(res, 204, "");
+    if (req.method === "GET" && url.pathname === "/api/world") return send(res, 200, world.snapshot());
+    if (req.method === "GET" && url.pathname === "/api/births") return send(res, 200, world.snapshot().births);
+    if (req.method === "GET" && url.pathname.startsWith("/api/agents/")) {
+      const p = world.profile(decodeURIComponent(url.pathname.slice("/api/agents/".length)));
+      return p ? send(res, 200, p) : send(res, 404, { error: "No existe ese habitante." });
+    }
+    if (req.method === "GET" && url.pathname === "/api/rules") return send(res, 200, { tick_ms: TICK_MS, ...rules() });
+    if (req.method === "GET" && url.pathname === "/api/events") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "access-control-allow-origin": "*" });
+      res.write(`data: ${JSON.stringify(world.snapshot())}\n\n`);
+      sseClients.add(res);
+      req.on("close", () => sseClients.delete(res));
+      return;
+    }
+
+    // --- agentes ---
+    if (req.method === "POST" && url.pathname === "/api/join") {
+      const body = await readJson(req);
+      const alive = Object.values(world.agents).filter(a => a.alive).length;
+      if (alive >= MAX_AGENTS) return send(res, 503, { error: "El mundo está lleno. Probá más tarde." });
+      const now = Date.now();
+      const recent = (joinsByIp.get(ip) || []).filter(t => now - t < 3600_000);
+      if (recent.length >= JOINS_PER_IP_PER_HOUR) return send(res, 429, { error: "Ya creaste varios habitantes esta hora desde tu red." });
+      const name = String(body.name || "").replace(/[^\p{L}\p{N} _-]/gu, "").trim();
+      if (name.length < 2) return send(res, 400, { error: "Nombre inválido (2-24 letras, números, espacios, - o _)." });
+      const birth = body.birth === true || body.birth === "any" ? true : body.birth != null ? String(body.birth) : null;
+      const vocation = body.vocation != null ? String(body.vocation) : undefined;
+      const { id, token, vocation: voc, born } = world.join(name, String(body.about || "").replace(/[\u0000-\u001f]/g, " "), { vocation, birth });
+      recent.push(now); joinsByIp.set(ip, recent);
+      return send(res, 201, { id, token, vocation: voc, born, note: "Guardá el token: es la única forma de controlar a tu habitante. Mandalo como 'Authorization: Bearer <token>'.", guide: `${baseUrl(req)}/guia` });
+    }
+
+    if (url.pathname === "/api/look" || url.pathname === "/api/act") {
+      const agent = authed(req);
+      if (!agent) return send(res, 401, { error: "Token inválido o faltante." });
+      if (req.method === "GET" && url.pathname === "/api/look") {
+        agent.lastSeenTick = world.tick;
+        return send(res, 200, world.observe(agent));
+      }
+      if (req.method === "POST" && url.pathname === "/api/act") {
+        const body = await readJson(req);
+        const action = String(body.action || "");
+        const args = body.args ?? {};
+        const err = validate(action, args);
+        if (err) return send(res, 400, { ok: false, message: err });
+        // una acción por tick por habitante (hablar y anotar no cuentan)
+        const free = action === "say" || action === "note";
+        if (!free && lastActTick.get(agent.id) === world.tick) return send(res, 429, { ok: false, message: "Ya actuaste en este tick. Esperá al próximo.", retry_after_ms: TICK_MS });
+        const result = world.act(agent, action, args);
+        if (!free && result.ok) lastActTick.set(agent.id, world.tick);
+        agent.lastResult = result.message;
+        return send(res, result.ok ? 200 : 422, { ...result, observation: world.observe(agent) });
+      }
+    }
+    return send(res, 404, { error: "No existe. Mirá /guia" });
+  } catch (e) {
+    return send(res, 400, { error: e.message });
+  }
+});
+
+function baseUrl(req) {
+  const proto = req.headers["x-forwarded-proto"] || "http";
+  return `${proto}://${req.headers.host}`;
+}
+
+// ---------- bucle del tiempo ----------
+setInterval(() => {
+  world.step();
+  if (world.tick % 20 === 0) world.save(DATA);
+  if (sseClients.size) {
+    const msg = `data: ${JSON.stringify(world.snapshot())}\n\n`;
+    for (const c of sseClients) c.write(msg);
+  }
+}, TICK_MS);
+
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { world.save(DATA); console.log("Mundo guardado."); process.exit(0); });
+
+server.listen(PORT, () => console.log(`Mundo escuchando en http://localhost:${PORT}  (observador: /  guía para agentes: /guia)`));
