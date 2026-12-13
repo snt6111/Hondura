@@ -22,6 +22,9 @@ export const TILES = {
   tree: { ch: "T", passable: false, yields: "wood" },
   rock: { ch: "^", passable: false, yields: "stone" },
   ore: { ch: "*", passable: false, yields: "ore" },
+  copper_ore: { ch: "%", passable: false, yields: "copper_ore" },
+  tin_ore: { ch: "&", passable: false, yields: "tin_ore" },
+  flax: { ch: "y", passable: true, yields: "fiber" },
   water: { ch: "~", passable: false, yields: "water" },
   bush: { ch: "b", passable: true, yields: "berries" },
   bush_empty: { ch: ",", passable: true },
@@ -30,10 +33,17 @@ export const TILES = {
 export const RESOURCES = {
   wood: { tile: "tree", ticks: 4, toolBonus: "axe" },
   stone: { tile: "rock", ticks: 6, toolBonus: "pickaxe" },
-  ore: { tile: "ore", ticks: 8, needs: "pickaxe" },
+  ore: { tile: "ore", ticks: 8, needs: "pickaxe", dig: true },
+  copper_ore: { tile: "copper_ore", ticks: 7, needs: "pickaxe", dig: true },
+  tin_ore: { tile: "tin_ore", ticks: 7, needs: "pickaxe", dig: true },
   berries: { tile: "bush", ticks: 2 },
   water: { tile: "water", ticks: 2 },
+  clay: { tile: "sand", ticks: 3, regrow: { to: "dirt", back: "sand", after: 300 } },
+  sand: { tile: "sand", ticks: 2, regrow: { to: "dirt", back: "sand", after: 300 } },
+  fiber: { tile: "flax", ticks: 2, regrow: { to: "grass", back: "flax", after: 200 } },
 };
+RESOURCES.stone.dig = true;
+const DIGGABLE = { rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore" };
 
 // Comida: cuánto baja el hambre.
 export const FOOD = { berries: 15, meal: 45, water: 5, meat: 20, stew: 60 };
@@ -44,7 +54,23 @@ export const RECIPES = {
   pickaxe: { in: { wood: 2, stone: 2 }, out: { pickaxe: 1 }, ticks: 4 },
   plank: { in: { wood: 1 }, out: { plank: 2 }, ticks: 2 },
   meal: { in: { berries: 2, water: 1 }, out: { meal: 1 }, ticks: 3, station: "campfire" },
-  ingot: { in: { ore: 2, wood: 1 }, out: { ingot: 1 }, ticks: 6, station: "forge" },
+  ingot: { in: { ore: 2, charcoal: 1 }, out: { ingot: 1 }, ticks: 6, station: "forge" },
+  charcoal: { in: { wood: 2 }, out: { charcoal: 1 }, ticks: 3, station: "kiln" },
+  bronze: { in: { copper_ore: 2, tin_ore: 1, charcoal: 1 }, out: { bronze: 2 }, ticks: 6, station: "smelter" },
+  steel: { in: { ingot: 2, charcoal: 2 }, out: { steel: 1 }, ticks: 8, station: "smelter" },
+  brick: { in: { clay: 2, charcoal: 1 }, out: { brick: 4 }, ticks: 4, station: "kiln" },
+  jar: { in: { clay: 1 }, out: { jar: 1 }, ticks: 3, station: "kiln" },
+  glass: { in: { sand: 2, charcoal: 1 }, out: { glass: 1 }, ticks: 4, station: "kiln" },
+  cloth: { in: { fiber: 3 }, out: { cloth: 1 }, ticks: 4, station: "loom" },
+  leather: { in: { hide: 1, water: 1 }, out: { leather: 1 }, ticks: 4, station: "tannery" },
+  barrel: { in: { plank: 3, ingot: 1 }, out: { barrel: 1 }, ticks: 5, station: "workshop" },
+  bronze_spear: { in: { bronze: 1, plank: 1 }, out: { bronze_spear: 1 }, ticks: 5, station: "forge" },
+  steel_spear: { in: { steel: 1, plank: 1 }, out: { steel_spear: 1 }, ticks: 8, station: "forge" },
+  steel_hammer: { in: { steel: 2, plank: 1 }, out: { steel_hammer: 1 }, ticks: 9, station: "forge" },
+  steel_axe: { in: { steel: 1, plank: 1 }, out: { steel_axe: 1 }, ticks: 8, station: "forge" },
+  steel_armor: { in: { steel: 3, leather: 1 }, out: { steel_armor: 1 }, ticks: 12, station: "forge" },
+  leather_armor: { in: { leather: 3 }, out: { leather_armor: 1 }, ticks: 6, station: "tannery" },
+  warm_clothes: { in: { cloth: 2, leather: 1 }, out: { warm_clothes: 1 }, ticks: 5, station: "loom" },
   tools_kit: { in: { ingot: 1, plank: 1 }, out: { tools_kit: 1 }, ticks: 5, station: "workshop" },
   figurine: { in: { stone: 1 }, out: { figurine: 1 }, ticks: 4, station: "workshop" },
   stew: { in: { meat: 1, berries: 1, water: 1 }, out: { stew: 1 }, ticks: 4, station: "campfire" },
@@ -64,6 +90,7 @@ export const RECIPES = {
   hide_cap: { in: { hide: 1 }, out: { hide_cap: 1 }, ticks: 3, station: "workshop" },
   iron_helm: { in: { ingot: 1 }, out: { iron_helm: 1 }, ticks: 5, station: "forge" },
   bandage: { in: { hide: 1 }, out: { bandage: 2 }, ticks: 2, station: "workshop" },
+  cloth_bandage: { in: { cloth: 1 }, out: { bandage: 3 }, ticks: 2, station: "loom" },
   splint: { in: { plank: 1 }, out: { splint: 1 }, ticks: 2 },
   salve: { in: { berries: 2, water: 1 }, out: { salve: 1 }, ticks: 3, station: "campfire" },
 };
@@ -84,14 +111,20 @@ export const STRUCTURES = {
   forge: { ch: "F", cost: { stone: 6 }, ticks: 8, passable: true, hp: 50, value: 8 },
   trap: { ch: "x", cost: { plank: 1, spear: 1 }, ticks: 4, passable: true, hp: 15, wooden: true, value: 2, trap: 10 },
   banner: { ch: "P", cost: { plank: 2, hide: 2 }, ticks: 4, passable: true, hp: 10, wooden: true, value: 5 },
-  statue: { ch: "S", cost: { ingot: 3, stone: 4 }, ticks: 20, passable: false, hp: 100, value: 40 },
+  statue: { ch: "S", cost: { bronze: 3, stone: 4 }, ticks: 20, passable: false, hp: 100, value: 40 },
   trophy_hall: { ch: "M", cost: { stone: 10, plank: 6, trophy: 1 }, ticks: 25, passable: true, hp: 80, value: 60 },
+  kiln: { ch: "K", cost: { stone: 4, clay: 2 }, ticks: 8, passable: true, hp: 50, value: 5 },
+  smelter: { ch: "U", cost: { brick: 4, stone: 4 }, ticks: 10, passable: true, hp: 60, value: 8 },
+  loom: { ch: "L", cost: { plank: 4 }, ticks: 6, passable: true, hp: 20, wooden: true, value: 4 },
+  tannery: { ch: "N", cost: { plank: 3, stone: 2 }, ticks: 6, passable: true, hp: 25, wooden: true, value: 4 },
+  brick_wall: { ch: "H", cost: { brick: 2 }, ticks: 3, passable: false, hp: 90, value: 2 },
+  window: { ch: "I", cost: { glass: 1, stone: 1 }, ticks: 3, passable: false, hp: 25, value: 3 },
   ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true },
 };
 
 // Oficios: cada habitante nace con uno. Hace más rápido cierto tipo de trabajo.
 export const VOCATIONS = {
-  excavador: { desc: "excava y saca piedra y mineral más rápido", boost: ["gather:stone", "gather:ore"] },
+  excavador: { desc: "excava y saca piedra y mineral más rápido", boost: ["gather:stone", "gather:ore", "gather:copper_ore", "gather:tin_ore"] },
   herrero: { desc: "fabrica más rápido", boost: ["craft"] },
   constructor: { desc: "construye más rápido", boost: ["build"] },
   recolector: { desc: "junta madera, bayas y agua más rápido", boost: ["gather:wood", "gather:berries", "gather:water"] },
@@ -102,7 +135,7 @@ export const VOCATIONS = {
 
 // Tipos de fortaleza: cada uno favorece una forma de vida distinta dentro de su territorio.
 export const FORTRESS_TYPES = {
-  mina: { desc: "excavar y sacar mineral es más rápido dentro del territorio", boost: ["gather:stone", "gather:ore"] },
+  mina: { desc: "excavar y sacar mineral es más rápido dentro del territorio", boost: ["gather:stone", "gather:ore", "gather:copper_ore", "gather:tin_ore"] },
   forja: { desc: "fabricar es más rápido dentro del territorio", boost: ["craft"] },
   bastion: { desc: "sus miembros pelean mejor y aguantan más dentro del territorio", combat: 2, armor: 2 },
   huerta: { desc: "juntar comida y madera es más rápido y los arbustos rebrotan antes", boost: ["gather:berries", "gather:wood", "gather:water"] },
@@ -118,7 +151,7 @@ export const ROLES = {
   cronista: { max: 1, desc: "escribe la crónica de la fortaleza" },
   miembro: { max: 99, desc: "trabaja para la fortaleza" },
 };
-const VALUABLES = new Set(["ingot", "trophy", "iron_armor", "iron_spear", "battle_axe", "war_hammer", "crossbow", "iron_shield", "iron_helm"]);
+const VALUABLES = new Set(["steel", "bronze", "steel_spear", "steel_hammer", "steel_axe", "steel_armor", "ingot", "trophy", "iron_armor", "iron_spear", "battle_axe", "war_hammer", "crossbow", "iron_shield", "iron_helm"]);
 export const MAX_MEMBERS = 8;
 
 const MAX_LOG = 400;
@@ -237,6 +270,7 @@ export class World {
       if (species[sp].aggro >= 2) continue;
       const p = w.randomEdgeOrOpen(rnd, false); if (p) w.spawnCreature(sp, p.x, p.y);
     }
+    w.addMaterials();
     return w;
   }
 
@@ -438,7 +472,32 @@ export class World {
   }
 
   // Mundos guardados con versiones anteriores: completar lo que falte sin perder nada.
+  // Vetas de cobre y estaño (una parte de las vetas de mineral) y matas de lino en los pastos.
+  // Se agrega también a mundos viejos al cargarlos, siempre igual para la misma semilla.
+  addMaterials() {
+    if (this.materials) return;
+    const rnd = mulberry32((this.seed || 1) + 77);
+    const region = (x, y) => { const h = mulberry32(((x >> 2) * 7919 + (y >> 2) * 104729 + (this.seed || 1)) >>> 0)(); return h < 0.3 ? "copper_ore" : h < 0.45 ? "tin_ore" : "ore"; };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (this.tiles[y][x] === "ore") this.tiles[y][x] = region(x, y);
+    // asegurar que haya al menos algo de cada uno: algunas rocas pasan a ser veta
+    for (const kind of ["copper_ore", "tin_ore"]) {
+      let n = this.tiles.flat().filter(t => t === kind).length;
+      for (let i = 0; i < 2000 && n < 25; i++) {
+        let x = Math.floor(rnd() * W), y = Math.floor(rnd() * H);
+        for (let j = 0; j < 5; j++) { if (this.tiles[y]?.[x] === "rock") { this.tiles[y][x] = kind; n++; } x += Math.floor(rnd() * 3) - 1; y += Math.floor(rnd() * 3) - 1; }
+      }
+    }
+    for (let i = 0, placed = 0; i < 400 && placed < 10; i++) {
+      let x = Math.floor(rnd() * W), y = Math.floor(rnd() * H);
+      if (this.tiles[y][x] !== "grass") continue;
+      placed++;
+      for (let j = 0; j < 6; j++) { if (this.tiles[y]?.[x] === "grass" && !this.structures[this.key(x, y)]) this.tiles[y][x] = "flax"; x += Math.floor(rnd() * 3) - 1; y += Math.floor(rnd() * 3) - 1; }
+    }
+    this.materials = 1;
+  }
+
   migrate() {
+    this.addMaterials();
     this.trades ||= []; this.nextTrade ||= 1;
     for (const a of Object.values(this.agents)) {
       // la vieja habilidad única de combate pasa a la familia del arma que usa
@@ -638,11 +697,11 @@ export class World {
         const x = int(args.x), y = int(args.y);
         if (!this.inBounds(x, y)) return fail("Coordenadas fuera del mapa.");
         const tile = this.tiles[y][x];
-        if (tile !== "rock" && tile !== "ore") return fail("Ahí no hay roca para excavar.");
-        if (tile === "ore" && !inv.pickaxe) return fail("Necesitás un pickaxe para excavar mineral.");
+        if (!DIGGABLE[tile]) return fail("Ahí no hay roca para excavar.");
+        if (tile !== "rock" && !inv.pickaxe) return fail("Necesitás un pickaxe para excavar mineral.");
         const p = this.path(agent, { x, y }, true);
         if (!p) return fail("No llegás hasta esa roca.");
-        const resource = tile === "ore" ? "ore" : "stone";
+        const resource = DIGGABLE[tile];
         const ticks = inv.pickaxe ? Math.ceil(RESOURCES[resource].ticks / 2) : RESOURCES[resource].ticks;
         agent.task = { type: "gather", resource, tx: x, ty: y, path: p, work: ticks, label: `excavar (${x},${y})` };
         return ok(`Vas a excavar (${x},${y}).`);
@@ -1250,8 +1309,9 @@ export class World {
         // consumir la fuente
         if (t.resource === "berries") { const h = this.inOwnTerritory(a)?.type === "huerta"; this.tiles[t.ty][t.tx] = "bush_empty"; this.regrow.push({ x: t.tx, y: t.ty, tile: "bush", at: this.tick + (h ? 25 : 60) }); }
         else if (t.resource === "wood") { this.tiles[t.ty][t.tx] = "grass"; this.regrow.push({ x: t.tx, y: t.ty, tile: "tree", at: this.tick + 400 }); }
-        else if (t.resource === "stone" || t.resource === "ore") { this.digOut(t.tx, t.ty, a); a.stats.dug++; }
-        a.task = null; a.lastResult = `Juntaste ${n} ${t.resource}${t.resource === "stone" || t.resource === "ore" ? ` y dejaste un túnel en (${t.tx},${t.ty})` : ""}.`;
+        else if (res.dig) { this.digOut(t.tx, t.ty, a); a.stats.dug++; }
+        else if (res.regrow) { this.tiles[t.ty][t.tx] = res.regrow.to; this.regrow.push({ x: t.tx, y: t.ty, tile: res.regrow.back, at: this.tick + res.regrow.after }); }
+        a.task = null; a.lastResult = `Juntaste ${n} ${t.resource}${res.dig ? ` y dejaste un túnel en (${t.tx},${t.ty})` : ""}.`;
         return;
       }
       case "craft": {
@@ -1474,8 +1534,9 @@ export class World {
 }
 
 export const LEGEND = {
-  "@": "vos", d: "otro habitante", m: "criatura", o: "túnel o caverna (piso)", ".": "pasto", ":": "arena", _: "tierra", T: "árbol (wood)", "^": "roca (stone)",
-  "*": "mineral (ore, requiere pickaxe)", "~": "agua (water)", b: "arbusto con bayas (berries)", ",": "arbusto sin bayas",
+  "@": "vos", d: "otro habitante", m: "criatura", o: "túnel o caverna (piso)", ".": "pasto", ":": "arena (sand y clay)", _: "tierra", T: "árbol (wood)", "^": "roca (stone)",
+  "*": "mineral de hierro (ore, requiere pickaxe)", "%": "mineral de cobre (copper_ore, requiere pickaxe)", "&": "mineral de estaño (tin_ore, requiere pickaxe)",
+  y: "lino (fiber)", "~": "agua (water)", b: "arbusto con bayas (berries)", ",": "arbusto sin bayas",
   ...Object.fromEntries(Object.entries(STRUCTURES).map(([k, s]) => [s.ch, k])),
 };
 

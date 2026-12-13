@@ -68,10 +68,10 @@
 const CELL = 11;
 const COLORS = {
   ".": "#2f4a2a", ":": "#7d7250", "_": "#4a3d30", "o": "#2b241f", "T": "#1d6b33", "^": "#6b6560", "*": "#b08a3e",
-  "~": "#2a5d84", "b": "#4b7a2f", ",": "#3c5a2e",
+  "~": "#2a5d84", "b": "#4b7a2f", ",": "#3c5a2e", "%": "#6b6560", "&": "#6b6560", "y": "#3d5a30",
 };
-const STRUCT = { "#": "#9b948a", "+": "#a0703a", "=": "#7a5a35", "f": "#e57c2b", "B": "#8e5a8a", "C": "#b5853f", "W": "#c49b5a", "F": "#c4573a", "x": "#888", "P": "#d4b34a", "S": "#e8e0d0", "M": "#e0a246", "R": "#8a7f9e" };
-const NAMES = { ".":"pasto", ":":"arena", "_":"tierra", "o":"túnel", "T":"árbol", "^":"roca", "*":"mineral", "~":"agua", "b":"bayas", ",":"arbusto" };
+const STRUCT = { "#": "#9b948a", "+": "#a0703a", "=": "#7a5a35", "f": "#e57c2b", "B": "#8e5a8a", "C": "#b5853f", "W": "#c49b5a", "F": "#c4573a", "x": "#888", "P": "#d4b34a", "S": "#e8e0d0", "M": "#e0a246", "R": "#8a7f9e", "K": "#a8653a", "U": "#b0503a", "L": "#b7a27a", "N": "#8a6a45", "H": "#a5523e", "I": "#9fd0e0" };
+const NAMES = { ".":"pasto", ":":"arena", "_":"tierra", "o":"túnel", "T":"árbol", "^":"roca", "*":"mineral de hierro", "%":"mineral de cobre", "&":"mineral de estaño", "y":"lino", "~":"agua", "b":"bayas", ",":"arbusto" };
 const cv = document.getElementById("map"), ctx = cv.getContext("2d");
 let state = null, selected = null, agentColor = {};
 
@@ -86,6 +86,9 @@ function draw() {
     ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
     if (ch === "T") { ctx.fillStyle = "#2d8a47"; ctx.beginPath(); ctx.arc(x*CELL+CELL/2, y*CELL+CELL/2, CELL/2.6, 0, 7); ctx.fill(); }
     if (ch === "*") { ctx.fillStyle = "#f0c96a"; ctx.fillRect(x*CELL+3, y*CELL+3, 3, 3); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
+    if (ch === "%") { ctx.fillStyle = "#d9824a"; ctx.fillRect(x*CELL+3, y*CELL+3, 3, 3); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
+    if (ch === "&") { ctx.fillStyle = "#c8d0d8"; ctx.fillRect(x*CELL+3, y*CELL+3, 3, 3); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
+    if (ch === "y") { ctx.fillStyle = "#8aa7d8"; ctx.fillRect(x*CELL+4, y*CELL+3, 2, 2); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
     if (ch === "b") { ctx.fillStyle = "#c2405a"; ctx.fillRect(x*CELL+3, y*CELL+4, 2, 2); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
   }
   ctx.font = "italic 11px Georgia, serif"; ctx.fillStyle = "#e8dcc855"; ctx.textAlign = "center";

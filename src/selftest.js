@@ -1,6 +1,6 @@
 // Prueba rápida de las reglas sociales, sin servidor: node src/selftest.js
 import assert from "node:assert/strict";
-import { World } from "./world.js";
+import { World, STRUCTURES } from "./world.js";
 import { weaponOf, shieldOf, edge, weaponHint } from "./combat.js";
 
 const w = World.create(123);
@@ -198,6 +198,35 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   const mine = w.observe(T1).my_offers[0];
   assert.ok(w.act(T1, "accept_trade", { id: mine.id }).ok);
   assert.ok(T1.inventory.meal >= 1 && !w.trades.length, "cancelada y devuelta");
+}
+
+// materiales: el mundo tiene cobre, estaño y lino; cadenas de horno, fundición, telar y curtiembre
+{
+  const flat = w.tiles.flat();
+  assert.ok(flat.includes("copper_ore") && flat.includes("tin_ore") && flat.includes("flax") && flat.includes("ore"), "hay vetas y lino");
+  const Z = w.agents[w.join("Zelma", "", { vocation: "herrero" }).id];
+  const zx = s.x - 4, zy = s.y - 4; place(Z, zx, zy);
+  const calm = () => { for (const k in w.creatures) delete w.creatures[k]; Z.health = 100; Z.hunger = 0; Z.energy = 100; };
+  const go = (rec) => { calm(); const r = w.act(Z, "craft", { recipe: rec }); assert.ok(r.ok, `${rec}: ${r.message}`); run(30); };
+  assert.ok(!w.act(Z, "craft", { recipe: "charcoal" }).ok, "sin horno no hay carbón");
+  w.structures[w.key(zx + 1, zy)] = { type: "kiln", by: "t", hp: 50 };
+  w.structures[w.key(zx - 1, zy)] = { type: "smelter", by: "t", hp: 50 };
+  w.structures[w.key(zx, zy + 1)] = { type: "forge", by: "t", hp: 50 };
+  Z.inventory = { wood: 6, copper_ore: 2, tin_ore: 1, ore: 4, plank: 1 };
+  go("charcoal"); go("charcoal"); go("charcoal");
+  assert.equal(Z.inventory.charcoal, 3);
+  go("bronze"); assert.equal(Z.inventory.bronze, 2, "cobre + estaño = bronce");
+  go("ingot"); go("ingot"); assert.equal(Z.inventory.ingot, 2, Z.lastResult);
+  assert.ok(Z.skills.alfareria && Z.skills.fundicion.xp > 10, "cada estación entrena su habilidad");
+  // juntar arcilla deja tierra que vuelve a ser arena con el tiempo
+  const [sx2, sy2] = (() => { for (let y = 0; y < w.tiles.length; y++) for (let x = 0; x < w.tiles[0].length; x++) if (w.tiles[y][x] === "sand" && w.passable(x, y)) return [x, y]; })();
+  place(Z, sx2, sy2);
+  calm(); assert.ok(w.act(Z, "gather", { resource: "clay" }).ok); run(20);
+  assert.ok(Z.inventory.clay >= 1, Z.lastResult);
+  // excavar cobre necesita pico
+  assert.ok(!w.act(Z, "gather", { resource: "copper_ore" }).ok, "sin pico no hay cobre");
+  // las estatuas ahora son de bronce
+  assert.ok(STRUCTURES.statue.cost.bronze, "estatua de bronce");
 }
 
 // historia
