@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { makeSpecies } from "./creatures.js";
+import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, RUST_AFTER_DAYS, RUST_PER_DAY, TALENT, skillOfTask, levelOf, skillLevel, skillsView, bestSkill } from "./skills.js";
 
 export const W = 96;
 export const H = 60;
@@ -318,7 +319,65 @@ export class World {
     if (VOCATIONS[a.vocation]?.boost?.includes(kind)) r += 0.5;
     const f = this.inOwnTerritory(a);
     if (f && FORTRESS_TYPES[f.type]?.boost?.includes(kind)) r += 0.5;
+    const skill = skillOfTask(t, RECIPES);
+    if (skill) r += skillLevel(a, skill) * SPEED_PER_LEVEL;
     return r;
+  }
+
+  // ---------- habilidades ----------
+  // ¿Quién le está enseñando a este habitante esta habilidad ahora mismo?
+  teacherOf(a, skill) {
+    return Object.values(this.agents).find(o => o.alive && o.task?.type === "teach" && o.task.student === a.id && dist(o, a) <= 2
+      && skillLevel(o, skill) >= TEACH_MIN_LEVEL && skillLevel(o, skill) > skillLevel(a, skill)) || null;
+  }
+
+  // Suma experiencia (aplicando talento de oficio y maestro cerca). Avisa al subir de nivel.
+  gainXp(a, skill, base) {
+    if (!skill || !(base > 0)) return;
+    let mult = (TALENT[a.vocation] || []).includes(skill) ? 1.5 : 1;
+    const teacher = this.teacherOf(a, skill);
+    if (teacher) mult *= 2;
+    this.addXp(a, skill, base * mult, { teacher });
+  }
+
+  addXp(a, skill, amount, { silent = false, teacher = null } = {}) {
+    a.skills ||= {};
+    const s = a.skills[skill] ||= { xp: 0, peak: 0, used: this.tick };
+    const before = levelOf(s.xp);
+    s.xp = Math.round((s.xp + amount) * 10) / 10;
+    s.used = this.tick;
+    const after = levelOf(s.xp);
+    s.peak = Math.max(s.peak || 0, after);
+    if (silent || after <= before) return;
+    const name = LEVELS[after];
+    this.notify(a, `Subiste a ${name} en ${skill}.${teacher ? ` Gracias a lo que te enseñó ${teacher.name}.` : ""}`);
+    if (teacher) {
+      teacher.renown += 1;
+      this.notify(teacher, `${a.name} llegó a ${name} en ${skill} con tu enseñanza.`);
+      this.chronicle(teacher, `Le enseñó ${skill} a ${a.name} hasta el nivel ${name}.`);
+    }
+    if (after >= 4) {
+      this.chronicle(a, `Llegó a ${name} en ${skill}.`);
+      if (after >= 5) {
+        a.renown += after === 5 ? 3 : 6;
+        this.emit("skill", `${a.name} es ${name} en ${skill}.`, { agent: a.id });
+        const f = this.fortressOf(a);
+        if (f) this.fortressLog(f, `${a.name} llegó a ${name} en ${skill}.`);
+      }
+    }
+  }
+
+  // Una vez por día de juego: lo que no se practica se oxida, sin bajar más de un nivel por debajo del mejor alcanzado.
+  rustSkills() {
+    for (const a of Object.values(this.agents)) {
+      if (!a.alive || !a.skills) continue;
+      for (const s of Object.values(a.skills)) {
+        if (this.tick - s.used < RUST_AFTER_DAYS * TICKS_PER_DAY) continue;
+        const floor = XP_FOR[Math.max(0, (s.peak || 0) - 1)];
+        if (s.xp <= floor) continue;
+        s.xp = Math.max(floor, Math.round(s.xp * (1 - RUST_PER_DAY) * 10) / 10);
+      }
+    }
   }
 
   // Si el cabecilla muere o se va, hereda el cargo el miembro más antiguo.
@@ -351,13 +410,30 @@ export class World {
       id: a.id, name: a.name, about: a.about, alive: a.alive, vocation: a.vocation, generation: a.generation,
       parents: a.parents, children: a.children.map(cid => this.agents[cid]?.name).filter(Boolean),
       fortress: f?.name || null, role: this.roleOf(a), renown: a.renown, region: this.regionOf(a.x, a.y)?.name,
-      born: a.bornClock, predecessor: a.predecessor || null, heir: a.heir ? this.agents[a.heir]?.name : null, stats: a.stats, inventory: a.inventory, history: a.history,
+      born: a.bornClock, predecessor: a.predecessor || null, heir: a.heir ? this.agents[a.heir]?.name : null, stats: a.stats, skills: skillsView(a), inventory: a.inventory, history: a.history,
     };
   }
 
   static load(file) {
     if (!fs.existsSync(file)) return null;
-    return new World(JSON.parse(fs.readFileSync(file, "utf8")));
+    const w = new World(JSON.parse(fs.readFileSync(file, "utf8")));
+    w.migrate();
+    return w;
+  }
+
+  // Mundos guardados con versiones anteriores: completar lo que falte sin perder nada.
+  migrate() {
+    for (const a of Object.values(this.agents)) {
+      if (a.skills) continue;
+      // lo que ya hizo cuenta como práctica: una parte de lo excavado, construido y vencido
+      a.skills = {};
+      for (const k of TALENT[a.vocation] || []) this.addXp(a, k, XP_FOR[1], { silent: true });
+      const st = a.stats || {};
+      if (st.dug) this.addXp(a, "excavacion", st.dug * 3, { silent: true });
+      if (st.built) this.addXp(a, "construccion", st.built * 3, { silent: true });
+      if (st.slain) this.addXp(a, "combate", st.slain * 4, { silent: true });
+      if (st.relics) this.addXp(a, "exploracion", st.relics * 8, { silent: true });
+    }
   }
 
   save(file) {
@@ -465,8 +541,15 @@ export class World {
       joinedTick: this.tick, bornClock: this.clock(), lastSeenTick: this.tick, fortress: null, memberSince: 0,
       generation: birth ? Math.max(...parents.map(p => p.generation || 1)) + 1 : 1,
       parents: birth ? birth.parents.map(p => p.name) : [], children: [], history: [], visited: [], firsts: {}, renown: 0,
-      lastChild: -1e9, proposal: null, stats: { crafted: 0, built: 0, gathered: 0, dug: 0, slain: 0, relics: 0 },
+      lastChild: -1e9, proposal: null, stats: { crafted: 0, built: 0, gathered: 0, dug: 0, slain: 0, relics: 0 }, skills: {},
     };
+    // habilidades iniciales: aprendiz en lo de su oficio; los hijos y herederos traen algo de lo que sabían sus mayores
+    for (const k of TALENT[vocation] || []) this.addXp(a, k, XP_FOR[1], { silent: true });
+    const elders = opts.heirOf ? [opts.heirOf] : parents;
+    for (const e of elders) for (const [k, sk] of Object.entries(e.skills || {})) {
+      const inherited = Math.min(sk.xp * 0.25, XP_FOR[3]);
+      if (inherited > (a.skills[k]?.xp || 0)) a.skills[k] = { xp: Math.round(inherited * 10) / 10, peak: levelOf(inherited), used: this.tick };
+    }
     if (opts.heirOf) {
       opts.heirOf.heir = id; a.predecessor = opts.heirOf.name;
       this.chronicle(opts.heirOf, `Su heredero/a es ${name}.`);
@@ -638,6 +721,16 @@ export class World {
         agent.task = { type: "search", key: ruin.key, work: 8, label: `revisar ${ruin.name}` };
         return ok(`Empezás a revolver entre ${ruin.name}.`);
       }
+      case "teach": {
+        const st = this.findAgent(args.who);
+        if (!st || !st.alive || st.id === agent.id) return fail("No hay nadie con ese nombre.");
+        if (dist(st, agent) > 2) return fail(`${st.name} tiene que estar a 2 casillas o menos.`);
+        const known = Object.keys(agent.skills || {}).filter(k => skillLevel(agent, k) >= TEACH_MIN_LEVEL);
+        if (!known.length) return fail(`Para enseñar hay que ser al menos ${LEVELS[TEACH_MIN_LEVEL]} en algo. Tus habilidades: ${JSON.stringify(skillsView(agent))}.`);
+        agent.task = { type: "teach", student: st.id, label: `enseñarle a ${st.name}` };
+        this.notify(st, `${agent.name} te está enseñando. Mientras trabajes a 2 casillas o menos en algo que sepa mejor que vos (${known.join(", ")}), aprendés el doble de rápido.`);
+        return ok(`Te quedás enseñándole a ${st.name}. Aprende el doble mientras trabaje cerca tuyo en: ${known.join(", ")}. Seguís hasta que hagas otra cosa o se aleje.`);
+      }
       case "propose_child": {
         const partner = this.findAgent(args.with);
         if (!partner || !partner.alive || partner.id === agent.id) return fail("No hay nadie con ese nombre.");
@@ -775,6 +868,7 @@ export class World {
     }
     this.creaturesStep();
     this.maybeRaid();
+    if (this.tick % TICKS_PER_DAY === 0) this.rustSkills();
     // los arbustos y árboles vuelven a crecer
     this.regrow = this.regrow.filter(r => {
       if (r.at > this.tick) return true;
@@ -805,8 +899,9 @@ export class World {
     const crew = Object.values(this.agents).filter(o => o.alive && o.id !== a.id && dist(o, c) <= 1).length;
     const home = this.inOwnTerritory(a);
     const bonus = (VOCATIONS[a.vocation]?.combat || 0) + (home && FORTRESS_TYPES[home.type]?.combat || 0) + (home && this.roleOf(a) === "guardia" ? 3 : 0);
-    const dmg = Math.max(1, 3 + (WEAPONS[weapon] || 0) + bonus + crew * 2 - s.def + Math.floor(Math.random() * 3));
+    const dmg = Math.max(1, 3 + (WEAPONS[weapon] || 0) + bonus + skillLevel(a, "combate") + crew * 2 - s.def + Math.floor(Math.random() * 3));
     c.hp -= dmg; c.asleep = false; c.target = a.id;
+    this.gainXp(a, "combate", 1);
     if (s.thorns) a.health -= s.thorns;
     if (c.hp <= 0) {
       delete this.creatures[c.id];
@@ -816,6 +911,7 @@ export class World {
       const f = this.fortressOf(a); if (f) f.slain++;
       a.task = null; a.lastResult = `Mataste a ${s.title}. Obtuviste ${fmtInv(loot)}.`;
       a.renown += Math.max(1, Math.round(s.danger / 5));
+      this.gainXp(a, "combate", Math.max(2, Math.round(s.danger / 3)));
       this.chronicle(a, `Mató a ${s.title} en ${this.regionOf(a.x, a.y)?.name}.`);
       this.emit("slay", `${a.name} mató a ${s.title}${crew ? ` con ayuda de ${crew} compañero(s)` : ""}.`, { agent: a.id });
     }
@@ -975,6 +1071,7 @@ export class World {
         if ((t.work -= this.workRate(a, t)) > 0) return;
         const n = t.resource === "berries" ? 3 : 1;
         put(inv, { [t.resource]: n });
+        this.gainXp(a, skillOfTask(t, RECIPES), res.ticks / 2);
         a.stats.gathered += n;
         // consumir la fuente
         if (t.resource === "berries") { const h = this.inOwnTerritory(a)?.type === "huerta"; this.tiles[t.ty][t.tx] = "bush_empty"; this.regrow.push({ x: t.tx, y: t.ty, tile: "bush", at: this.tick + (h ? 25 : 60) }); }
@@ -989,6 +1086,7 @@ export class World {
         const missing = lacks(inv, r.in);
         if (missing) { a.task = null; a.lastResult = `No pudiste terminar: te falta ${missing}.`; return; }
         take(inv, r.in); put(inv, r.out); a.stats.crafted++;
+        this.gainXp(a, skillOfTask(t, RECIPES), r.ticks);
         if (!a.firsts[t.recipe]) { a.firsts[t.recipe] = true; this.chronicle(a, `Fabricó su primer ${t.recipe}.`); }
         this.emit("craft", `${a.name} fabricó ${t.recipe}.`, { agent: a.id });
         a.task = null; a.lastResult = `Fabricaste ${fmtInv(r.out)}.`;
@@ -1002,6 +1100,7 @@ export class World {
         if (missing) { a.task = null; a.lastResult = `No pudiste terminar: te falta ${missing}.`; return; }
         take(inv, s.cost);
         this.structures[this.key(t.tx, t.ty)] = { type: t.structure, by: a.name, tick: this.tick, hp: s.hp };
+        this.gainXp(a, "construccion", s.ticks);
         a.stats.built++;
         if (["statue", "trophy_hall", "forge", "workshop", "banner"].includes(t.structure) || !a.firsts["build:" + t.structure]) {
           a.firsts["build:" + t.structure] = true;
@@ -1018,6 +1117,7 @@ export class World {
         if (!ruin || ruin.looted) { a.task = null; a.lastResult = "Alguien se te adelantó."; return; }
         ruin.looted = a.name;
         put(inv, { [ruin.relic.item]: 1 }); a.stats.relics++; a.renown += 4;
+        this.gainXp(a, "exploracion", 8);
         this.chronicle(a, `Encontró ${ruin.relic.title} entre ${ruin.name}.`);
         this.emit("relic", `${a.name} encontró ${ruin.relic.title} entre ${ruin.name}.`, { agent: a.id });
         a.task = null; a.lastResult = `Encontraste ${ruin.relic.title}: ${ruin.relic.desc}`;
@@ -1034,6 +1134,12 @@ export class World {
           return;
         }
         this.hitCreature(a, c);
+        return;
+      }
+      case "teach": {
+        const st = this.agents[t.student];
+        if (!st?.alive) { a.task = null; a.lastResult = "Ya no tenés a quién enseñarle."; return; }
+        if (dist(st, a) > 2) { a.task = null; a.lastResult = `${st.name} se alejó; dejaste de enseñarle.`; return; }
         return;
       }
       case "sleep": {
@@ -1064,7 +1170,7 @@ export class World {
     }
     const nearbyAgents = Object.values(this.agents)
       .filter(o => o.id !== agent.id && dist(o, agent) <= radius)
-      .map(o => ({ name: o.name, x: o.x, y: o.y, alive: o.alive, doing: o.task?.label || (o.alive ? "nada" : "yace muerto") }));
+      .map(o => ({ name: o.name, x: o.x, y: o.y, alive: o.alive, best_skill: bestSkill(o), doing: o.task?.label || (o.alive ? "nada" : "yace muerto") }));
     const nearbyStructures = Object.entries(this.structures)
       .map(([k, s]) => { const [x, y] = k.split(",").map(Number); return s.type === "ruin" ? { type: "ruin", name: s.name, x, y, searched: !!s.looted } : { type: s.type, x, y, by: s.by }; })
       .filter(s => dist(s, agent) <= radius * 2);
@@ -1080,7 +1186,7 @@ export class World {
       myFortress = {
         name: f.name, type: f.type, type_effect: FORTRESS_TYPES[f.type].desc, center: { x: f.x, y: f.y }, radius: FORT_RADIUS,
         your_role: role, role_effect: ROLES[role].desc, inside_territory: dist(f, agent) <= FORT_RADIUS,
-        members: f.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: f.roles[m.id] || "miembro", vocation: m.vocation, x: m.x, y: m.y, doing: m.task?.label || null })),
+        members: f.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: f.roles[m.id] || "miembro", vocation: m.vocation, best_skill: bestSkill(m), x: m.x, y: m.y, doing: m.task?.label || null })),
         orders: f.orders, chronicle: f.chronicle.slice(-5).map(e => e.text), prestige: Math.round(this.prestige(f)),
       };
       if (role === "cabecilla" || role === "intendente") {
@@ -1095,7 +1201,7 @@ export class World {
         name: agent.name, x: agent.x, y: agent.y, alive: agent.alive,
         hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health),
         inventory: agent.inventory, doing: agent.task?.label || null, notes: agent.notes,
-        vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, region: this.regionOf(agent.x, agent.y)?.name,
+        vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), region: this.regionOf(agent.x, agent.y)?.name,
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
         fortress: f ? f.name : null, role, crew_bonus: this.hasCrew(agent),
         pending_proposal_from: Object.values(this.agents).filter(o => o.proposal?.with === agent.id && this.tick - o.proposal.tick < 60).map(o => o.name),

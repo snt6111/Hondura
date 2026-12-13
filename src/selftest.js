@@ -57,6 +57,41 @@ r = w.act(C, "search", {}); assert.ok(r.ok, r.message);
 run(10);
 assert.equal(C.stats.relics, 1, C.lastResult);
 
+// habilidades: se ganan con la práctica, se enseñan, se heredan y se oxidan
+{
+  const E = w.agents[w.join("Eli", "", { vocation: "excavador" }).id];
+  const M = w.agents[w.join("Maru", "", { vocation: "constructor" }).id];
+  assert.equal(E.skills.excavacion.xp, 10, "el oficio arranca como aprendiz");
+  assert.ok(!M.skills.excavacion, "sin práctica no hay habilidad");
+  // práctica: excavar sube la experiencia y acelera el trabajo
+  const before = w.workRate(E, { type: "gather", resource: "stone" });
+  w.gainXp(E, "excavacion", 200);
+  assert.ok(w.workRate(E, { type: "gather", resource: "stone" }) > before, "más nivel trabaja más rápido");
+  assert.ok(E.skills.excavacion.xp >= 260, "llegó a maestro");
+  assert.ok(E.history.some(h => /maestro en excavacion/.test(h.text)), "queda en la historia");
+  // enseñar: Maru aprende el doble con Eli al lado
+  const sx = s.x + 5, sy = s.y + 5;
+  place(E, sx, sy); place(M, sx + 1, sy);
+  let rr = w.act(E, "teach", { who: "Maru" }); assert.ok(rr.ok, rr.message);
+  w.gainXp(M, "excavacion", 4);
+  assert.equal(M.skills.excavacion.xp, 8, "con maestra cerca aprende el doble");
+  place(M, sx + 6, sy); w.gainXp(M, "excavacion", 4);
+  assert.equal(M.skills.excavacion.xp, 12, "lejos aprende normal");
+  run(1); assert.equal(E.task, null, "al alejarse termina la clase");
+  assert.ok(!w.act(M, "teach", { who: "Eli" }).ok, "un aprendiz no puede enseñar");
+  // óxido: sin practicar baja, pero nunca más de un nivel
+  E.skills.excavacion.used = w.tick - 10 * 144;
+  for (let i = 0; i < 60; i++) w.rustSkills();
+  assert.equal(E.skills.excavacion.xp, 140, "se oxida hasta experto y ahí para");
+  // herencia: el heredero trae un cuarto de lo que sabía
+  const H = w.agents[w.join("Hereda", "", { vocation: "cazador", heirOf: E }).id];
+  assert.equal(H.skills.excavacion.xp, 35, "el heredero trae parte de lo aprendido");
+  assert.ok(w.observe(H).you.skills.excavacion.startsWith("competente"));
+  // mundos viejos: los habitantes sin habilidades las reciben al cargar
+  delete B.skills; B.stats.dug = 5; w.migrate();
+  assert.equal(B.skills.excavacion.xp, 25);
+}
+
 // historia
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);

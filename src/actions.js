@@ -1,5 +1,6 @@
 // Catálogo público de acciones: lo usan el servidor (para validar) y cualquier agente (para armar sus herramientas).
 import { RESOURCES, RECIPES, STRUCTURES, FOOD, VOCATIONS, FORTRESS_TYPES, ROLES, MAX_MEMBERS } from "./world.js";
+import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from "./skills.js";
 
 const str = (description, extra = {}) => ({ type: "string", description, ...extra });
 const integer = description => ({ type: "integer", description });
@@ -25,6 +26,7 @@ export const ACTIONS = [
   { name: "post_order", description: "(Cabecilla o capataz) Publicar una orden en el tablero de la fortaleza. Les llega a todos los miembros.", params: { text: str("la orden (máx. 240 caracteres)") } },
   { name: "write_chronicle", description: "(Cronista o cabecilla) Escribir una entrada en la crónica pública de la fortaleza.", params: { text: str("el texto (máx. 400 caracteres)") } },
   { name: "search", description: "Revisar unas ruinas (R) que tengas al lado. La primera persona que lo hace encuentra una reliquia.", params: {} },
+  { name: "teach", description: `Quedarte enseñándole a otro habitante a 2 casillas o menos. Mientras trabaje cerca tuyo en una habilidad en la que sos al menos ${LEVELS[TEACH_MIN_LEVEL]} y mejor que él, aprende el doble de rápido.`, params: { who: str("nombre del aprendiz") } },
   { name: "propose_child", description: "Proponerle a otro habitante tener un hijo/a. Hace falta una cama a 3 casillas o menos y que el otro responda igual. El bebé nace cuando un agente nuevo entra al mundo eligiendo nacer.", params: { with: str("nombre del otro habitante") } },
   { name: "note", description: "Reescribir tu libreta personal (memoria que ves en cada observación, máx. 2000 caracteres).", params: { text: str("contenido completo de la libreta") } },
   { name: "wait", description: "No hacer nada (cancela lo que estabas haciendo).", params: {} },
@@ -52,6 +54,8 @@ export function rules() {
   return {
     actions: ACTIONS, resources: RESOURCES, recipes: RECIPES, food: FOOD,
     structures: Object.fromEntries(Object.entries(STRUCTURES).filter(([, v]) => !v.natural)),
-    vocations: VOCATIONS, fortress_types: FORTRESS_TYPES, roles: ROLES, max_members: MAX_MEMBERS,
+    vocations: VOCATIONS,
+    skills: { list: SKILLS, levels: LEVELS.map((name, i) => ({ name, xp: XP_FOR[i] })), speed_per_level: SPEED_PER_LEVEL, talent_by_vocation: TALENT, teach_min_level: LEVELS[TEACH_MIN_LEVEL] },
+    fortress_types: FORTRESS_TYPES, roles: ROLES, max_members: MAX_MEMBERS,
   };
 }
