@@ -40,7 +40,6 @@ const guide = await (await fetch(BASE + "/guia")).text();
 const tools = rules.actions.map(a => ({
   name: a.name,
   description: a.description,
-  strict: true,
   input_schema: { type: "object", properties: a.params, required: Object.keys(a.params), additionalProperties: false },
 }));
 

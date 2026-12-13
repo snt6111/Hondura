@@ -49,7 +49,8 @@ async function api(p, body, token) {
 const rules = await api("/api/rules");
 const guide = await (await fetch(BASE + "/guia")).text();
 const tools = rules.actions.map(a => ({
-  name: a.name, description: a.description, strict: true,
+  // Sin "strict": la API admite hasta 20 herramientas estrictas y el juego tiene más. El servidor valida cada acción igual.
+  name: a.name, description: a.description,
   input_schema: { type: "object", properties: a.params, required: Object.keys(a.params), additionalProperties: false },
 }));
 
@@ -131,6 +132,7 @@ ${guide}`;
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) { await sleep(30_000); continue; }
       if (e instanceof Anthropic.AuthenticationError) { console.error("La clave de Anthropic no es válida. Paro todo."); process.exit(1); }
+      if (e instanceof Anthropic.BadRequestError) { console.error(`${d.name}: pedido rechazado por la API (${e.message}). Reintento en 5 minutos.`); await sleep(5 * 60_000); continue; }
       if (e instanceof Anthropic.APIError) { console.error(`${d.name}: error de la API (${e.status}) ${e.message}`); await sleep(30_000); continue; }
       throw e;
     }
