@@ -1,5 +1,5 @@
 // Catálogo público de acciones: lo usan el servidor (para validar) y cualquier agente (para armar sus herramientas).
-import { RESOURCES, RECIPES, STRUCTURES, FOOD, VOCATIONS, FORTRESS_TYPES, ROLES, MAX_MEMBERS, WEAPONS, SHIELDS, ARMORS, HELMETS, FAMILIES } from "./world.js";
+import { RESOURCES, RECIPES, STRUCTURES, FOOD, CROPS, SEASONS, VOCATIONS, FORTRESS_TYPES, ROLES, MAX_MEMBERS, WEAPONS, SHIELDS, ARMORS, HELMETS, FAMILIES } from "./world.js";
 import { ZONES, KINDS, SCARS } from "./wounds.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from "./skills.js";
 
@@ -8,10 +8,11 @@ const integer = description => ({ type: "integer", description });
 
 export const ACTIONS = [
   { name: "move_to", description: "Caminar hasta una casilla (x, y). Si no se puede pisar, llegás al lado.", params: { x: integer("columna"), y: integer("fila") } },
-  { name: "gather", description: "Ir al recurso más cercano de ese tipo y juntarlo. stone y ore excavan la montaña y dejan un túnel.", params: { resource: str("recurso", { enum: Object.keys(RESOURCES) }) } },
+  { name: "gather", description: "Ir al recurso más cercano de ese tipo y juntarlo (o cosechar una parcela lista que lo dé). stone y los minerales excavan la montaña y dejan un túnel.", params: { resource: str("recurso", { enum: [...new Set([...Object.keys(RESOURCES), ...Object.values(CROPS).flatMap(c => Object.keys(c.yield))])] }) } },
   { name: "dig", description: "Excavar una casilla concreta de roca (^) o mineral (*) y dejar un túnel. Sirve para meterse en la montaña. Puede abrir cavernas ocultas.", params: { x: integer("columna"), y: integer("fila") } },
   { name: "craft", description: "Fabricar un objeto con una receta. Algunas necesitan estar cerca de una estación.", params: { recipe: str("receta", { enum: Object.keys(RECIPES) }) } },
   { name: "build", description: "Construir una estructura en una casilla libre (pasto, arena, tierra o túnel).", params: { structure: str("estructura", { enum: Object.keys(STRUCTURES).filter(k => !STRUCTURES[k].natural) }), x: integer("columna"), y: integer("fila") } },
+  { name: "plant", description: "Sembrar en una parcela vacía (p) que tengas al lado, gastando su semilla. Los hongos solo crecen bajo tierra; lo demás, afuera y nunca en invierno. Se cosecha con gather.", params: { crop: str("cultivo", { enum: Object.keys(CROPS) }) } },
   { name: "eat", description: "Comer algo del inventario.", params: { item: str("comida", { enum: Object.keys(FOOD) }) } },
   { name: "sleep", description: "Dormir hasta recuperar energía. En una cama (B) se descansa el doble.", params: {} },
   { name: "attack", description: "Pelear contra una criatura cercana (por id). Con honda o ballesta tirás desde lejos. Pelear junto a otros hace más daño.", params: { target: str("id de la criatura, por ejemplo c12") } },
@@ -60,6 +61,7 @@ export function rules() {
     actions: ACTIONS, resources: RESOURCES, recipes: RECIPES, food: FOOD,
     structures: Object.fromEntries(Object.entries(STRUCTURES).filter(([, v]) => !v.natural)),
     vocations: VOCATIONS,
+    farming: { crops: CROPS, seasons: SEASONS, days_per_season: 30 },
     wounds: { zones: Object.keys(ZONES), kinds: KINDS, scars: SCARS },
     combat: { weapons: WEAPONS, families: FAMILIES, shields: SHIELDS, armors: ARMORS, helmets: HELMETS },
     skills: { list: SKILLS, levels: LEVELS.map((name, i) => ({ name, xp: XP_FOR[i] })), speed_per_level: SPEED_PER_LEVEL, talent_by_vocation: TALENT, teach_min_level: LEVELS[TEACH_MIN_LEVEL] },

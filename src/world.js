@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { makeSpecies } from "./creatures.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
+import { CROPS, WILD_SEEDS, SEASONS, seasonOf, rotInventory } from "./farming.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, RUST_AFTER_DAYS, RUST_PER_DAY, TALENT, skillOfTask, levelOf, skillLevel, skillsView, bestSkill } from "./skills.js";
 
 export const W = 96;
@@ -46,7 +47,8 @@ RESOURCES.stone.dig = true;
 const DIGGABLE = { rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore" };
 
 // Comida: cuánto baja el hambre.
-export const FOOD = { berries: 15, meal: 45, water: 5, meat: 20, stew: 60 };
+export const FOOD = { berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10 };
+export { CROPS, SEASONS };
 
 // Recetas de fabricación. "station" = estructura que hay que tener a 2 casillas o menos.
 export const RECIPES = {
@@ -90,6 +92,8 @@ export const RECIPES = {
   hide_cap: { in: { hide: 1 }, out: { hide_cap: 1 }, ticks: 3, station: "workshop" },
   iron_helm: { in: { ingot: 1 }, out: { iron_helm: 1 }, ticks: 5, station: "forge" },
   bandage: { in: { hide: 1 }, out: { bandage: 2 }, ticks: 2, station: "workshop" },
+  smoked_meat: { in: { meat: 2, wood: 1 }, out: { smoked_meat: 2 }, ticks: 4, station: "campfire" },
+  brew: { in: { berries: 3, water: 1, jar: 1 }, out: { brew: 2 }, ticks: 5, station: "campfire" },
   cloth_bandage: { in: { cloth: 1 }, out: { bandage: 3 }, ticks: 2, station: "loom" },
   splint: { in: { plank: 1 }, out: { splint: 1 }, ticks: 2 },
   salve: { in: { berries: 2, water: 1 }, out: { salve: 1 }, ticks: 3, station: "campfire" },
@@ -119,6 +123,7 @@ export const STRUCTURES = {
   tannery: { ch: "N", cost: { plank: 3, stone: 2 }, ticks: 6, passable: true, hp: 25, wooden: true, value: 4 },
   brick_wall: { ch: "H", cost: { brick: 2 }, ticks: 3, passable: false, hp: 90, value: 2 },
   window: { ch: "I", cost: { glass: 1, stone: 1 }, ticks: 3, passable: false, hp: 25, value: 3 },
+  plot: { ch: "p", cost: {}, ticks: 3, passable: true, hp: 10, value: 0 },
   ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true },
 };
 
@@ -127,7 +132,7 @@ export const VOCATIONS = {
   excavador: { desc: "excava y saca piedra y mineral más rápido", boost: ["gather:stone", "gather:ore", "gather:copper_ore", "gather:tin_ore"] },
   herrero: { desc: "fabrica más rápido", boost: ["craft"] },
   constructor: { desc: "construye más rápido", boost: ["build"] },
-  recolector: { desc: "junta madera, bayas y agua más rápido", boost: ["gather:wood", "gather:berries", "gather:water"] },
+  recolector: { desc: "junta madera, bayas y agua más rápido y cosecha mejor", boost: ["gather:wood", "gather:berries", "gather:water", "harvest"] },
   cazador: { desc: "pega más fuerte contra las criaturas", combat: 3 },
   explorador: { desc: "ve más lejos y revisa ruinas más rápido", sight: 3, boost: ["search"] },
   curandero: { desc: "trata heridas más rápido y con más éxito", boost: ["treat"] },
@@ -138,7 +143,7 @@ export const FORTRESS_TYPES = {
   mina: { desc: "excavar y sacar mineral es más rápido dentro del territorio", boost: ["gather:stone", "gather:ore", "gather:copper_ore", "gather:tin_ore"] },
   forja: { desc: "fabricar es más rápido dentro del territorio", boost: ["craft"] },
   bastion: { desc: "sus miembros pelean mejor y aguantan más dentro del territorio", combat: 2, armor: 2 },
-  huerta: { desc: "juntar comida y madera es más rápido y los arbustos rebrotan antes", boost: ["gather:berries", "gather:wood", "gather:water"] },
+  huerta: { desc: "juntar comida y madera es más rápido, los arbustos rebrotan antes y los cultivos crecen la mitad más rápido", boost: ["gather:berries", "gather:wood", "gather:water", "harvest"] },
   santuario: { desc: "las estatuas, estandartes y salones de trofeos valen el doble de prestigio", prestige: ["statue", "banner", "trophy_hall"] },
 };
 
@@ -218,7 +223,7 @@ export class World {
       // tiene que estar rodeada de roca por todos lados
       const allRock = cells.every(([x, y]) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dy]) => ["rock", "ore"].includes(tiles[y + dy]?.[x + dx])));
       if (!allRock) continue;
-      caverns.push({ id: caverns.length, cells, revealed: false, treasure: { ore: 4 + Math.floor(rnd() * 6), ingot: Math.floor(rnd() * 3) } });
+      caverns.push({ id: caverns.length, cells, revealed: false, treasure: { ore: 4 + Math.floor(rnd() * 6), ingot: Math.floor(rnd() * 3), spores: 2 } });
     }
     const species = [];
     for (let i = 0; i < 6; i++) species.push(makeSpecies(rnd, "superficie"));
@@ -682,8 +687,31 @@ export class World {
         agent.task = { type: "move", path: p, label: `caminar a (${x},${y})` };
         return ok(`Empezás a caminar hacia (${x},${y}): ${p.length} pasos.`);
       }
+      case "plant": {
+        const crop = CROPS[args.crop];
+        if (!crop) return fail(`Cultivo desconocido. Opciones: ${Object.keys(CROPS).join(", ")}.`);
+        if (!inv[crop.seed]) return fail(`Para sembrar ${args.crop} hace falta ${crop.seed}.`);
+        const plot = Object.entries(this.structures).map(([k, v]) => { const [x, y] = k.split(",").map(Number); return { k, x, y, v }; })
+          .find(p => p.v.type === "plot" && !p.v.crop && dist(p, agent) <= 1);
+        if (!plot) return fail("Tenés que estar al lado de una parcela vacía (p). Se construye con build plot.");
+        const under = ["tunnel", "cave"].includes(this.tiles[plot.y][plot.x]);
+        if (!!crop.underground !== under) return fail(crop.underground ? "Los hongos solo crecen bajo tierra (parcela sobre túnel o caverna)." : "Eso necesita sol: la parcela tiene que estar afuera, no en un túnel.");
+        take(inv, { [crop.seed]: 1 });
+        Object.assign(plot.v, { crop: args.crop, progress: 0, planter: agent.name });
+        this.gainXp(agent, "agricultura", 2);
+        if (!agent.firsts["plant:" + args.crop]) { agent.firsts["plant:" + args.crop] = true; this.chronicle(agent, `Sembró ${args.crop} por primera vez.`); }
+        const season = this.season;
+        return ok(`Sembraste ${args.crop} en (${plot.x},${plot.y}). Tarda unos ${crop.days} días${!crop.underground && season.grow === 0 ? ", pero en invierno no crece hasta la primavera" : ""}. Se cosecha con gather.`);
+      }
       case "gather": {
+        // primero, ¿hay alguna parcela lista que dé eso?
+        const ripe = this.nearest(agent, (x, y) => { const p = this.structureAt(x, y); return p?.type === "plot" && p.crop && p.progress >= 1 && CROPS[p.crop].yield[args.resource]; }, true, 25);
+        if (ripe) {
+          agent.task = { type: "harvest", resource: args.resource, tx: ripe.x, ty: ripe.y, path: ripe.path, work: 3, label: `cosechar en (${ripe.x},${ripe.y})` };
+          return ok(`Vas a cosechar la parcela de (${ripe.x},${ripe.y}).`);
+        }
         const res = RESOURCES[args.resource];
+        if (!res && Object.values(CROPS).some(c => c.yield[args.resource])) return fail(`${args.resource} solo sale de una parcela sembrada y lista, y no hay ninguna a tu alcance.`);
         if (!res) return fail(`Recurso desconocido. Opciones: ${Object.keys(RESOURCES).join(", ")}.`);
         if (res.needs && !inv[res.needs]) return fail(`Necesitás un ${res.needs} para sacar ${args.resource}.`);
         if (args.resource === "ore" && !inv.pickaxe) return fail("Necesitás un pickaxe.");
@@ -892,6 +920,7 @@ export class World {
         if (!inv[item]) return fail(`No tenés ${item}.`);
         take(inv, { [item]: 1 });
         agent.hunger = Math.max(0, agent.hunger - FOOD[item]);
+        if (item === "brew") { agent.energy = Math.min(100, agent.energy + 15); return ok(`Tomás un trago de brew: te reanima. Hambre ${Math.round(agent.hunger)}, energía ${Math.round(agent.energy)}.`); }
         return ok(`Comés ${item}. Hambre: ${Math.round(agent.hunger)}.`);
       }
       case "sleep": {
@@ -998,8 +1027,15 @@ export class World {
   }
 
   // ---------- paso del tiempo ----------
+  get season() { return seasonOf(this.tick, TICKS_PER_DAY); }
+
   step() {
     this.tick++;
+    const season = this.season;
+    if (this.tick % TICKS_PER_DAY === 0 && season.day === 1) {
+      this.emit("season", `Empieza ${season.id === "otoño" ? "el" : "la"} ${season.id}${season.id === "invierno" ? ": afuera no crece nada y sin ropa abrigada da más hambre" : ""}.`);
+      for (const a of Object.values(this.agents)) if (a.alive) this.notify(a, `Empieza ${season.id === "otoño" ? "el" : "la"} ${season.id}.`);
+    }
     for (const a of Object.values(this.agents)) {
       if (!a.alive) continue;
       this.advanceTask(a);
@@ -1008,7 +1044,7 @@ export class World {
         a.visited.push(reg.id); a.renown += 1;
         this.chronicle(a, `Llegó por primera vez a ${reg.name}.`);
       }
-      a.hunger = Math.min(100, a.hunger + 0.25);
+      a.hunger = Math.min(100, a.hunger + 0.25 * (season.hunger > 1 && !a.inventory.warm_clothes ? season.hunger : 1));
       if (a.task?.type !== "sleep") a.energy = Math.max(0, a.energy - (this.isNight ? 0.6 : 0.3) - (tiresFaster(a) ? 0.15 : 0));
       this.woundsStep(a);
       if (a.hunger >= 100 || a.energy <= 0) a.health -= 1;
@@ -1018,11 +1054,13 @@ export class World {
     }
     this.creaturesStep();
     this.maybeRaid();
-    if (this.tick % TICKS_PER_DAY === 0) this.rustSkills();
+    if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); }
+    if (this.tick % 6 === 0) this.growPlots(season);
     for (const t of (this.trades || []).filter(t => this.tick - t.tick >= OFFER_TICKS)) this.closeTrade(t, "venció");
     // los arbustos y árboles vuelven a crecer
     this.regrow = this.regrow.filter(r => {
       if (r.at > this.tick) return true;
+      if (!season.regrow && (r.tile === "bush" || r.tile === "flax")) return true; // en invierno no rebrota nada
       if (!this.structureAt(r.x, r.y) && !this.agentAt(r.x, r.y)) this.tiles[r.y][r.x] = r.tile;
       return false;
     });
@@ -1093,6 +1131,31 @@ export class World {
     if (wound) this.addWound(a, wound, s.title);
     if (a.task?.type === "sleep") a.task = null;
     if (a.health <= 0) this.kill(a, `atacado por ${s.title}`);
+  }
+
+  // ---------- cultivos y comida ----------
+  growPlots(season) {
+    for (const [k, p] of Object.entries(this.structures)) {
+      if (p.type !== "plot" || !p.crop || p.progress >= 1) continue;
+      const crop = CROPS[p.crop];
+      const [x, y] = k.split(",").map(Number);
+      const f = this.fortressAt(x, y);
+      const rate = (crop.underground ? 1 : season.grow) * (f?.type === "huerta" ? 1.5 : 1);
+      p.progress = Math.min(1, p.progress + rate * 6 / (crop.days * TICKS_PER_DAY));
+      if (p.progress >= 1) { const o = this.findAgent(p.planter); if (o?.alive) this.notify(o, `Tu cultivo de ${p.crop} en (${x},${y}) está listo para cosechar.`); }
+    }
+  }
+
+  rotFood(season) {
+    for (const a of Object.values(this.agents)) {
+      if (!a.alive) continue;
+      const lost = rotInventory(a.inventory, season.rot * (a.inventory.jar ? 0.5 : 1));
+      if (Object.keys(lost).length) this.notify(a, `Se te pudrió: ${fmtInv(lost)}.`);
+    }
+    for (const store of Object.values(this.chests)) {
+      if (store.barrel) continue; // en un cofre con barril no se pudre nada
+      rotInventory(store, season.rot * (store.jar ? 0.5 : 1));
+    }
   }
 
   // ---------- trueque ----------
@@ -1305,6 +1368,7 @@ export class World {
         const n = t.resource === "berries" ? 3 : 1;
         put(inv, { [t.resource]: n });
         this.gainXp(a, skillOfTask(t, RECIPES), res.ticks / 2);
+        for (const [seed, p] of WILD_SEEDS[t.resource] || []) if (Math.random() < p) { put(inv, { [seed]: 1 }); this.notify(a, `Encontraste ${seed}: se puede sembrar.`); }
         a.stats.gathered += n;
         // consumir la fuente
         if (t.resource === "berries") { const h = this.inOwnTerritory(a)?.type === "huerta"; this.tiles[t.ty][t.tx] = "bush_empty"; this.regrow.push({ x: t.tx, y: t.ty, tile: "bush", at: this.tick + (h ? 25 : 60) }); }
@@ -1312,6 +1376,19 @@ export class World {
         else if (res.dig) { this.digOut(t.tx, t.ty, a); a.stats.dug++; }
         else if (res.regrow) { this.tiles[t.ty][t.tx] = res.regrow.to; this.regrow.push({ x: t.tx, y: t.ty, tile: res.regrow.back, at: this.tick + res.regrow.after }); }
         a.task = null; a.lastResult = `Juntaste ${n} ${t.resource}${res.dig ? ` y dejaste un túnel en (${t.tx},${t.ty})` : ""}.`;
+        return;
+      }
+      case "harvest": {
+        const p = this.structureAt(t.tx, t.ty);
+        if (p?.type !== "plot" || !p.crop || p.progress < 1) { a.task = null; a.lastResult = "Esa parcela ya no tiene nada para cosechar."; return; }
+        if ((t.work -= this.workRate(a, t)) > 0) return;
+        const crop = CROPS[p.crop];
+        const bonus = skillLevel(a, "agricultura") >= 3 ? 1 : 0;
+        const got = Object.fromEntries(Object.entries(crop.yield).map(([k, n]) => [k, n + (k === Object.keys(crop.yield)[0] ? bonus : 0)]));
+        put(inv, got); a.stats.harvested = (a.stats.harvested || 0) + 1;
+        this.gainXp(a, "agricultura", crop.days * 3);
+        p.crop = null; p.progress = 0;
+        a.task = null; a.lastResult = `Cosechaste ${fmtInv(got)}. La parcela quedó vacía para volver a sembrar.`;
         return;
       }
       case "craft": {
@@ -1429,7 +1506,7 @@ export class World {
       .filter(o => o.id !== agent.id && dist(o, agent) <= radius)
       .map(o => ({ name: o.name, x: o.x, y: o.y, alive: o.alive, best_skill: bestSkill(o), ...(o.wounds?.length ? { wounds: o.wounds.map(describeWound) } : {}), doing: o.task?.label || (o.alive ? "nada" : "yace muerto") }));
     const nearbyStructures = Object.entries(this.structures)
-      .map(([k, s]) => { const [x, y] = k.split(",").map(Number); return s.type === "ruin" ? { type: "ruin", name: s.name, x, y, searched: !!s.looted } : { type: s.type, x, y, by: s.by }; })
+      .map(([k, s]) => { const [x, y] = k.split(",").map(Number); return s.type === "ruin" ? { type: "ruin", name: s.name, x, y, searched: !!s.looted } : s.type === "plot" ? { type: "plot", x, y, crop: s.crop || null, ...(s.crop ? { ready: s.progress >= 1, grown: `${Math.floor(s.progress * 100)}%` } : {}) } : { type: s.type, x, y, by: s.by }; })
       .filter(s => dist(s, agent) <= radius * 2);
     const nearbyCreatures = Object.values(this.creatures)
       .filter(c => this.visible(c) && dist(c, agent) <= radius)
@@ -1453,7 +1530,7 @@ export class World {
     const pendingBirths = agent.fortress ? this.births.filter(b => b.fortress === agent.fortress).length : 0;
     const inbox = agent.inbox.splice(0);
     return {
-      time: { tick: this.tick, clock: this.clock(), night: this.isNight },
+      time: { tick: this.tick, clock: this.clock(), night: this.isNight, season: (({ id, day, days_left, next }) => ({ name: id, day, days_left, next }))(this.season) },
       you: {
         name: agent.name, x: agent.x, y: agent.y, alive: agent.alive,
         hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health),

@@ -229,6 +229,43 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   assert.ok(STRUCTURES.statue.cost.bronze, "estatua de bronce");
 }
 
+// cultivos, comida que se pudre y estaciones
+{
+  const F = w.agents[w.join("Fina", "", { vocation: "recolector" }).id];
+  const calm = () => { for (const k in w.creatures) delete w.creatures[k]; F.health = 100; F.hunger = 0; F.energy = 100; };
+  const fx = s.x + 2, fy = s.y + 2; place(F, fx, fy);
+  w.tiles[fy][fx + 1] = "grass"; delete w.structures[w.key(fx + 1, fy)];
+  calm(); assert.ok(w.act(F, "build", { structure: "plot", x: fx + 1, y: fy }).ok); run(5);
+  assert.equal(w.structureAt(fx + 1, fy)?.type, "plot");
+  assert.ok(!w.act(F, "plant", { crop: "tuber" }).ok, "sin semilla no se siembra");
+  F.inventory.spores = 1; assert.ok(!w.act(F, "plant", { crop: "mushroom" }).ok, "hongos afuera no");
+  F.inventory.tuber_seed = 1;
+  let rr = w.act(F, "plant", { crop: "tuber" }); assert.ok(rr.ok, rr.message);
+  assert.ok(!w.act(F, "gather", { resource: "tuber" }).ok, "todavía no está lista");
+  w.tick = 0; // primavera
+  for (let i = 0; i < 3 * 144 / 1.2 + 12; i++) { calm(); w.step(); }
+  assert.ok(w.structureAt(fx + 1, fy).progress >= 1, "creció");
+  calm(); rr = w.act(F, "gather", { resource: "tuber" }); assert.ok(rr.ok, rr.message); run(6);
+  assert.ok(F.inventory.tuber >= 4, F.lastResult);
+  assert.ok(F.skills.agricultura.xp > 10);
+  // en invierno no crece afuera
+  F.inventory.tuber_seed = 1; w.act(F, "plant", { crop: "tuber" });
+  w.tick = 3 * 30 * 144 + 10; assert.equal(w.season.id, "invierno");
+  const before = w.structureAt(fx + 1, fy).progress; for (let i = 0; i < 60; i++) { calm(); w.step(); }
+  assert.equal(w.structureAt(fx + 1, fy).progress, before, "en invierno no crece");
+  assert.equal(w.observe(F).time.season.name, "invierno");
+  // pudrirse: la carne se pierde, lo ahumado no; un barril en el cofre la conserva
+  F.inventory.meat = 10; F.inventory.smoked_meat = 5; delete F.inventory.jar;
+  w.rotFood({ rot: 1 });
+  assert.ok(F.inventory.meat < 10 && F.inventory.smoked_meat === 5);
+  const ck = w.key(fx - 1, fy); w.chests[ck] = { meat: 10, barrel: 1 };
+  w.rotFood({ rot: 1 }); assert.equal(w.chests[ck].meat, 10, "con barril no se pudre");
+  // en invierno da más hambre sin ropa abrigada
+  F.hunger = 0; F.task = null; for (let i = 0; i < 10; i++) { F.health = 100; w.step(); }
+  const cold = F.hunger; F.hunger = 0; F.inventory.warm_clothes = 1; for (let i = 0; i < 10; i++) { F.health = 100; w.step(); }
+  assert.ok(F.hunger < cold, "la ropa abrigada ayuda");
+}
+
 // historia
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);

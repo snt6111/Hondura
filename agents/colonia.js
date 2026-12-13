@@ -148,8 +148,8 @@ ${guide}`;
       return mem.data.lessons;
     }
     const danger = o.nearby_creatures.some(c => !c.asleep && c.temper !== "dócil");
-    // subir de nivel no es urgente: se ve igual en la próxima decisión y no conviene gastar una llamada solo por eso
-    const news = o.heard.filter(h => !/^Subiste a /.test(typeof h === "string" ? h : h.text || ""));
+    // subir de nivel, que se pudra algo o encontrar una semilla no es urgente: se ve igual en la próxima decisión y no conviene gastar una llamada solo por eso
+    const news = o.heard.filter(h => !/^(Subiste a |Se te pudrió|Encontraste \w+: se puede sembrar|Se te curó)/.test(typeof h === "string" ? h : h.text || ""));
     const urgent = danger || news.length || o.you.hunger >= 70 || o.you.energy <= 15;
     busy = !!o.you.doing && !urgent;
     if (o.you.doing && !urgent) {

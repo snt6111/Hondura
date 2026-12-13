@@ -19,6 +19,7 @@ export const SKILLS = {
   distancia: { desc: "tirar con honda o ballesta" },
   escudo: { desc: "parar golpes con escudo" },
   medicina: { desc: "tratar heridas" },
+  agricultura: { desc: "sembrar y cosechar" },
   exploracion: { desc: "revisar ruinas" },
 };
 
@@ -35,7 +36,7 @@ export const TALENT = {
   excavador: ["excavacion"],
   herrero: ["herreria", "fundicion", "carpinteria", "artesania", "cocina"],
   constructor: ["construccion", "alfareria"],
-  recolector: ["tala", "recoleccion", "tejeduria"],
+  recolector: ["tala", "recoleccion", "tejeduria", "agricultura"],
   cazador: ["filo", "punta", "golpe", "distancia", "escudo"],
   explorador: ["exploracion"],
   curandero: ["medicina"],
@@ -52,6 +53,7 @@ export function skillOfTask(t, recipes) {
   if (t.type === "build") return "construccion";
   if (t.type === "search") return "exploracion";
   if (t.type === "treat") return "medicina";
+  if (t.type === "harvest") return "agricultura";
   return null;
 }
 
