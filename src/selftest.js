@@ -165,11 +165,39 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   const y0 = V.y; run(4);
   assert.ok(Math.abs(V.y - y0) <= 2, "rengueando avanza la mitad");
   // secuela: manco no usa escudo
-  V.inventory.wood_shield = 1; V.inventory.axe = 1;
+  V.scars = []; V.equip = {}; V.inventory.wood_shield = 1; V.inventory.axe = 1;
   assert.equal(shieldOf(V), "wood_shield");
   w.addScar(V, "brazos", "una prueba");
   assert.equal(shieldOf(V), null, "sin una mano no hay escudo");
   assert.ok(V.history.some(h => /perdió una mano/.test(h.text)));
+}
+
+// trueque seguro: lo ofrecido queda guardado, el cambio pasa entero o no pasa
+{
+  const T1 = w.agents[w.join("Tilo", "", { vocation: "herrero" }).id];
+  const T2 = w.agents[w.join("Rosa", "", { vocation: "recolector" }).id];
+  T1.inventory = { ingot: 3 }; T2.inventory = { meal: 5 };
+  assert.ok(!w.act(T1, "offer_trade", { to: "Rosa", give: "ingot:9", want: "meal:4" }).ok, "no se ofrece lo que no hay");
+  assert.ok(!w.act(T1, "offer_trade", { to: "Rosa", give: "cualquier cosa", want: "meal:4" }).ok, "formato inválido");
+  let rr = w.act(T1, "offer_trade", { to: "Rosa", give: "ingot:2", want: "4 meal" }); assert.ok(rr.ok, rr.message);
+  assert.equal(T1.inventory.ingot, 1, "lo ofrecido queda guardado");
+  const offer = w.observe(T2).offers_for_you[0];
+  assert.equal(offer.give, "2 ingot");
+  assert.ok(!w.act(B, "accept_trade", { id: offer.id }).ok, "no es para otro");
+  rr = w.act(T2, "accept_trade", { id: offer.id }); assert.ok(rr.ok, rr.message);
+  assert.equal(T2.inventory.ingot, 2); assert.equal(T2.inventory.meal, 1); assert.equal(T1.inventory.meal, 4);
+  assert.ok(T1.history.some(h => /Cambió 2 ingot por 4 meal con Rosa/.test(h.text)));
+  // vence y devuelve
+  rr = w.act(T2, "offer_trade", { to: "todos", give: "meal:1", want: "ingot:5" }); assert.ok(rr.ok, rr.message);
+  assert.ok(!T2.inventory.meal);
+  run(150);
+  assert.equal(T2.inventory.meal, 1, "al vencer vuelve");
+  assert.equal(w.trades.length, 0);
+  // cancelar la propia
+  w.act(T1, "offer_trade", { to: "Piedrahonda", give: "meal:1", want: "ore:1" });
+  const mine = w.observe(T1).my_offers[0];
+  assert.ok(w.act(T1, "accept_trade", { id: mine.id }).ok);
+  assert.ok(T1.inventory.meal >= 1 && !w.trades.length, "cancelada y devuelta");
 }
 
 // historia

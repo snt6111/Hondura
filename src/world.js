@@ -122,6 +122,8 @@ const VALUABLES = new Set(["ingot", "trophy", "iron_armor", "iron_spear", "battl
 export const MAX_MEMBERS = 8;
 
 const MAX_LOG = 400;
+const MAX_OFFERS = 3;
+const OFFER_TICKS = 144; // las ofertas vencen al día
 const HEAR_RADIUS = 8;
 const FORT_RADIUS = 10;
 const MAX_CREATURES = 40;
@@ -437,6 +439,7 @@ export class World {
 
   // Mundos guardados con versiones anteriores: completar lo que falte sin perder nada.
   migrate() {
+    this.trades ||= []; this.nextTrade ||= 1;
     for (const a of Object.values(this.agents)) {
       // la vieja habilidad única de combate pasa a la familia del arma que usa
       if (a.skills?.combate) {
@@ -856,6 +859,45 @@ export class World {
         this.emit("give", `${agent.name} le dio ${qty} ${args.item} a ${to.name}.`, { agent: agent.id });
         return ok(`Le diste ${qty} ${args.item} a ${to.name}.`);
       }
+      case "offer_trade": {
+        const give = parseItems(args.give), want = parseItems(args.want);
+        if (!give || !want) return fail('Escribí los objetos como "ingot:2, plank:3" (hasta 5 tipos, de 1 a 99 cada uno).');
+        const to = String(args.to || "").trim();
+        let target;
+        if (to.toLowerCase() === "todos") target = { kind: "todos", name: "todos" };
+        else if (this.fortresses[to.toLowerCase()]) target = { kind: "fortaleza", key: to.toLowerCase(), name: this.fortresses[to.toLowerCase()].name };
+        else { const o = this.findAgent(to); if (!o || !o.alive || o.id === agent.id) return fail("No hay ningún habitante ni fortaleza con ese nombre (o usá \"todos\")."); target = { kind: "habitante", id: o.id, name: o.name }; }
+        this.trades ||= [];
+        if (this.trades.filter(t => t.from === agent.id).length >= MAX_OFFERS) return fail(`Ya tenés ${MAX_OFFERS} ofertas abiertas. Cancelá alguna (accept_trade con su id).`);
+        const missing = lacks(inv, give);
+        if (missing) return fail(`Para ofrecer eso te falta: ${missing}.`);
+        take(inv, give); // queda guardado hasta que alguien acepte o venza
+        const t = { id: `t${this.nextTrade++}`, from: agent.id, fromName: agent.name, to: target, give, want, tick: this.tick };
+        this.trades.push(t);
+        if (target.kind === "habitante") this.notify(this.agents[target.id], `${agent.name} te ofrece ${fmtInv(give)} a cambio de ${fmtInv(want)} (oferta ${t.id}). Para aceptar: accept_trade ${t.id}.`);
+        if (target.kind === "fortaleza") for (const id of this.fortresses[target.key].members) if (id !== agent.id && this.agents[id]?.alive) this.notify(this.agents[id], `${agent.name} le ofrece a ${target.name} ${fmtInv(give)} a cambio de ${fmtInv(want)} (oferta ${t.id}).`);
+        this.emit("offer", `${agent.name} ofrece ${fmtInv(give)} a cambio de ${fmtInv(want)} (a ${target.name}).`, { agent: agent.id });
+        return ok(`Oferta ${t.id} publicada. Lo que ofrecés queda guardado hasta que alguien acepte o pase un día; ahí vuelve a tu inventario.`);
+      }
+      case "accept_trade": {
+        const t = (this.trades || []).find(x => x.id === String(args.id || "").trim());
+        if (!t) return fail("No hay ninguna oferta abierta con ese id.");
+        if (t.from === agent.id) { this.closeTrade(t, "la cancelaste"); return ok(`Cancelaste la oferta ${t.id}; te devolvieron ${fmtInv(t.give)}.`); }
+        if (t.to.kind === "habitante" && t.to.id !== agent.id) return fail("Esa oferta no es para vos.");
+        if (t.to.kind === "fortaleza" && agent.fortress !== t.to.key) return fail(`Esa oferta es para los miembros de ${t.to.name}.`);
+        const missing = lacks(inv, t.want);
+        if (missing) return fail(`Para aceptar te falta: ${missing}.`);
+        const from = this.agents[t.from];
+        take(inv, t.want); put(inv, t.give); put(from.inventory, t.want);
+        this.trades = this.trades.filter(x => x !== t);
+        from.renown += 1; agent.renown += 1;
+        from.stats.trades = (from.stats.trades || 0) + 1; agent.stats.trades = (agent.stats.trades || 0) + 1;
+        this.chronicle(from, `Cambió ${fmtInv(t.give)} por ${fmtInv(t.want)} con ${agent.name}.`);
+        this.chronicle(agent, `Cambió ${fmtInv(t.want)} por ${fmtInv(t.give)} con ${from.name}.`);
+        this.notify(from, `${agent.name} aceptó tu oferta ${t.id}: recibiste ${fmtInv(t.want)}.`);
+        this.emit("trade", `${agent.name} y ${from.name} cerraron un trato: ${fmtInv(t.want)} por ${fmtInv(t.give)}.`, { agent: agent.id });
+        return ok(`Trato hecho: diste ${fmtInv(t.want)} y recibiste ${fmtInv(t.give)}.`);
+      }
       case "deposit":
       case "withdraw": {
         const chest = this.nearStructure(agent, "chest", 1);
@@ -918,6 +960,7 @@ export class World {
     this.creaturesStep();
     this.maybeRaid();
     if (this.tick % TICKS_PER_DAY === 0) this.rustSkills();
+    for (const t of (this.trades || []).filter(t => this.tick - t.tick >= OFFER_TICKS)) this.closeTrade(t, "venció");
     // los arbustos y árboles vuelven a crecer
     this.regrow = this.regrow.filter(r => {
       if (r.at > this.tick) return true;
@@ -928,6 +971,7 @@ export class World {
 
   kill(a, cause) {
     if (!a.alive) return;
+    for (const t of (this.trades || []).filter(t => t.from === a.id)) this.closeTrade(t, "murió");
     a.alive = false; a.task = null; a.health = 0;
     // deja sus cosas en el piso como un cofre
     if (Object.keys(a.inventory).length && !this.structureAt(a.x, a.y)) {
@@ -990,6 +1034,19 @@ export class World {
     if (wound) this.addWound(a, wound, s.title);
     if (a.task?.type === "sleep") a.task = null;
     if (a.health <= 0) this.kill(a, `atacado por ${s.title}`);
+  }
+
+  // ---------- trueque ----------
+  closeTrade(t, why) {
+    this.trades = this.trades.filter(x => x !== t);
+    const from = this.agents[t.from];
+    if (from) put(from.inventory, t.give);
+    if (from?.alive && why !== "la cancelaste") this.notify(from, `Tu oferta ${t.id} se cerró (${why}): te devolvieron ${fmtInv(t.give)}.`);
+  }
+
+  tradesFor(a) {
+    return (this.trades || []).filter(t => t.from !== a.id && (t.to.kind === "todos" || (t.to.kind === "habitante" && t.to.id === a.id) || (t.to.kind === "fortaleza" && t.to.key === a.fortress)))
+      .slice(-6).map(t => ({ id: t.id, from: t.fromName, to: t.to.name, give: fmtInv(t.give), want: fmtInv(t.want), expires_in: Math.max(0, OFFER_TICKS - (this.tick - t.tick)) }));
   }
 
   // ---------- heridas ----------
@@ -1347,6 +1404,8 @@ export class World {
         fortress: f ? f.name : null, role, crew_bonus: this.hasCrew(agent),
         pending_proposal_from: Object.values(this.agents).filter(o => o.proposal?.with === agent.id && this.tick - o.proposal.tick < 60).map(o => o.name),
       },
+      my_offers: (this.trades || []).filter(t => t.from === agent.id).map(t => ({ id: t.id, to: t.to.name, give: fmtInv(t.give), want: fmtInv(t.want) })),
+      offers_for_you: this.tradesFor(agent),
       last_result: agent.lastResult,
       heard: inbox,
       map: { top_left: { x: agent.x - radius, y: agent.y - radius }, rows, legend: LEGEND },
@@ -1438,6 +1497,20 @@ function makeRelic(rnd) {
   const [id, title, desc] = pickOf(rnd, RELIC_KINDS);
   const owner = placeName(rnd);
   return { item: `${id}_de_${owner.toLowerCase()}`, title: `la ${title} de ${owner}`.replace("la Martillo", "el Martillo").replace("la Mapa", "el Mapa").replace("la Libro", "el Libro"), desc };
+}
+// "ingot:2, plank:3" o "2 ingot, 3 plank" → { ingot: 2, plank: 3 }
+function parseItems(text) {
+  const out = {};
+  const parts = String(text || "").split(",").map(p => p.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 5) return null;
+  for (const p of parts) {
+    const m = /^([a-z_]+)\s*[:x ]\s*(\d+)$/i.exec(p) || /^(\d+)\s*x?\s*([a-z_]+)$/i.exec(p);
+    if (!m) return null;
+    const [item, qty] = /^\d/.test(m[1]) ? [m[2], int(m[1])] : [m[1], int(m[2])];
+    if (!(qty >= 1 && qty <= 99)) return null;
+    out[item.toLowerCase()] = (out[item.toLowerCase()] || 0) + qty;
+  }
+  return out;
 }
 function hash(s) { return crypto.createHash("sha256").update(s).digest("hex"); }
 function ok(message) { return { ok: true, message }; }
