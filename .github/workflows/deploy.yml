@@ -8,6 +8,11 @@ on:
     branches: [main]
   workflow_dispatch: # también se puede lanzar a mano desde la pestaña Actions
 
+# Permisos mínimos: este flujo solo necesita leer el código. Si alguien lograra meter algo raro en un paso,
+# no podría escribir en el repo con el token de GitHub.
+permissions:
+  contents: read
+
 concurrency:
   group: deploy
   cancel-in-progress: false # si entran dos cambios seguidos, se publican en orden
@@ -17,16 +22,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      # Cada acción va fijada a una versión exacta (el código de un commit), no a un nombre que su dueño puede mover.
+      # En marzo de 2025 alguien movió las versiones de tj-actions/changed-files a código malicioso y robó secretos
+      # de miles de repos (CVE-2025-30066). Para actualizar una acción, cambiar el commit y el comentario juntos.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false # no deja el token de GitHub guardado en la carpeta para los pasos siguientes
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: Pruebas
         run: node src/selftest.js
 
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa # master al 14/12/2026 (lo que se usaba hasta ahora)
 
       # --local-only arma la imagen acá, en la máquina de GitHub: no usa el constructor remoto de Fly
       # (que se colgaba) ni ocupa máquinas de la cuenta.
