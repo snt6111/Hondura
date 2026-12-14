@@ -44,14 +44,17 @@ export function armed(inventory, weapons = {}) {
 }
 
 // Adónde huir: la casilla pisable que se ve en el mapa y queda más lejos de la criatura (y no tan lejos de donde está).
-export function fleeTarget(o, c) {
+// avoid: casillas ("x,y") a las que ya intentó huir y no había camino.
+export function fleeTarget(o, c, avoid = []) {
   const rows = o.map?.rows, tl = o.map?.top_left;
   if (!rows || !tl) return null;
+  const skip = new Set(avoid);
   let best = null, bestScore = -Infinity;
   for (let j = 0; j < rows.length; j++) {
     for (let i = 0; i < rows[j].length; i++) {
       if (!WALKABLE.has(rows[j][i])) continue;
       const p = { x: tl.x + i, y: tl.y + j };
+      if (skip.has(`${p.x},${p.y}`)) continue;
       const score = cheb(p, c) * 2 - cheb(p, o.you) * 0.5;
       if (score > bestScore) { bestScore = score; best = p; }
     }
@@ -91,7 +94,14 @@ export function orderWorked(lastResult) {
 
 // Estado propio del piloto para cada enano: la última orden, cuántas veces la repitió y cuándo intentó cosas.
 export function newPilotState() {
-  return { order: null, ok: null, repeats: 0, foodTry: 0, fleeAt: 0 };
+  return { order: null, ok: null, repeats: 0, foodTry: 0, fleeAt: 0, fleeBad: [], fleeFails: 0 };
+}
+
+// La huida a "to" no arrancó (por ejemplo, "No hay camino"): no volver a elegir esa casilla mientras dure el peligro.
+// Con 2 huidas fallidas seguidas, el piloto deja de huir y, si queda tope, que decida el modelo (pelear, cavar, otra salida).
+export function fleeFailed(s, to) {
+  s.fleeBad = [...(s.fleeBad || []), `${to.x},${to.y}`].slice(-8);
+  s.fleeFails = (s.fleeFails || 0) + 1;
 }
 
 // Lo que el enano eligió con el modelo: si se puede repetir, queda como "su orden".
@@ -124,10 +134,10 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   // 1. Peligro. Huir por reglas si está flojo, desarmado ante algo fuerte o sin tope; si puede pelear, que decida el modelo.
   if (threat) {
     const weak = you.health < cfg.fleeHealth || (!armed(you.inventory, ctx.weapons) && (threat.danger || 0) >= cfg.fleeDanger);
-    if (weak || !ctx.canUrge) {
+    if ((weak || !ctx.canUrge) && (s.fleeFails || 0) < 2) {
       // ya está huyendo hace poco: dejarlo caminar en vez de recalcular cada vuelta
       if (!idle && now - s.fleeAt < 20_000) return null;
-      const to = fleeTarget(o, threat);
+      const to = fleeTarget(o, threat, s.fleeBad || []);
       if (to) { s.fleeAt = now; return { act: "move_to", args: to, why: `huir de ${threat.species || "una criatura"}` }; }
     }
     // Ya le preguntó al modelo por esta misma criatura hace poco y no lo lastimó desde entonces: sigue con lo que eligió.
@@ -135,6 +145,9 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
     if (a && a.id === threat.id && now - a.at < cfg.askAgainMs && you.health > a.health - 10) return null;
     return ctx.canUrge ? { think: "peligro", about: threat.id } : null;
   }
+
+  // sin peligro cerca: se olvidan las huidas fallidas
+  if (s.fleeFails || s.fleeBad?.length) { s.fleeFails = 0; s.fleeBad = []; }
 
   // 2. Comer (reflejo): con hambre y comida encima. Si está ocupado, espera a tener mucha hambre.
   const foods = foodsOf(you.inventory, ctx.food);
