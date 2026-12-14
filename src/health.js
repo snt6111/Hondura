@@ -15,12 +15,12 @@ export const DISEASES = {
   peste: { desc: "peste de los muertos", ticks: 4 * 144, work: 0.6, energy: 0.05, health: 0.05, contagion: 0.03, mood: -10 },
 };
 export const IMMUNE_TICKS = 10 * 144; // después de curarse, no se vuelve a enfermar de lo mismo por 10 días
-// Chances cada 6 ticks: frío sin abrigo → gripe; muerto sin enterrar a 3 casillas → peste. Comer carne cruda → fiebre.
-export const CHANCE = { cold: 0.006, corpse: 0.02, rawMeat: 0.05 };
+// Chances cada 6 ticks: frío sin abrigo → gripe; muerto sin enterrar a 3 casillas → peste. Comer carne cruda o tomar agua de charco → fiebre.
+export const CHANCE = { cold: 0.006, corpse: 0.02, rawMeat: 0.05, water: 0.02 };
 
 export const diseaseFactor = a => (a.sick ? DISEASES[a.sick.id].work : 1);
 export function sickView(a) {
   if (!a.sick) return undefined;
   const d = DISEASES[a.sick.id];
-  return `${d.desc}${d.contagion ? " (contagia a quien esté al lado)" : ""}; se cura en ${Math.max(1, Math.round(a.sick.left / 144 * 10) / 10)} días, el doble de rápido durmiendo en una cama`;
+  return `${d.desc}${d.contagion ? " (contagia a quien esté al lado)" : ""}; se cura en ${Math.max(1, Math.round(a.sick.left / 144 * 10) / 10)} días, el doble de rápido durmiendo en una cama o con treat y salve`;
 }

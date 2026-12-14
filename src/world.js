@@ -1188,6 +1188,11 @@ export class World {
         if (!pt || !pt.alive) return fail("No hay nadie con ese nombre.");
         if (dist(pt, agent) > 1) return fail(`Tenés que estar al lado de ${pt.name}.`);
         const w = worstWound(pt);
+        if (!w && pt.sick) {
+          if (!inv.salve) return fail(`Para tratar ${DISEASES[pt.sick.id].desc} hace falta salve.`);
+          agent.task = { type: "treat", patient: pt.id, disease: true, work: TREAT_TICKS, label: `tratar la enfermedad de ${pt.id === agent.id ? "sí mismo/a" : pt.name}` };
+          return ok(`Empezás a tratar ${DISEASES[pt.sick.id].desc}.`);
+        }
         if (!w) return fail(`${pt.id === agent.id ? "No tenés" : `${pt.name} no tiene`} heridas para tratar.`);
         const need = supplyFor(w);
         if (need && !inv[need]) return fail(`Para tratar ${describeWound(w)} hace falta ${need}.`);
@@ -1262,6 +1267,7 @@ export class World {
         agent.hunger = Math.max(0, agent.hunger - FOOD[item]);
         this.moodFromMeal(agent, item);
         if (item === "meat" && Math.random() < CHANCE.rawMeat) this.infect(agent, "fiebre", "comer carne cruda");
+        if (item === "water" && Math.random() < CHANCE.water) this.infect(agent, "fiebre", "tomar agua de charco");
         if (item === "brew") { agent.energy = Math.min(100, agent.energy + 15); return ok(`Tomás un trago de brew: te reanima. Hambre ${Math.round(agent.hunger)}, energía ${Math.round(agent.energy)}.`); }
         return ok(`Comés ${item}. Hambre: ${Math.round(agent.hunger)}.`);
       }
@@ -2204,6 +2210,17 @@ export class World {
         if (!pt?.alive || dist(pt, a) > 1) { a.task = null; a.lastResult = "Tu paciente ya no está al lado."; return; }
         if ((t.work -= this.workRate(a, t)) > 0) return;
         a.task = null;
+        if (t.disease) {
+          if (!pt.sick) { a.lastResult = "Ya se curó."; return; }
+          if (!inv.salve) { a.lastResult = "Te quedaste sin salve."; return; }
+          take(inv, { salve: 1 }); this.gainXp(a, "medicina", 4);
+          const self = pt.id === a.id;
+          if (Math.random() >= Math.min(0.95, (0.55 + skillLevel(a, "medicina") * 0.08) * (self ? 0.5 : 1))) { a.lastResult = "No te salió bien y se gastó el salve."; return; }
+          pt.sick.left = Math.floor(pt.sick.left / 2);
+          a.lastResult = `Trataste ${DISEASES[pt.sick.id].desc} de ${self ? "vos" : pt.name}: se cura el doble de rápido.`;
+          if (!self) this.notify(pt, `${a.name} te trató ${DISEASES[pt.sick.id].desc}.`);
+          return;
+        }
         const w = worstWound(pt);
         if (!w) { a.lastResult = "Ya no hay nada que tratar."; return; }
         const need = supplyFor(w);

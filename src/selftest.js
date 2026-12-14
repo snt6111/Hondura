@@ -710,6 +710,11 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   assert.equal(Hh.sick?.id, "gripe", "se contagió");
   const sickRate = w.workRate(G, { type: "build", structure: "wall" }); const gs = G.sick; delete G.sick;
   assert.ok(sickRate < w.workRate(G, { type: "build", structure: "wall" }), "enfermo trabaja más lento"); G.sick = gs;
+  Hh.inventory.salve = 1; const left0 = G.sick.left;
+  const rS = Math.random; Math.random = () => 0;
+  assert.ok(w.act(Hh, "treat", { who: "Gala" }).ok); for (let i = 0; i < 20 && Hh.task; i++) w.advanceTask(Hh);
+  Math.random = rS;
+  assert.ok(G.sick.left <= left0 / 2, Hh.lastResult);
   G.sick.left = 1; w.sicknessTick(G);
   assert.ok(!G.sick && !w.infect(G, "gripe", "prueba"), "curado e inmune");
   // la peste sale de los muertos sin enterrar
