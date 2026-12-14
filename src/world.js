@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { makeSpecies, extraLoot, COVER_IDS } from "./creatures.js";
+import { TAME_FOOD, PEN_RANGE, MAX_PEN, BEAST_RENOWN, tameChance, trophyOf } from "./animals.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash } from "./terrain.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
@@ -74,7 +75,7 @@ RESOURCES.stone.dig = true;
 const DIGGABLE = { rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
 
 // Comida: cuánto baja el hambre.
-export const FOOD = { berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18 };
+export const FOOD = { berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18, milk: 10, egg: 15, cheese: 40 };
 export { CROPS, SEASONS };
 
 // Recetas de fabricación. "station" = estructura que hay que tener a 2 casillas o menos.
@@ -138,6 +139,9 @@ export const RECIPES = {
   bone_pickaxe: { in: { bone: 2, wood: 1 }, out: { pickaxe: 1 }, ticks: 3 },
   bone_bolt: { in: { bone: 1 }, out: { bolt: 3 }, ticks: 2, station: "workshop" },
   quill_bolt: { in: { quills: 2 }, out: { bolt: 4 }, ticks: 2 },
+  wool_cloth: { in: { wool: 2 }, out: { cloth: 1 }, ticks: 3, station: "loom" },
+  cheese: { in: { milk: 3, salt: 1 }, out: { cheese: 1 }, ticks: 4, station: "campfire" },
+  feather_bolt: { in: { feathers: 2, plank: 1 }, out: { bolt: 6 }, ticks: 2, station: "workshop" },
 };
 // Ropa que abriga en invierno.
 export const WARM = ["warm_clothes", "fur_coat"];
@@ -171,6 +175,7 @@ export const STRUCTURES = {
   stairs: { ch: ">", cost: { stone: 3, plank: 2 }, ticks: 12, passable: true, hp: 9999, value: 2 },
   stairs_up: { ch: "<", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true },
   plot: { ch: "p", cost: {}, ticks: 3, passable: true, hp: 10, value: 0 },
+  pen: { ch: "Y", cost: { plank: 3 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3 },
   ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true },
 };
 
@@ -222,6 +227,7 @@ const MAX_CREATURES = 40; // despiertas a la vez (las dormidas en cavernas no cu
 // Tope de cuántos vecinos y estructuras ve cada enano por turno, así una fortaleza grande o una multitud no encarece cada decisión.
 const NEAR_AGENTS_MAX = 8;
 const NEAR_STRUCTURES_MAX = 25;
+const NEAR_HERD_MAX = 6; // animales de rebaño que ve cada enano por turno
 const ACTIVE_RADIUS = 40; // las criaturas solo se mueven si hay algún habitante a esta distancia o menos
 
 // PRNG con semilla para que el mapa sea reproducible.
@@ -278,6 +284,7 @@ export class World {
       if (w.species[sp].aggro >= 2) continue;
       const p = w.randomNear(w.spawn, 30, rnd); if (p) w.spawnCreature(sp, p.x, p.y);
     }
+    w.spawnHerd(w.spawn, rnd);
     w.bigWorld = 1;
     return w;
   }
@@ -289,7 +296,7 @@ export class World {
   // Especies de cada ambiente: se crean unas pocas y se reparten entre todas las cavernas,
   // así el bestiario no crece sin fin a medida que se explora.
   ensureSpecies(rnd = mulberry32((this.seed || 1) + 5)) {
-    for (const [habitat, n] of [["superficie", 6], ["caverna", 5], ["profundidad", 5]]) {
+    for (const [habitat, n] of [["superficie", 6], ["caverna", 5], ["profundidad", 5], ["rebaño", 2]]) {
       while (this.species.filter(s => s.habitat === habitat).length < n) this.species.push(makeSpecies(rnd, habitat));
     }
   }
@@ -409,6 +416,8 @@ export class World {
 
   describeCreature(c) {
     const s = this.speciesOf(c);
+    // los animales de rebaño se describen corto (son muchos y mansos): lo que importa es si tienen dueño y qué dan
+    if (s.tame) return { id: c.id, species: s.title, x: c.x, y: c.y, tame: c.owner ? this.agents[c.owner]?.name || "sin dueño" : "no (se puede domar)", gives: s.product };
     return { id: c.id, species: s.title, x: c.x, y: c.y, hp: Math.max(0, Math.round(c.hp)), max_hp: s.hp, danger: s.danger, temper: s.traits.at(-1), asleep: c.asleep, description: s.description, weapons: weaponHint(s) };
   }
 
@@ -739,7 +748,10 @@ export class World {
     if (!this.inBounds(x, y)) return false;
     const s = this.structureAt(x, y);
     if (s) return STRUCTURES[s.type].passable && !(creature && STRUCTURES[s.type].blocksCreatures);
-    return TILES[this.tile(x, y)].passable;
+    const t = this.tile(x, y);
+    if (TILES[t].passable) return true;
+    // creature puede ser la especie: las que nadan o vuelan cruzan el agua; las que cavan atraviesan la roca
+    return !!((t === "water" && (creature.swims || creature.flies)) || (t === "rock" && creature.digs));
   }
 
   // BFS hasta una casilla objetivo (o hasta quedar adyacente si adjacent=true).
@@ -1043,6 +1055,19 @@ export class World {
         agent.task = { type: "fight", target: c.id, path: [], label: `pelear con ${this.speciesOf(c).title}` };
         this.discover(c.sp);
         return ok(`Vas a pelear contra ${this.speciesOf(c).title}.`);
+      }
+      case "tame": {
+        const c = this.creatures[args.target];
+        if (!c) return fail("No hay ninguna criatura con ese id.");
+        const s = this.speciesOf(c);
+        if (!s.tame) return fail(`${s.title} no se deja domar: solo los animales de rebaño (los que dicen "Se puede domar").`);
+        if (c.owner) return fail(c.owner === agent.id ? "Ya es tuyo." : `Ya es de ${this.agents[c.owner]?.name || "otro habitante"}.`);
+        if (dist(c, agent) > 12) return fail("Está demasiado lejos.");
+        const food = TAME_FOOD.find(k => inv[k]);
+        if (!food) return fail(`Para domarlo necesitás comida que le guste: ${TAME_FOOD.join(", ")}.`);
+        agent.task = { type: "tame", target: c.id, path: [], label: `domar a ${s.title}` };
+        this.discover(c.sp);
+        return ok(`Vas a acercarte despacio a ${s.title} con ${food} en la mano.`);
       }
       case "found_fortress": {
         const name = String(args.name || "").trim().slice(0, 32);
@@ -1348,6 +1373,7 @@ export class World {
     if (this.tick % TICKS_PER_DAY === 0 && season.day === 1) {
       this.emit("season", `Empieza ${season.id === "otoño" ? "el" : "la"} ${season.id}${season.id === "invierno" ? ": afuera no crece nada y sin ropa abrigada da más hambre" : ""}.`);
       for (const a of Object.values(this.agents)) if (a.alive) this.notify(a, `Empieza ${season.id === "otoño" ? "el" : "la"} ${season.id}.`);
+      this.maybeBeast();
     }
     for (const a of Object.values(this.agents)) {
       if (!a.alive) continue;
@@ -1372,7 +1398,7 @@ export class World {
     }
     this.creaturesStep();
     this.maybeRaid();
-    if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); }
+    if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); this.animalsDay(); }
     if (this.tick % 6 === 0) this.growPlots(season);
     if (this.tick % 5 === 0) for (const a of Object.values(this.agents)) if (a.alive) this.updateGoals(a);
     for (const t of (this.trades || []).filter(t => this.tick - t.tick >= OFFER_TICKS)) this.closeTrade(t, "venció");
@@ -1421,8 +1447,9 @@ export class World {
     if (w?.ammo && !a.inventory[w.ammo]) this.notify(a, `Te quedaste sin ${w.ammo} para ${weapon}: seguís con lo que tengas a mano.`);
     if (c.hp <= 0) {
       delete this.creatures[c.id];
-      const loot = { ...s.loot };
+      const loot = { ...s.loot, ...(s.unique && { [trophyOf(s)]: 1 }) };
       for (const [k, n] of Object.entries(loot)) a.inventory[k] = (a.inventory[k] || 0) + n;
+      if (s.unique) this.slewBeast(a, s);
       a.stats.slain++;
       const f = this.fortressOf(a); if (f) f.slain++;
       a.task = null; a.lastResult = `Mataste a ${s.title}. Obtuviste ${fmtInv(loot)}.`;
@@ -1551,6 +1578,7 @@ export class World {
       const s = this.speciesOf(c);
       if (c.hp < s.hp) c.hp = Math.min(s.hp, c.hp + s.regen);
       if (c.asleep) continue;
+      if (c.owner) { this.tameStep(c, s); continue; }
       // lejos de todo habitante la criatura queda quieta (no gasta nada); las que van hacia una fortaleza siguen
       if (!c.goal && !agents.some(a => dist(a, c) <= ACTIVE_RADIUS)) continue;
       // velocidad: las lentas se saltean algunos ticks
@@ -1576,7 +1604,7 @@ export class World {
       if (target) {
         c.target = target.id;
         if (dist(target, c) <= 1) { this.hurtAgent(c, target); continue; }
-        const p = this.path(c, target, true, true, 600);
+        const p = this.path(c, target, true, s, 600);
         if (p && p.length) { this.moveCreature(c, p[0]); continue; }
         // no hay camino: si puede romper, ataca la barrera que tenga más cerca hacia el objetivo
         if (s.bash && this.bashToward(c, target)) continue;
@@ -1588,7 +1616,7 @@ export class World {
       }
       if (c.goal) {
         if (dist(c, c.goal) <= 2) { c.goal = null; continue; }
-        const p = this.path(c, c.goal, true, true, 1500);
+        const p = this.path(c, c.goal, true, s, 1500);
         if (p && p.length) { this.moveCreature(c, p[0]); continue; }
         if (s.bash && this.bashToward(c, c.goal)) continue;
         c.goal = null;
@@ -1599,10 +1627,112 @@ export class World {
 
   visible(c) { return c.cavern == null || this.caverns[c.cavern].revealed; }
 
-  moveCreature(c, [x, y]) { if (!this.occupied(x, y) && this.passable(x, y, true)) { c.x = x; c.y = y; } }
+  // ---------- rebaños, animales domésticos y bestias únicas ----------
+  // Un rebaño manso (3 animales) a cierta distancia de un punto de la superficie.
+  spawnHerd(near, rnd = Math.random) {
+    const sp = this.speciesFor("rebaño", rnd);
+    if (sp == null) return 0;
+    const p = this.randomNear(near, 25, rnd, 10);
+    if (!p) return 0;
+    let n = 0;
+    for (let k = 0; k < 3; k++) { const q = k ? this.randomNear(p, 2, rnd) : p; if (q) { this.spawnCreature(sp, q.x, q.y); n++; } }
+    return n;
+  }
+  penNear(c) {
+    const pen = this.nearest(c, (x, y) => this.structureAt(x, y)?.type === "pen", false, PEN_RANGE);
+    return pen ? { x: pen.x, y: pen.y } : null;
+  }
+  // Un animal domado vuelve a su corral; sin corral, sigue a su dueño. Nunca ataca.
+  tameStep(c, s) {
+    c.cd += s.speed;
+    if (c.cd < 1) return;
+    c.cd -= 1;
+    if (c.home && this.structureAt(c.home.x, c.home.y)?.type !== "pen") c.home = this.penNear(c);
+    const owner = this.agents[c.owner];
+    const goal = c.home || (owner?.alive && levelOfY(owner.y) === levelOfY(c.y) ? owner : null);
+    if (goal && dist(c, goal) > (c.home ? 2 : 3)) {
+      const p = this.path(c, goal, true, s, 400);
+      if (p && p.length) { this.moveCreature(c, p[0]); return; }
+    }
+    if (Math.random() < 0.2) {
+      const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.floor(Math.random() * 4)];
+      if (!goal || dist({ x: c.x + dx, y: c.y + dy }, goal) <= 3) this.moveCreature(c, [c.x + dx, c.y + dy]);
+    }
+  }
+  // Una vez por día: lo que dan los animales domados, las crías y rebaños nuevos en la superficie.
+  animalsDay() {
+    const tame = Object.values(this.creatures).filter(c => c.owner);
+    for (const c of tame) {
+      const s = this.speciesOf(c), owner = this.agents[c.owner];
+      if (!owner?.alive) { delete c.owner; delete c.home; delete c.stock; continue; } // se vuelve salvaje
+      if (!s.product) continue;
+      c.stock = Math.min(3, (c.stock || 0) + 1);
+      const chest = this.nearest(c, (x, y) => this.structureAt(x, y)?.type === "chest", false, 3);
+      if (chest) {
+        const k = this.key(chest.x, chest.y);
+        this.chests[k] ||= {}; this.chests[k][s.product] = (this.chests[k][s.product] || 0) + c.stock;
+      } else if (dist(owner, c) <= 6) owner.inventory[s.product] = (owner.inventory[s.product] || 0) + c.stock;
+      else continue;
+      c.stock = 0;
+    }
+    // crías: cada 3 días, dos animales de la misma especie en un corral tienen una cría (hasta MAX_PEN por corral)
+    if (this.day % 3 === 0) {
+      const pens = new Map();
+      for (const c of tame) if (c.owner && c.home) { const k = this.key(c.home.x, c.home.y); (pens.get(k) || pens.set(k, []).get(k)).push(c); }
+      for (const group of pens.values()) {
+        if (group.length >= MAX_PEN) continue;
+        const bySp = {};
+        for (const c of group) (bySp[c.sp] ||= []).push(c);
+        for (const g of Object.values(bySp)) {
+          if (g.length < 2) continue;
+          const p = this.randomNear(g[0], 2);
+          if (!p) continue;
+          const pup = this.spawnCreature(g[0].sp, p.x, p.y, { owner: g[0].owner, home: g[0].home });
+          const s = this.speciesOf(pup);
+          if (this.agents[pup.owner]) this.notify(this.agents[pup.owner], `En tu corral de (${pup.home.x},${pup.home.y}) nació una cría de ${s.title} (${pup.id}).`);
+          break;
+        }
+      }
+    }
+    // rebaños salvajes nuevos si quedan pocos cerca de quienes andan por la superficie
+    const walkers = Object.values(this.agents).filter(a => a.alive && levelOfY(a.y) === 0);
+    const wild = Object.values(this.creatures).filter(c => !c.owner && this.speciesOf(c).habitat === "rebaño").length;
+    if (walkers.length && wild < 6 && this.awakeCreatures() < MAX_CREATURES - 3) this.spawnHerd(walkers[Math.floor(Math.random() * walkers.length)]);
+  }
+  // Al empezar cada estación, si no queda ninguna viva, aparece una bestia única lejos de las fortalezas.
+  maybeBeast(rnd = Math.random) {
+    if (this.day < 5 || Object.values(this.creatures).some(c => this.speciesOf(c).unique)) return null;
+    const forts = Object.values(this.fortresses);
+    const walkers = Object.values(this.agents).filter(a => a.alive && levelOfY(a.y) === 0);
+    const near = forts.length ? forts[Math.floor(rnd() * forts.length)] : walkers[Math.floor(rnd() * walkers.length)];
+    if (!near) return null;
+    const p = this.randomNear({ x: near.x, y: near.y % STRIDE }, 45, rnd, 30);
+    if (!p) return null;
+    const s = makeSpecies(rnd, "bestia");
+    this.species.push(s);
+    const c = this.spawnCreature(this.species.length - 1, p.x, p.y, { lair: { x: p.x, y: p.y } });
+    this.discover(c.sp);
+    this.emit("beast", `Se cuenta que ${s.title}, una bestia única, ronda por (${p.x},${p.y}). Quien la mate se lleva su trofeo y mucha fama.`);
+    return c;
+  }
+  slewBeast(a, s) {
+    a.renown += BEAST_RENOWN;
+    this.chronicle(a, `Mató a ${s.title}, la bestia única, y se quedó con su trofeo (${trophyOf(s)}).`);
+    const f = this.fortressOf(a);
+    if (f) this.fortressLog(f, `${a.name} mató a ${s.title}, la bestia única.`);
+    this.emit("beast_slain", `${a.name} mató a ${s.title}, la bestia única.`, { agent: a.id });
+  }
+
+  moveCreature(c, [x, y]) {
+    const s = this.speciesOf(c);
+    if (this.occupied(x, y) || !this.passable(x, y, s)) return;
+    if (s.digs && this.tile(x, y) === "rock") this.setTile(x, y, "tunnel"); // deja una galería detrás
+    c.x = x; c.y = y;
+  }
   wander(c) {
     const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.floor(Math.random() * 4)];
     if (c.cavern != null) { const cav = this.caverns[c.cavern]; if (!cav.revealed) return; }
+    if (c.lair && dist({ x: c.x + dx, y: c.y + dy }, c.lair) > 6) return; // la bestia ronda su guarida
     this.moveCreature(c, [c.x + dx, c.y + dy]);
   }
   stepAway(c, from) {
@@ -1778,6 +1908,29 @@ export class World {
         a.task = null; a.lastResult = `Encontraste ${ruin.relic.title}: ${ruin.relic.desc}`;
         return;
       }
+      case "tame": {
+        const c = this.creatures[t.target];
+        if (!c || c.owner) { a.task = null; a.lastResult = "El animal ya no está para domar."; return; }
+        if (dist(c, a) > 1) {
+          if (dist(c, a) > 15) { a.task = null; a.lastResult = "Se te escapó."; return; }
+          const p = this.path(a, c, true, false, 800);
+          if (!p || !p.length) { a.task = null; a.lastResult = "No podés llegar hasta el animal."; return; }
+          if (!this.occupied(p[0][0], p[0][1])) { a.x = p[0][0]; a.y = p[0][1]; }
+          return;
+        }
+        const food = TAME_FOOD.find(k => a.inventory[k]);
+        a.task = null;
+        if (!food) { a.lastResult = "Te quedaste sin comida para darle."; return; }
+        take(a.inventory, { [food]: 1 });
+        this.gainXp(a, "agricultura", 2);
+        const s = this.speciesOf(c);
+        if (Math.random() >= tameChance(skillLevel(a, "agricultura"))) { a.lastResult = `${s.title} se comió ${food} pero no se deja todavía. Probá de nuevo.`; return; }
+        c.owner = a.id; c.target = null; c.goal = null;
+        c.home = this.penNear(c);
+        a.lastResult = `Domaste a ${s.title} (${c.id}). ${c.home ? `Va a quedarse en el corral de (${c.home.x},${c.home.y})` : "Te sigue; con un corral (pen) cerca se queda ahí"} y da ${s.product} cada día.`;
+        this.chronicle(a, `Domó a ${s.title}.`);
+        return;
+      }
       case "fight": {
         const c = this.creatures[t.target];
         if (!c) { a.task = null; a.lastResult = "Tu objetivo ya no está."; return; }
@@ -1855,8 +2008,11 @@ export class World {
       .map(([k, s]) => { const [x, y] = k.split(",").map(Number); return s.type === "ruin" ? { type: "ruin", name: s.name, x, y, searched: !!s.looted } : s.type === "plot" ? { type: "plot", x, y, crop: s.crop || null, ...(s.crop ? { ready: s.progress >= 1, grown: `${Math.floor(s.progress * 100)}%` } : {}) } : { type: s.type, x, y, by: s.by }; })
       .filter(s => dist(s, agent) <= radius * 2)
       .sort((p, q) => dist(p, agent) - dist(q, agent)).slice(0, NEAR_STRUCTURES_MAX);
+    let herd = 0; // de los animales de rebaño (mansos, domados o no) se ven solo los más cercanos: un corral lleno no agranda lo que lee cada enano
     const nearbyCreatures = Object.values(this.creatures)
       .filter(c => this.visible(c) && dist(c, agent) <= radius)
+      .sort((p, q) => dist(p, agent) - dist(q, agent))
+      .filter(c => !this.speciesOf(c).tame || herd++ < NEAR_HERD_MAX)
       .map(c => this.describeCreature(c));
     const f = this.fortressOf(agent);
     const role = this.roleOf(agent);

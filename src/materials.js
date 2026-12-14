@@ -10,6 +10,8 @@ export const COVER_DROPS = {
   puas: { quills: 1 },
   musgo: { spores: 0.4 },
   cuero: { hide: 0.5 },
+  lana: { wool: 1 },
+  plumas: { feathers: 1 },
 };
 // Los cuerpos con cuernos o colmillos grandes dejan horn.
 export const HORNED = ["hunch", "longarm", "crab"];
@@ -39,8 +41,8 @@ export const VALUE = {
   axe: 6, pickaxe: 7, spear: 6, club: 3, sling: 4, bolt: 1, tools_kit: 15, barrel: 18, jar: 3, figurine: 6,
   battle_axe: 20, war_hammer: 28, iron_spear: 20, crossbow: 25, bronze_spear: 25, steel_spear: 45, steel_axe: 45, steel_hammer: 60,
   hide_armor: 10, leather_armor: 18, scale_armor: 26, iron_armor: 40, steel_armor: 90, wood_shield: 8, shell_shield: 16, iron_shield: 30,
-  hide_cap: 4, horn_helm: 12, iron_helm: 15, warm_clothes: 14, fur_coat: 20, bandage: 2, splint: 2, salve: 3, bone_charm: 8, trophy: 30,
+  hide_cap: 4, horn_helm: 12, wool: 3, feathers: 1, milk: 2, egg: 2, cheese: 6, iron_helm: 15, warm_clothes: 14, fur_coat: 20, bandage: 2, splint: 2, salve: 3, bone_charm: 8, trophy: 30,
 };
-export const valueOf = item => VALUE[item] ?? 1;
+export const valueOf = item => VALUE[item] ?? (item.startsWith("trofeo_") ? 150 : 1); // el trofeo con nombre de una bestia única vale mucho
 // Lo fabricado con calidad vale más: bueno ×1,5, excelente ×2, obra maestra ×4.
 export const QUALITY_VALUE = [1, 1.5, 2, 4];

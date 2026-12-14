@@ -515,6 +515,73 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   assert.ok(!rules().recipes.axe.out && rules().recipes.bone_pickaxe.out.pickaxe === 1);
 }
 
+// criaturas: rebaños mansos, animales domésticos, especies que nadan o cavan y bestias únicas
+{
+  const { makeSpecies } = await import("./creatures.js");
+  const { trophyOf } = await import("./animals.js");
+  const { valueOf } = await import("./materials.js");
+  const herdIds = w.species.map((sp, i) => sp.habitat === "rebaño" ? i : -1).filter(i => i >= 0);
+  assert.equal(herdIds.length, 2, "hay dos especies de rebaño");
+  assert.ok(herdIds.every(i => w.species[i].tame && w.species[i].product && w.species[i].aggro === 0), "son mansas y dan algo");
+  // un cavador atraviesa la roca y deja galería; un nadador cruza el agua
+  let q = 7; const r = () => (q = (q * 9301 + 49297) % 233280) / 233280; // azar fijo pero que varía
+  const digger = { ...makeSpecies(r, "superficie"), digs: true, swims: true };
+  const ax = s.x + 30, ay = s.y + 30;
+  w.setTile(ax + 1, ay, "rock"); w.setTile(ax + 2, ay, "water");
+  assert.ok(w.passable(ax + 1, ay, digger) && w.passable(ax + 2, ay, digger) && !w.passable(ax + 1, ay, true), "la especie cambia lo que puede pisar");
+  w.species.push(digger);
+  const dc = w.spawnCreature(w.species.length - 1, ax, ay);
+  w.moveCreature(dc, [ax + 1, ay]);
+  assert.equal(w.tile(ax + 1, ay), "tunnel", "cavó una galería");
+  delete w.creatures[dc.id]; w.species.pop();
+  // domar: hace falta comida; domado, no ataca, da su producto al cofre del corral y tiene crías
+  const T = w.agents[w.join("Tula", "", { vocation: "recolector" }).id];
+  const tx = s.x + 12, ty = s.y + 8;
+  for (let y = ty - 3; y <= ty + 3; y++) for (let x = tx - 3; x <= tx + 5; x++) { w.setTile(x, y, "grass"); delete w.structures[w.key(x, y)]; for (const c of Object.values(w.creatures)) if (c.x === x && c.y === y) delete w.creatures[c.id]; }
+  place(T, tx, ty);
+  w.structures[w.key(tx + 3, ty)] = { type: "pen", by: "t", hp: 20 };
+  w.structures[w.key(tx + 3, ty + 1)] = { type: "chest", by: "t", hp: 20 };
+  const sp = herdIds[0], hs = w.species[sp];
+  const a1 = w.spawnCreature(sp, tx + 1, ty), a2 = w.spawnCreature(sp, tx + 1, ty + 1);
+  T.inventory = {};
+  assert.ok(!w.act(T, "tame", { target: a1.id }).ok, "sin comida no se doma");
+  const wolf = w.species.findIndex(x => !x.tame);
+  assert.ok(!w.act(T, "tame", { target: w.spawnCreature(wolf, tx - 2, ty).id }).ok, "una fiera no se doma");
+  T.inventory = { berries: 4 };
+  const rnd0 = Math.random; Math.random = () => 0; // siempre sale
+  for (const c of [a1, a2]) { assert.ok(w.act(T, "tame", { target: c.id }).ok); for (let i = 0; i < 5 && T.task; i++) w.advanceTask(T); }
+  assert.ok(a1.owner === T.id && a2.owner === T.id, T.lastResult);
+  assert.deepEqual(a1.home, { x: tx + 3, y: ty }, "se queda en el corral");
+  assert.equal(T.inventory.berries, 2, "gastó una comida por animal");
+  assert.equal(w.describeCreature(a1).tame, "Tula");
+  const before = Object.keys(w.creatures).length;
+  w.tick = 3 * 144 - 1; // el próximo día es múltiplo de 3: nacen crías
+  w.animalsDay();
+  Math.random = rnd0;
+  const chest = w.chests[w.key(tx + 3, ty + 1)] || {};
+  assert.equal(chest[hs.product], 2, `los dos dieron ${hs.product} al cofre del corral`);
+  const pups = Object.values(w.creatures).filter(c => c.owner === T.id && c.id !== a1.id && c.id !== a2.id);
+  assert.equal(pups.length, 1, "nació una cría"); assert.ok(Object.keys(w.creatures).length >= before + 1);
+  for (let i = 0; i < 30; i++) w.tameStep(a1, hs);
+  assert.ok(Math.max(Math.abs(a1.x - (tx + 3)), Math.abs(a1.y - ty)) <= 3, "vuelve al corral");
+  w.spawnCreature(sp, tx - 1, ty + 2);
+  assert.ok(w.observe(T).nearby_creatures.some(c => c.tame === "Tula" && !c.description) && w.observe(T).nearby_creatures.some(c => c.tame === "no (se puede domar)"), "lo domado se ve corto");
+  // bestia única: una por vez, enorme, con trofeo con nombre que vale mucho
+  w.tick = 10 * 144;
+  const bc = w.maybeBeast(r);
+  assert.ok(bc, "apareció una bestia");
+  assert.equal(w.maybeBeast(r), null, "no aparece otra mientras viva");
+  const bs = w.speciesOf(bc);
+  assert.ok(bs.unique && bs.traits[1] === "enorme" && bs.hp >= 100, JSON.stringify(bs.traits));
+  assert.ok(valueOf(trophyOf(bs)) >= 100, "el trofeo vale mucho");
+  const H = w.agents[w.join("Hilda", "", { vocation: "cazador" }).id];
+  place(H, bc.x + 1, bc.y); bc.hp = 1; const ren = H.renown;
+  w.hitCreature(H, bc);
+  assert.ok(H.inventory[trophyOf(bs)] === 1 && H.renown >= ren + 10, "trofeo con nombre y fama");
+  assert.ok(H.history.some(h => h.text.includes(bs.title)), "queda en su historia");
+  for (const c of Object.values(w.creatures)) if (c.owner === T.id) delete w.creatures[c.id];
+}
+
 // historia
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);
