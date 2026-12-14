@@ -98,7 +98,8 @@ export function newPilotState() {
 }
 
 // La huida a "to" no arrancó (por ejemplo, "No hay camino"): no volver a elegir esa casilla mientras dure el peligro.
-// Con 2 huidas fallidas seguidas, el piloto deja de huir y, si queda tope, que decida el modelo (pelear, cavar, otra salida).
+// Con 2 huidas fallidas seguidas, o si al huir perdió 15 de salud, el piloto deja de huir y, si queda tope de urgencias,
+// que decida el modelo (pelear, cavar, otra salida). Sin tope, sigue huyendo.
 export function fleeFailed(s, to) {
   s.fleeBad = [...(s.fleeBad || []), `${to.x},${to.y}`].slice(-8);
   s.fleeFails = (s.fleeFails || 0) + 1;
@@ -134,7 +135,10 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   // 1. Peligro. Huir por reglas si está flojo, desarmado ante algo fuerte o sin tope; si puede pelear, que decida el modelo.
   if (threat) {
     const weak = you.health < cfg.fleeHealth || (!armed(you.inventory, ctx.weapons) && (threat.danger || 0) >= cfg.fleeDanger);
-    if ((weak || !ctx.canUrge) && (s.fleeFails || 0) < 2) {
+    // huir no sirve si la criatura lo sigue lastimando: con 15 de salud menos desde que empezó a huir, que decida el modelo
+    if (s.fleeHealth0 == null) s.fleeHealth0 = you.health;
+    const fleeingFails = (s.fleeFails || 0) >= 2 || you.health <= s.fleeHealth0 - 15;
+    if ((weak || !ctx.canUrge) && (!fleeingFails || !ctx.canUrge)) {
       // ya está huyendo hace poco: dejarlo caminar en vez de recalcular cada vuelta
       if (!idle && now - s.fleeAt < 20_000) return null;
       const to = fleeTarget(o, threat, s.fleeBad || []);
@@ -147,7 +151,7 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   }
 
   // sin peligro cerca: se olvidan las huidas fallidas
-  if (s.fleeFails || s.fleeBad?.length) { s.fleeFails = 0; s.fleeBad = []; }
+  if (s.fleeFails || s.fleeBad?.length || s.fleeHealth0 != null) { s.fleeFails = 0; s.fleeBad = []; s.fleeHealth0 = null; }
 
   // 2. Comer (reflejo): con hambre y comida encima. Si está ocupado, espera a tener mucha hambre.
   const foods = foodsOf(you.inventory, ctx.food);

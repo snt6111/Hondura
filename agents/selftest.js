@@ -90,6 +90,14 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.notDeepEqual(fleeTarget(fo, fc, fs1.fleeBad), t1, "no vuelve a la casilla sin camino");
   fleeFailed(fs1, fleeTarget(fo, fc, fs1.fleeBad));
   assert.equal(fs1.fleeFails, 2);
+  // huir mientras lo siguen lastimando: con 15 de salud menos, pregunta al modelo
+  const th = { you: { x: 5, y: 5, health: 40, inventory: {}, doing: null }, map: { top_left: { x: 0, y: 0 }, rows: Array(11).fill(".".repeat(11)) }, time: {},
+    nearby_creatures: [{ id: "c1", x: 6, y: 5, danger: 30, hostile: true, species: "Bicho" }] };
+  const fs2 = newPilotState();
+  const h1 = pilot(th, fs2, { canUrge: true, canThink: true });
+  assert.equal(h1?.act, "move_to", "primero huye");
+  th.you.health = 24;
+  assert.equal(pilot(th, fs2, { canUrge: true, canThink: true, now: Date.now() + 60_000 })?.think, "peligro", "huir no sirve: decide el modelo");
   delete w.agents[P.id];
 }
 
