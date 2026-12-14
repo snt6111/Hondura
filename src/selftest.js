@@ -624,6 +624,59 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   fv.members = fv.members.filter(id => id !== V.id); delete fv.relations; delete fv.tribute;
 }
 
+// ánimo: comida, mesa, cama con habitación linda, altar, cargos, muertes y entierros
+{
+  const fm = w.fortresses.piedrahonda;
+  const M = w.agents[w.join("Mirta", "").id], N = w.agents[w.join("Nilo", "").id];
+  const mx = fm.x - 6, my = fm.y + 4;
+  for (let y = my - 3; y <= my + 3; y++) for (let x = mx - 3; x <= mx + 6; x++) { w.setTile(x, y, "grass"); delete w.structures[w.key(x, y)]; }
+  place(M, mx, my); place(N, mx + 1, my);
+  for (const o of [M, N]) { fm.members.push(o.id); o.fortress = fm.key; }
+  assert.match(w.moodView(M), /^tranquilo \(60\)/, w.moodView(M));
+  // comer guiso junto a una mesa
+  w.structures[w.key(mx, my + 1)] = { type: "table", by: "t", hp: 15 };
+  M.inventory = { stew: 1, brew: 1 };
+  assert.ok(w.act(M, "eat", { item: "stew" }).ok);
+  assert.ok(M.feelings.some(x => x.t === "comió bien") && M.feelings.some(x => x.t === "comió en el comedor"), JSON.stringify(M.feelings));
+  // dormir en una cama con cosas de valor alrededor
+  w.structures[w.key(mx, my)] = { type: "bed", by: "t", hp: 15 };
+  w.structures[w.key(mx - 1, my)] = { type: "statue", by: "t", hp: 100 };
+  M.energy = 99; assert.ok(w.act(M, "sleep", {}).ok); w.advanceTask(M);
+  assert.ok(M.feelings.some(x => x.t === "durmió en un dormitorio lindo" && x.d >= 10), JSON.stringify(M.feelings));
+  // el ánimo se acerca a lo que vive y trabajar contento rinde más
+  for (let i = 0; i < 40; i++) w.moodStep(M);
+  assert.ok(M.mood > 75, `ánimo ${M.mood}`);
+  const fast = w.workRate(M, { type: "build", structure: "wall" });
+  M.mood = 5; assert.ok(w.workRate(M, { type: "build", structure: "wall" }) < fast * 0.6, "en crisis trabaja mucho más lento");
+  M.mood = 60;
+  // altar
+  w.structures[w.key(mx + 2, my - 2)] = { type: "altar", by: "t", hp: 60 };
+  w.moodStep(M); assert.ok(M.feelings.some(x => x.t === "rezó en el templo"));
+  // lo que exige el cargo
+  fm.roles[N.id] = "guardia"; N.inventory = {};
+  w.moodDay(); assert.ok(N.feelings.some(x => x.t.startsWith("como guardia exige") && x.d < 0));
+  N.inventory = { iron_helm: 1 };
+  w.moodDay(); assert.ok(N.feelings.some(x => x.t === "su cargo de guardia está bien atendido"));
+  // una muerte entristece; sin enterrar pesa; la lápida la entierra
+  w.kill(N, "de prueba");
+  assert.ok(M.feelings.some(x => x.t === "murió Nilo" && x.d === -15));
+  w.tick += 145; w.moodDay();
+  const sad = M.feelings.find(x => x.t === "hay compañeros sin enterrar"); assert.ok(sad && sad.d < 0, JSON.stringify(M.feelings)); const u0 = sad.until;
+  const others = Object.values(w.agents).filter(d => !d.alive && !d.buried && d.id !== N.id);
+  for (const d of others) d.buried = { x: 0, y: 0 }; // que la lápida sea para Nilo
+  M.inventory = { stone: 3 }; place(M, mx + 3, my + 1);
+  let rr = w.act(M, "build", { structure: "tomb", x: mx + 4, y: my + 1 }); assert.ok(rr.ok, rr.message);
+  for (let i = 0; i < 40 && M.task; i++) { M.hunger = 0; M.energy = 100; w.advanceTask(M); }
+  assert.ok(N.buried && /Nilo/.test(w.structureAt(mx + 4, my + 1).name), M.lastResult + JSON.stringify(Object.values(w.agents).filter(d => d.buried).map(d => d.name)));
+  assert.ok(M.feelings.some(x => x.t === "enterraron a Nilo"));
+  assert.ok(!w.observe(M).nearby_agents.some(o => o.name === "Nilo"), "un enterrado no se ve");
+  w.tick += 145; w.moodDay();
+  const sad2 = M.feelings.find(x => x.t === "hay compañeros sin enterrar");
+  assert.ok(!sad2 || sad2.until === u0, "enterrado, ya no se renueva la pena");
+  for (const d of others) delete d.buried;
+  fm.members = fm.members.filter(id => id !== M.id); M.fortress = null; delete fm.roles[N.id];
+}
+
 // historia
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);
