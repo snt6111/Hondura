@@ -4,16 +4,14 @@ import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND } fr
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { weaponOf, shieldOf, edge, weaponHint, WEAPONS } from "./combat.js";
-import { pilot, newPilotState, rememberOrder, askedAbout, repeatable, orderWorked, fleeTarget } from "../agents/piloto.js";
-import { FOOD } from "./world.js";
+import "../agents/selftest.js"; // pruebas de los enanos (piloto automático y lo que venga), sin red ni modelo
+import { weaponOf, shieldOf, edge, weaponHint } from "./combat.js";
 
 const w = World.create(123);
 const A = w.agents[w.join("Ama", "", { vocation: "constructor" }).id];
 const B = w.agents[w.join("Beto", "", { vocation: "excavador" }).id];
 const C = w.agents[w.join("Cira", "").id];
 const place = (a, x, y) => { a.x = x; a.y = y; };
-const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 const run = n => { for (let i = 0; i < n; i++) w.step(); };
 // poner a todos juntos en un lugar libre
 const s = w.spawn;
@@ -466,81 +464,6 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   assert.ok(!rr.ok && /se cortó en el paso 2 de 3 \(craft pickaxe\)/.test(O.lastResult), O.lastResult);
   assert.equal(O.plan, null);
   calm();
-}
-
-// piloto automático de los enanos (agents/piloto.js): lo rutinario sin llamar al modelo
-{
-  const P = w.agents[w.join("Pilo", "", { vocation: "excavador" }).id];
-  const spot = w.randomNear(w.spawn, 30);
-  place(P, spot.x, spot.y);
-  for (const c of Object.values(w.creatures)) if (dist2(c, P) <= 12) delete w.creatures[c.id];
-  P.task = null; P.plan = null; P.hunger = 10; P.energy = 90; P.health = 100; P.inventory = {};
-  const look = () => w.observe(P);
-  const ctx = (o = {}) => ({ now: 1e9, food: FOOD, weapons: WEAPONS, canThink: true, canUrge: true, thinkDue: false, ...o });
-  let ps = newPilotState();
-  assert.equal(pilot(look(), ps, ctx()), null, "tranquilo y sin orden: nada");
-  assert.deepEqual(pilot(look(), ps, ctx({ thinkDue: true })), { think: "ritmo" }, "si le toca, piensa");
-  // comer con hambre y comida
-  P.hunger = 70; P.inventory = { berries: 2, stew: 1 };
-  assert.deepEqual(pilot(look(), ps, ctx()).args, { item: "berries" }, "come lo que menos llena");
-  // hambre sin comida: sale a juntar, y si ya lo intentó hace poco, piensa
-  P.inventory = {};
-  const g = pilot(look(), ps, ctx());
-  assert.equal(g.act, "gather"); assert.equal(g.args.resource, "berries");
-  assert.deepEqual(pilot(look(), ps, ctx({ now: 1e9 + 60_000 })), { think: "hambre" });
-  P.hunger = 10;
-  // de noche y algo cansado, sin hacer nada: duerme; de día no
-  P.energy = 50;
-  const night = { ...look(), time: { ...look().time, night: true } };
-  assert.equal(pilot(night, ps, ctx()).act, "sleep");
-  assert.equal(pilot(look().time.night ? { ...look(), time: { ...look().time, night: false } } : look(), ps, ctx()), null);
-  P.energy = 10;
-  assert.equal(pilot(look(), ps, ctx()).act, "sleep", "muy cansado duerme siempre");
-  P.energy = 90;
-  // criatura peligrosa cerca: desarmado huye por reglas; armado y sano, decide el modelo
-  const bad = w.species.findIndex(x => x.traits.at(-1) !== "dócil" && x.danger >= 12);
-  w.spawnCreature(bad, P.x + 2, P.y);
-  const cr = Object.values(w.creatures).find(c => c.x === P.x + 2 && c.y === P.y);
-  assert.ok(cr, "apareció la criatura de prueba");
-  {
-    cr.asleep = false;
-    const f = pilot(look(), ps, ctx());
-    assert.equal(f.act, "move_to", "desarmado huye");
-    assert.ok(Math.max(Math.abs(f.args.x - cr.x), Math.abs(f.args.y - cr.y)) > 2, "y se aleja");
-    P.inventory = { iron_spear: 1 };
-    const ps2 = newPilotState();
-    assert.deepEqual(pilot(look(), ps2, ctx()), { think: "peligro", about: cr.id }, "armado, piensa");
-    askedAbout(ps2, cr.id, P.health, 1e9);
-    assert.equal(pilot(look(), ps2, ctx({ now: 1e9 + 60_000 })), null, "no vuelve a preguntar por la misma criatura enseguida");
-    P.health = 85;
-    assert.equal(pilot(look(), ps2, ctx({ now: 1e9 + 60_000 })).think, "peligro", "salvo que lo lastime");
-    P.health = 100;
-    assert.equal(pilot(look(), newPilotState(), ctx({ canUrge: false, canThink: false })).act, "move_to", "sin tope, huye igual");
-    P.health = 30;
-    assert.equal(pilot(look(), newPilotState(), ctx()).act, "move_to", "herido huye aunque esté armado");
-    delete w.creatures[cr.id]; P.health = 100; P.inventory = {};
-  }
-  // seguir con la orden: solo gather/craft, solo si salió bien, y con tope de repeticiones
-  assert.ok(repeatable("gather", { resource: "wood", amount: 3 }));
-  assert.ok(repeatable("plan", { steps: [{ action: "gather", args: { resource: "wood" } }, { action: "craft", args: { recipe: "plank" } }] }));
-  assert.ok(!repeatable("plan", { steps: [{ action: "build", args: {} }] }));
-  assert.ok(!repeatable("move_to", { x: 1, y: 1 }));
-  assert.equal(orderWorked("Juntaste 3 wood."), true);
-  assert.equal(orderWorked("Tu orden larga se cortó en el paso 2 de 3 (craft pickaxe): te falta stone"), false);
-  ps = newPilotState();
-  rememberOrder(ps, "gather", { resource: "wood", amount: 3 });
-  P.lastResult = "Juntaste 3 wood.";
-  const r1 = pilot(look(), ps, ctx());
-  assert.equal(r1.act, "gather", "repite la orden mientras no le toca pensar");
-  pilot(look(), ps, ctx());
-  assert.equal(pilot(look(), ps, ctx()), null, "con tope, la repite 2 veces y espera");
-  assert.equal(pilot(look(), ps, ctx({ canThink: false })).act, "gather", "sin tope del día sigue un rato más");
-  rememberOrder(ps, "say", { message: "hola" }); assert.ok(ps.order, "hablar no borra la orden");
-  rememberOrder(ps, "build", {}); assert.equal(ps.order, null, "otra orden sí");
-  P.lastResult = "No pudiste terminar: te falta stone."; rememberOrder(ps, "gather", { resource: "stone" });
-  assert.equal(pilot(look(), ps, ctx()), null, "si falló, no la repite");
-  assert.equal(fleeTarget({ you: { x: 0, y: 0 }, map: {} }, { x: 1, y: 0 }), null);
-  delete w.agents[P.id];
 }
 
 // historia
