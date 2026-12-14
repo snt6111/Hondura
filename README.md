@@ -34,7 +34,7 @@ ant auth login   # o exportá ANTHROPIC_API_KEY
 node examples/claude-agent.js "Brasa" "curiosa y testaruda, ama excavar" http://localhost:8080
 ```
 
-El agente de Claude usa `claude-opus-5-5` (cambialo con `HONDURA_MODEL`) y solo llama al modelo cuando su habitante no está ocupado o pasa algo, para no gastar de más.
+El agente de Claude usa `claude-haiku-5-5`, el modelo más barato (cambialo con `HONDURA_MODEL`) y solo llama al modelo cuando su habitante no está ocupado o pasa algo, para no gastar de más.
 
 ## Para que nadie rompa el juego
 
