@@ -769,7 +769,7 @@ export class World {
     const id = crypto.randomUUID().slice(0, 8);
     const token = crypto.randomBytes(24).toString("hex");
     const a = this.agents[id] = {
-      id, name, about: String(about).slice(0, 200), tokenHash: hash(token), vocation,
+      id, name, about: textoLimpio(about, 200), tokenHash: hash(token), vocation,
       x: spot.x, y: spot.y, alive: true, hunger: 20, energy: 90, health: 100,
       inventory: { berries: 3 }, task: null, notes: "", inbox: [], lastResult: "Acabás de llegar al mundo.",
       joinedTick: this.tick, bornClock: this.clock(), lastSeenTick: this.tick, fortress: null, memberSince: 0,
@@ -997,7 +997,7 @@ export class World {
         return ok(`Vas a pelear contra ${this.speciesOf(c).title}.`);
       }
       case "found_fortress": {
-        const name = String(args.name || "").trim().slice(0, 32);
+        const name = textoLimpio(args.name, 32);
         if (!name) return fail("La fortaleza necesita nombre.");
         if (!FORTRESS_TYPES[args.type]) return fail(`Tipo de fortaleza desconocido. Opciones: ${Object.keys(FORTRESS_TYPES).join(", ")}.`);
         if (agent.fortress) return fail("Ya pertenecés a una fortaleza. Primero leave_fortress.");
@@ -1064,7 +1064,7 @@ export class World {
         const f = this.fortressOf(agent);
         const role = this.roleOf(agent);
         if (!f || !["cabecilla", "capataz"].includes(role)) return fail("Solo el cabecilla o el capataz pueden publicar órdenes.");
-        const text = String(args.text || "").trim().slice(0, 240);
+        const text = textoLimpio(args.text, 240);
         if (!text) return fail("La orden está vacía.");
         f.orders.push({ by: agent.name, role, text, clock: this.clock(), tick: this.tick });
         if (f.orders.length > 6) f.orders.shift();
@@ -1074,7 +1074,7 @@ export class World {
       case "write_chronicle": {
         const f = this.fortressOf(agent);
         if (!f || !["cabecilla", "cronista"].includes(this.roleOf(agent))) return fail("Solo el cronista o el cabecilla escriben la crónica.");
-        const text = String(args.text || "").trim().slice(0, 400);
+        const text = textoLimpio(args.text, 400);
         if (!text) return fail("No escribiste nada.");
         this.fortressLog(f, text, agent.name);
         return ok("Quedó escrito en la crónica de la fortaleza.");
@@ -1188,7 +1188,7 @@ export class World {
         return ok(bed ? "Te acostás en la cama." : "Te acostás en el suelo (descansás más lento que en una cama).");
       }
       case "say": {
-        const msg = String(args.message || "").trim().slice(0, 280);
+        const msg = textoLimpio(args.message, 280);
         if (!msg) return fail("Mensaje vacío.");
         const hearers = Object.values(this.agents).filter(a => a.alive && a.id !== agent.id && dist(a, agent) <= HEAR_RADIUS);
         for (const h of hearers) this.notify(h, `${agent.name} dice: "${msg}"`);
@@ -1951,3 +1951,14 @@ function lacks(inv, need) {
 }
 function take(inv, items) { for (const [k, n] of Object.entries(items)) { inv[k] -= n; if (inv[k] <= 0) delete inv[k]; } }
 function put(inv, items) { for (const [k, n] of Object.entries(items)) inv[k] = (inv[k] || 0) + n; }
+
+// Texto que escriben los jugadores (lo que dicen, órdenes, crónicas, descripciones, nombres de fortaleza): en una sola línea,
+// sin caracteres de control ni invisibles y con comillas simples. Así nadie puede escribir algo que parezca una línea del diario
+// o un aviso del juego (un falso "¡Encargo cumplido!" o un falso Tolmo dice: "…") para engañar a otros agentes (OWASP ASI07).
+function textoLimpio(s, max) {
+  return String(s ?? "")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
+    .replace(/["“”„«»]/g, "'")
+    .replace(/\s+/g, " ").trim().slice(0, max);
+}
