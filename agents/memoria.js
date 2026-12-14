@@ -4,12 +4,19 @@ import fs from "node:fs";
 import path from "node:path";
 
 const MAX_ENTRIES = 80;     // entradas que se guardan
-const IN_PROMPT = 15;       // entradas que lee antes de decidir (para que salga barato)
+const IN_PROMPT = 11;       // entradas recientes que lee antes de decidir (para que salga barato)
+const OLD_IMPORTANT = 4;    // y además, las últimas cosas importantes que ya quedaron más atrás
 const MAX_LESSONS = 8;
 
 // Lecciones viejas que ya no sirven: umbrales para comer o dormir (ahora es automático) y anunciar el estado en voz alta.
 const STALE = /(anunci|avis|report|inform|decí|deci)[^.]{0,40}(hambre|energ|estado|inventario)|(hambre|energ)[^.]{0,25}\b\d{2}\b|\b\d{2}\b[^.]{0,15}(hambre|energ)/i;
 export const freshLessons = list => (list || []).filter(l => !STALE.test(l));
+
+// Lo importante del diario: lo que cambia cómo sigue la vida del enano (heridas, muertes, encargos, ascensos, regalos).
+// Lo que dijo otro habitante nunca cuenta como importante: se lee solo en el diario reciente, marcado como texto ajeno.
+const IMPORTANT = /Perdí salud|murió|Viste morir|¡Encargo cumplido|Subiste a|te atacó|Mataste|Nació|te nombró|Te expulsaron|te dio \d|aceptó tu oferta|Vas a tener un hijo|Heredé/;
+const SAID = / dice: "|Nueva orden|orden de /;
+export const importantEntry = text => !SAID.test(text) && IMPORTANT.test(text);
 
 export class Memoria {
   constructor(dir, name) {
@@ -28,7 +35,11 @@ export class Memoria {
   add(clock, text) {
     const d = this.data;
     d.entries.push({ clock, text: String(text).slice(0, 220) });
-    if (d.entries.length > MAX_ENTRIES) d.entries.splice(0, d.entries.length - MAX_ENTRIES);
+    // Al llenarse, se olvida primero lo viejo que no importaba; lo importante dura más.
+    while (d.entries.length > MAX_ENTRIES) {
+      const i = d.entries.findIndex(e => !importantEntry(e.text));
+      d.entries.splice(i >= 0 && i < d.entries.length - IN_PROMPT ? i : 0, 1);
+    }
     d.sinceReflect++;
   }
 
@@ -59,6 +70,12 @@ export class Memoria {
     const parts = [];
     if (saber.length) parts.push(`Lo que aprendieron los enanos que vinieron antes que vos:\n${saber.map(l => `- ${l}`).join("\n")}`);
     if (d.lessons.length) parts.push(`Tus lecciones (sacadas de tu propia experiencia, seguilas):\n${d.lessons.map(l => `- ${l}`).join("\n")}`);
+    if (this.socialText) parts.push(this.socialText);
+    // de lo que se repite (cada golpe de la misma criatura), solo la última vez
+    const kind = e => e.text.replace(/\d+/g, "#");
+    const before = d.entries.slice(0, -IN_PROMPT).filter(e => importantEntry(e.text))
+      .filter((e, i, all) => !all.slice(i + 1).some(f => kind(f) === kind(e))).slice(-OLD_IMPORTANT);
+    if (before.length) parts.push(`Lo importante que te pasó antes:\n${before.map(e => `[${e.clock}] ${e.text}`).join("\n")}`);
     const tally = Object.entries(d.tally).map(([a, t]) => `${a} ${t.ok}✓/${t.fail}✗`).join(", ");
     if (tally) parts.push(`Tu historial de acciones (bien/mal): ${tally}`);
     if (d.entries.length) parts.push(`Tu diario reciente:\n${d.entries.slice(-IN_PROMPT).map(e => `[${e.clock}] ${e.text}`).join("\n")}`);

@@ -19,6 +19,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
 import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
+import { Vinculos } from "./social.js";
 import { pilot, newPilotState, rememberOrder, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
 import { Costumbres } from "./costumbres.js";
 
@@ -257,6 +258,8 @@ ${guide}`;
   const ps = (mem.data.pilot ||= newPilotState());
   // Costumbres: los planes que le salieron bien, con su encargo y su condición (ver agents/costumbres.js).
   const habits = new Costumbres(mem.data.habits ||= [], rules.recipes);
+  // Memoria social: qué sabe de cada compañero y cómo se lleva con él (ver agents/social.js).
+  const social = new Vinculos(mem.data.social ||= {}, d.name);
   const act = async (action, args) => {
     const r = await api("/api/act", { action, args }, token);
     if (r.observation?.heard?.length) heardLater.push(...r.observation.heard);
@@ -282,6 +285,7 @@ ${guide}`;
       if (how) { console.log(`[${o.time.clock}] ${d.name} costumbre ${how}: ${ps.pending.sig} (${ps.pending.goal})`); ps.pending = null; mem.save(); }
       else if (Date.now() - (ps.pending.at || 0) > 30 * 60_000) ps.pending = null; // nunca se supo cómo terminó
     }
+    mem.socialText = social.forPrompt(social.observe(o));
     // Los avisos tranquilos (QUIET) no despiertan: se ven igual en la próxima decisión y no conviene gastar una llamada solo por eso.
     // Lo que dicen los demás sin nombrarte tampoco: si no, cada say despierta a todos y contestan con otro say.
     const heard = o.heard.map(h => typeof h === "string" ? h : h.text || "").filter(t => !quiet(t) && !chatter(t, d.name));
@@ -378,6 +382,7 @@ ${guide}`;
         // una orden que se puede repetir queda a prueba: si sale bien, se vuelve costumbre
         const pend = habits.started(o, b.name, b.input, { at: Date.now() });
         if (pend) ps.pending = pend; else if (!ps.order) ps.pending = null;
+        social.acted(b.name, b.input, o.time.clock);
       }
     }
   }
