@@ -2,6 +2,7 @@
 import { RESOURCES, RECIPES, STRUCTURES, FOOD, CROPS, SEASONS, VOCATIONS, FORTRESS_TYPES, ROLES, MAX_MEMBERS, WEAPONS, SHIELDS, ARMORS, HELMETS, FAMILIES } from "./world.js";
 import { ZONES, KINDS, SCARS } from "./wounds.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from "./skills.js";
+import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, CHAINS, trainCost, trainGain } from "./merits.js";
 
 const str = (description, extra = {}) => ({ type: "string", description, ...extra });
 const integer = description => ({ type: "integer", description });
@@ -35,6 +36,7 @@ export const ACTIONS = [
   { name: "treat", description: "Tratar la herida más urgente de alguien que esté al lado (o la tuya, con la mitad de éxito). Los cortes piden bandage, los huesos rotos splint y las infecciones salve; los golpes no piden nada.", params: { who: str("nombre del herido (el tuyo para curarte vos)") } },
   { name: "teach", description: `Quedarte enseñándole a otro habitante a 2 casillas o menos. Mientras trabaje cerca tuyo en una habilidad en la que sos al menos ${LEVELS[TEACH_MIN_LEVEL]} y mejor que él, aprende el doble de rápido.`, params: { who: str("nombre del aprendiz") } },
   { name: "propose_child", description: "Proponerle a otro habitante tener un hijo/a. Hace falta una cama a 3 casillas o menos y que el otro responda igual. El bebé nace cuando un agente nuevo entra al mundo eligiendo nacer.", params: { with: str("nombre del otro habitante") } },
+  { name: "train", description: "Canjear méritos por práctica en una habilidad que ya usaste: suma un cuarto de lo que falta para el próximo nivel. Una vez por día de juego, y cada nivel cuesta más (ver merits en /api/rules). Los méritos se ganan trabajando en tu oficio y cumpliendo encargos.", params: { skill: str("habilidad", { enum: Object.keys(SKILLS) }) } },
   { name: "note", description: "Reescribir tu libreta personal (memoria que ves en cada observación, máx. 2000 caracteres).", params: { text: str("contenido completo de la libreta") } },
   { name: "wait", description: "No hacer nada (cancela lo que estabas haciendo).", params: {} },
 ];
@@ -67,5 +69,10 @@ export function rules() {
     combat: { weapons: WEAPONS, families: FAMILIES, shields: SHIELDS, armors: ARMORS, helmets: HELMETS },
     skills: { list: SKILLS, levels: LEVELS.map((name, i) => ({ name, xp: XP_FOR[i] })), speed_per_level: SPEED_PER_LEVEL, talent_by_vocation: TALENT, teach_min_level: LEVELS[TEACH_MIN_LEVEL] },
     fortress_types: FORTRESS_TYPES, roles: ROLES, max_members: MAX_MEMBERS,
+    merits: {
+      per_job_in_your_trade: MERIT_PER_JOB, per_goal: MERIT_PER_GOAL, last_goal_of_chain: MERIT_PER_GOAL * 2, train_once_every_days: TRAIN_COOLDOWN_DAYS,
+      train: LEVELS.slice(0, -1).map((name, l) => ({ from: name, cost: trainCost(l), xp: trainGain(l) })),
+      ranks: RANKS, goals_by_vocation: Object.fromEntries(Object.entries(CHAINS).map(([k, c]) => [k, c.map(x => x.text)])),
+    },
   };
 }

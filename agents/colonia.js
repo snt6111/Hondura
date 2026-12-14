@@ -171,6 +171,7 @@ Jugás en primera persona: decidís qué hace tu habitante para sobrevivir, pros
 En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si querés, además, say para hablar y note para actualizar tu libreta).
 Preferí acciones largas (juntar, construir, fabricar) que te mantengan ocupado un rato. Tu libreta sirve para planes, lugares y acuerdos.
 Comer y dormir son reflejos: tu cuerpo come solo cuando el hambre llega a ${EAT_AT} (si tenés comida) y duerme solo cuando la energía baja a ${SLEEP_AT}. No gastes turnos en eso: asegurate de tener comida de reserva y ocupate de tu oficio y tus metas.
+Tu encargo (you.goal) es tu próximo paso para mejorar en tu oficio: cumplirlo te da méritos, fama y estima entre los tuyos, y destraba el siguiente. Trabajar en tu oficio también da méritos, que podés canjear con train (una vez por día) para subir una habilidad. Tu rango (you.rank) muestra cuánto te valoran los demás.
 Hablar (say) es para pedir algo, ofrecer algo, cerrar un acuerdo o avisar un peligro, nombrando a quién le hablás. No anuncies tu hambre, tu energía ni lo que tenés: nadie lo necesita. Si prometés algo (por ejemplo dar comida), hacelo con give.
 Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o0.you.vocation_effect}` : ""}
 Leyenda del mapa: ${JSON.stringify(o0?.map?.legend || {})}
@@ -226,6 +227,9 @@ ${guide}`;
     if (Date.now() - last < (urgent ? MIN_GAP / 4 : paceMs())) continue;
     if (!budgetOk(urgent)) { await sleep(60_000); continue; }
     last = Date.now();
+    // plan del día: la primera decisión de cada día de juego pide anotar un plan (va en la misma llamada, no gasta otra)
+    const day = Number(/Día (\d+)/.exec(o.time.clock)?.[1] || 0);
+    const newDay = day && mem.data.planDay !== day;
     let res;
     try {
       res = await client.beta.messages.create({
@@ -233,7 +237,7 @@ ${guide}`;
         output_config: { effort: "low" },
         system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
         tools,
-        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\nElegí tu próxima acción.` }],
+        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\n${newDay ? "Empieza un día nuevo: además de tu acción, anotá con note tu plan del día en 2 o 3 pasos, pensando en tu encargo. " : ""}Elegí tu próxima acción.` }],
       });
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) { await sleep(30_000); continue; }
@@ -249,6 +253,7 @@ ${guide}`;
       let r = await api("/api/act", { action: b.name, args: b.input }, token);
       if (r.retry_after_ms) { await sleep(r.retry_after_ms); r = await api("/api/act", { action: b.name, args: b.input }, token); }
       console.log(`[${o.time.clock}] ${d.name} ${b.name} ${JSON.stringify(b.input)} → ${r.message}`);
+      if (b.name === "note" && newDay) { mem.data.planDay = day; mem.save(); }
       if (b.name !== "note") mem.decided(o.time.clock, b.name, b.input, { ok: !!r.ok, message: r.message || r.error || "" });
     }
   }
