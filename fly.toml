@@ -17,6 +17,9 @@ kill_timeout = "20s"
   MAX_CONNECTIONS = "300"
   JOINS_PER_IP = "3"
   RATE_PER_10S = "40"
+  # Linajes de la colonia propia (tienen que coincidir con agents/colonia.json). Solo cuentan si está el secreto COLONY_KEY:
+  # con él, la colonia entra aunque el mundo esté lleno y nadie más puede usar estos nombres (ni Brasa II, Brasa III…).
+  COLONY_NAMES = "Brasa,Tolmo,Quena"
 
 [mounts]
   source = "hondura_data"
