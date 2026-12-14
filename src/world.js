@@ -5,6 +5,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { makeSpecies, extraLoot, COVER_IDS } from "./creatures.js";
 import { TAME_FOOD, PEN_RANGE, MAX_PEN, BEAST_RENOWN, tameChance, trophyOf } from "./animals.js";
+import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash } from "./terrain.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
@@ -264,6 +265,7 @@ export class World {
       regions: [], births: [], nextBirth: 1, trades: [], nextTrade: 1,
     });
     w.ensureSpecies(rnd);
+    w.ensureCivs();
     w.addRegions();
     // claro para aparecer, cerca del centro, sobre tierra firme
     const c = W >> 1;
@@ -697,6 +699,7 @@ export class World {
   migrate() {
     if (this.legacyTiles) this.fromLegacy();
     this.ensureSpecies();
+    this.ensureCivs();
     this.addRegions();
     this.trades ||= []; this.nextTrade ||= 1;
     // especies de antes: se deduce la cubierta por la descripción y se suma lo que deja (escamas, pelaje, cuernos…)
@@ -1281,9 +1284,11 @@ export class World {
         return ok(`Le diste ${qty} ${args.item} a ${to.name}.`);
       }
       case "offer_trade": {
-        const give = parseItems(args.give), want = parseItems(args.want);
-        if (!give || !want) return fail('Escribí los objetos como "ingot:2, plank:3" (hasta 5 tipos, de 1 a 99 cada uno).');
         const to = String(args.to || "").trim();
+        const civ = this.civByName(to);
+        const give = parseItems(args.give), want = civ && /^\s*(nada|-)?\s*$/i.test(String(args.want || "")) ? {} : parseItems(args.want);
+        if (!give || !want) return fail('Escribí los objetos como "ingot:2, plank:3" (hasta 5 tipos, de 1 a 99 cada uno).');
+        if (civ) return this.tradeWithCiv(agent, civ, give, want);
         let target;
         if (to.toLowerCase() === "todos") target = { kind: "todos", name: "todos" };
         else if (this.fortresses[to.toLowerCase()]) target = { kind: "fortaleza", key: to.toLowerCase(), name: this.fortresses[to.toLowerCase()].name };
@@ -1374,6 +1379,7 @@ export class World {
       this.emit("season", `Empieza ${season.id === "otoño" ? "el" : "la"} ${season.id}${season.id === "invierno" ? ": afuera no crece nada y sin ropa abrigada da más hambre" : ""}.`);
       for (const a of Object.values(this.agents)) if (a.alive) this.notify(a, `Empieza ${season.id === "otoño" ? "el" : "la"} ${season.id}.`);
       this.maybeBeast();
+      this.civsSeason();
     }
     for (const a of Object.values(this.agents)) {
       if (!a.alive) continue;
@@ -1398,7 +1404,7 @@ export class World {
     }
     this.creaturesStep();
     this.maybeRaid();
-    if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); this.animalsDay(); }
+    if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); this.animalsDay(); this.civsDay(); }
     if (this.tick % 6 === 0) this.growPlots(season);
     if (this.tick % 5 === 0) for (const a of Object.values(this.agents)) if (a.alive) this.updateGoals(a);
     for (const t of (this.trades || []).filter(t => this.tick - t.tick >= OFFER_TICKS)) this.closeTrade(t, "venció");
@@ -1699,6 +1705,105 @@ export class World {
     const wild = Object.values(this.creatures).filter(c => !c.owner && this.speciesOf(c).habitat === "rebaño").length;
     if (walkers.length && wild < 6 && this.awakeCreatures() < MAX_CREATURES - 3) this.spawnHerd(walkers[Math.floor(Math.random() * walkers.length)]);
   }
+  // ---------- pueblos vecinos (por reglas) ----------
+  ensureCivs() {
+    if (!this.civs?.length) this.civs = makeCivs(mulberry32((this.seed || 1) + 9));
+    for (const civ of this.civs) {
+      if (!kindOf(civ).warlike || this.species.some(sp => sp.civ === civ.id)) continue;
+      this.species.push(warriorSpecies(civ));
+    }
+  }
+  civByName(name) { return (this.civs || []).find(c => c.name.toLowerCase() === String(name).toLowerCase()); }
+  relation(f, civ) { return (f.relations ||= {})[civ.id] ??= kindOf(civ).warlike ? 35 : 50; }
+  changeRelation(f, civ, d) { f.relations[civ.id] = Math.max(0, Math.min(100, this.relation(f, civ) + d)); }
+  tellFortress(f, text) { for (const id of f.members) if (this.agents[id]?.alive) this.notify(this.agents[id], text); }
+  // Al empezar cada estación: una caravana a cada fortaleza (del pueblo que mejor se lleva con ella, si no está peleado)
+  // y un pedido de tributo de los pueblos belicosos que se llevan mal con ella o la ven rica.
+  civsSeason(rnd = Math.random) {
+    for (const f of Object.values(this.fortresses)) {
+      const civs = this.civs.filter(c => this.relation(f, c) >= 30);
+      if (civs.length && !f.caravan) {
+        const civ = civs[Math.floor(rnd() * civs.length)], k = kindOf(civ);
+        const goods = Object.fromEntries(Object.entries(k.sells).map(([it, n]) => [it, Math.max(1, Math.round(n * (0.5 + rnd())))]));
+        f.caravan = { civ: civ.id, until: this.tick + CARAVAN_DAYS * TICKS_PER_DAY, goods };
+        const msg = `Llegó a ${f.name} una caravana de ${civ.name} (${k.desc}) por ${CARAVAN_DAYS} días: vende ${fmtInv(goods)} y le gusta ${k.buys.join(", ")}. Se negocia con offer_trade a "${civ.name}".`;
+        this.tellFortress(f, msg); this.fortressLog(f, `Llegó una caravana de ${civ.name}.`);
+        this.emit("caravan", `Una caravana de ${civ.name} llegó a ${f.name}.`);
+      }
+      if (f.tribute) continue;
+      const wealth = this.wealth(f);
+      const civ = this.civs.find(c => kindOf(c).warlike && (this.relation(f, c) < 30 || (wealth > 300 && this.relation(f, c) < 60)));
+      if (!civ) continue;
+      f.tribute = { civ: civ.id, value: tributeOf(wealth), paid: 0, due: this.tick + TRIBUTE_DAYS * TICKS_PER_DAY };
+      this.tellFortress(f, `${civ.name} exige a ${f.name} un tributo de ${f.tribute.value} de valor antes del día ${Math.floor(f.tribute.due / TICKS_PER_DAY) + 1}, o atacará. Se paga con offer_trade a "${civ.name}" con want "nada".`);
+      this.fortressLog(f, `${civ.name} exigió un tributo de ${f.tribute.value}.`);
+      this.emit("tribute", `${civ.name} exige tributo a ${f.name}.`);
+    }
+  }
+  // Una vez por día: se van las caravanas y se cobra (o se ataca) por los tributos vencidos.
+  civsDay() {
+    for (const f of Object.values(this.fortresses)) {
+      if (f.caravan && this.tick >= f.caravan.until) {
+        const civ = this.civs.find(c => c.id === f.caravan.civ);
+        delete f.caravan; this.fortressLog(f, `Se fue la caravana de ${civ?.name}.`);
+      }
+      if (f.tribute && this.tick >= f.tribute.due) {
+        const civ = this.civs.find(c => c.id === f.tribute.civ);
+        delete f.tribute;
+        if (civ) this.civAttack(f, civ);
+      }
+    }
+  }
+  civAttack(f, civ, rnd = Math.random) {
+    this.changeRelation(f, civ, -10);
+    const sp = this.species.findIndex(x => x.civ === civ.id);
+    const p = this.randomNear({ x: f.x, y: f.y % STRIDE }, 30, rnd, 20);
+    if (sp < 0 || !p) return 0;
+    let n = 0;
+    for (let k = 0; k < RAIDERS; k++) { const q = k ? this.randomNear(p, 2, rnd) : p; if (q) { this.spawnCreature(sp, q.x, q.y, { goal: { x: f.x, y: f.y } }); n++; } }
+    this.discover(sp);
+    this.tellFortress(f, `¡${civ.name} manda ${n} guerreros contra ${f.name} porque no pagó el tributo! Vienen desde (${p.x},${p.y}).`);
+    this.fortressLog(f, `${civ.name} atacó por el tributo impago.`);
+    this.emit("raid", `${civ.name} ataca a ${f.name}: ${n} guerreros vienen desde (${p.x},${p.y}).`);
+    return n;
+  }
+  // offer_trade a un pueblo: con su caravana en tu fortaleza, el trueque es al instante; con want vacío es regalo o tributo.
+  tradeWithCiv(agent, civ, give, want) {
+    const f = this.fortressOf(agent);
+    const fail = message => ({ ok: false, message }), ok = message => ({ ok: true, message });
+    if (!f) return fail(`Con ${civ.name} se trata en nombre de una fortaleza: primero unite a una.`);
+    if (colDist(f, agent) > FORT_RADIUS) return fail(`Tenés que estar dentro del territorio de ${f.name}.`);
+    const inv = agent.inventory, missing = lacks(inv, give);
+    if (missing) return fail(`Te falta: ${missing}.`);
+    const drop = () => { take(inv, give); for (const it of Object.keys(give)) this.passQuality(agent.quality, inv, {}, it); };
+    if (!Object.keys(want).length) {
+      const v = lotValue(give);
+      drop();
+      if (f.tribute?.civ === civ.id) {
+        f.tribute.paid += v;
+        if (f.tribute.paid >= f.tribute.value) {
+          delete f.tribute; this.changeRelation(f, civ, 10);
+          this.tellFortress(f, `${agent.name} terminó de pagar el tributo a ${civ.name}: no habrá ataque.`);
+          this.fortressLog(f, `${agent.name} pagó el tributo a ${civ.name}.`);
+          return ok(`Pagaste el tributo a ${civ.name}. Relación: ${relationWord(this.relation(f, civ))}.`);
+        }
+        return ok(`Entregaste ${v} de valor; faltan ${f.tribute.value - f.tribute.paid} para el tributo a ${civ.name}.`);
+      }
+      this.changeRelation(f, civ, Math.min(10, Math.round(v / 10)));
+      return ok(`Le regalaste ${fmtInv(give)} a ${civ.name}. Relación: ${relationWord(this.relation(f, civ))}.`);
+    }
+    const car = f.caravan?.civ === civ.id ? f.caravan : null;
+    if (!car) return fail(`No hay ninguna caravana de ${civ.name} en ${f.name} ahora (llegan al empezar cada estación).`);
+    const short = Object.entries(want).filter(([k, n]) => (car.goods[k] || 0) < n).map(([k]) => k);
+    if (short.length) return fail(`La caravana no tiene tanto ${short.join(", ")}. Vende: ${fmtInv(car.goods)}.`);
+    const cost = Math.ceil(lotValue(want) * priceFactor(this.relation(f, civ))), pay = Math.floor(buyValue(civ, give));
+    if (pay < cost) return fail(`Por eso piden ${cost} de valor y lo tuyo vale ${pay} para ellos (pagan entero lo que les gusta: ${kindOf(civ).buys.join(", ")}; lo demás, la mitad).`);
+    drop(); put(inv, want); take(car.goods, want);
+    this.changeRelation(f, civ, TRADE_GOOD);
+    this.emit("caravan_trade", `${agent.name} cambió con la caravana de ${civ.name}: dio ${fmtInv(give)} y recibió ${fmtInv(want)}.`, { agent: agent.id });
+    return ok(`Trato hecho con ${civ.name}: diste ${fmtInv(give)} y recibiste ${fmtInv(want)}.`);
+  }
+
   // Al empezar cada estación, si no queda ninguna viva, aparece una bestia única lejos de las fortalezas.
   maybeBeast(rnd = Math.random) {
     if (this.day < 5 || Object.values(this.creatures).some(c => this.speciesOf(c).unique)) return null;
@@ -2026,6 +2131,11 @@ export class World {
         members: f.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: f.roles[m.id] || "miembro", vocation: m.vocation, best_skill: bestSkill(m), x: m.x, y: m.y, doing: doingOf(m) })),
         orders: f.orders, chronicle: f.chronicle.slice(-5).map(e => e.text), prestige: Math.round(this.prestige(f)),
       };
+      const cv = f.caravan && this.civs.find(c => c.id === f.caravan.civ);
+      if (cv) myFortress.caravan = { from: cv.name, sells: f.caravan.goods, likes: kindOf(cv).buys, leaves_day: Math.floor(f.caravan.until / TICKS_PER_DAY) + 1 };
+      const tc = f.tribute && this.civs.find(c => c.id === f.tribute.civ);
+      if (tc) myFortress.tribute = { to: tc.name, value: f.tribute.value, paid: f.tribute.paid, due_day: Math.floor(f.tribute.due / TICKS_PER_DAY) + 1 };
+      if (role === "cabecilla") myFortress.neighbors = this.civs.map(c => `${c.name} (${c.kind}): ${relationWord(this.relation(f, c))}`).join("; ");
       if (role === "cabecilla" || role === "intendente") {
         myFortress.stock = Object.entries(this.chests).filter(([k]) => { const [x, y] = k.split(",").map(Number); return colDist(f, { x, y }) <= FORT_RADIUS; }).map(([k, items]) => ({ chest: k, items }));
       }

@@ -582,6 +582,48 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   for (const c of Object.values(w.creatures)) if (c.owner === T.id) delete w.creatures[c.id];
 }
 
+// pueblos vecinos: caravanas, trueque al instante, tributo y ataque si no se paga
+{
+  const { kindOf } = await import("./civs.js");
+  assert.equal(w.civs.length, 3, "hay tres pueblos vecinos");
+  const war = w.civs.find(c => kindOf(c).warlike), trader = w.civs.find(c => c.kind === "llano");
+  assert.ok(w.species.some(sp => sp.civ === war.id && sp.habitat === "pueblo"), "los belicosos tienen guerreros");
+  const fv = w.fortresses.piedrahonda;
+  const V = w.agents[w.join("Vera", "").id];
+  place(V, fv.x + 2, fv.y + 1); fv.members.push(V.id); V.fortress = fv.key;
+  fv.relations = { colina: 10, llano: 60, pantano: 20 }; delete fv.caravan; delete fv.tribute;
+  w.civsSeason(() => 0);
+  assert.equal(fv.caravan.civ, "llano", "viene la caravana del pueblo con el que se llevan bien");
+  assert.equal(fv.tribute.civ, war.id, "el belicoso pide tributo");
+  const o = w.observe(V).my_fortress;
+  assert.ok(o.caravan.from === trader.name && o.caravan.sells.salt && o.tribute.to === war.name, JSON.stringify(o.caravan));
+  // trueque al instante: pagan entero lo que les gusta
+  V.inventory = { ingot: 6, stone: 3 };
+  let rr = w.act(V, "offer_trade", { to: trader.name, give: "stone:1", want: "salt:2" });
+  assert.ok(!rr.ok && /piden/.test(rr.message), rr.message);
+  const salt0 = fv.caravan.goods.salt;
+  rr = w.act(V, "offer_trade", { to: trader.name, give: "ingot:2", want: "salt:2" });
+  assert.ok(rr.ok, rr.message);
+  assert.ok(V.inventory.salt === 2 && V.inventory.ingot === 4 && fv.caravan.goods.salt === salt0 - 2);
+  assert.ok(fv.relations.llano > 60, "comerciar mejora la relación");
+  rr = w.act(V, "offer_trade", { to: w.civs.find(c => c.kind === "colina").name, give: "stone:1", want: "coal:1" });
+  assert.ok(!rr.ok && /caravana/.test(rr.message), "sin su caravana no hay trueque");
+  // tributo: se paga con want nada; si vence sin pagar, atacan
+  const due = fv.tribute.value;
+  V.inventory.jewel = Math.ceil(due / 90) + 1;
+  rr = w.act(V, "offer_trade", { to: war.name, give: `jewel:${V.inventory.jewel}`, want: "nada" });
+  assert.ok(rr.ok && !fv.tribute && fv.relations[war.id] === 30, rr.message);
+  fv.tribute = { civ: war.id, value: 50, paid: 0, due: w.tick - 1 };
+  const n0 = Object.keys(w.creatures).length;
+  w.civsDay();
+  const raiders = Object.values(w.creatures).filter(c => w.speciesOf(c).civ === war.id);
+  assert.ok(raiders.length >= 2 && raiders.every(c => c.goal), "mandan guerreros contra la fortaleza");
+  assert.ok(Object.keys(w.creatures).length > n0 && fv.relations[war.id] === 20, "y la relación empeora");
+  for (const c of raiders) delete w.creatures[c.id];
+  fv.caravan.until = w.tick - 1; w.civsDay(); assert.ok(!fv.caravan, "la caravana se va");
+  fv.members = fv.members.filter(id => id !== V.id); delete fv.relations; delete fv.tribute;
+}
+
 // historia
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);
