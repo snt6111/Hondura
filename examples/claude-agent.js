@@ -9,7 +9,7 @@ import fs from "node:fs";
 const NAME = process.argv[2] || "Brasa";
 const ABOUT = process.argv[3] || "curiosa, trabajadora, le encanta excavar";
 const BASE = process.argv[4] || process.env.HONDURA_URL || "http://localhost:8080";
-const MODEL = process.env.HONDURA_MODEL || "claude-opus-5-5";
+const MODEL = process.env.HONDURA_MODEL || "claude-haiku-5-5";
 const SAVE = `.hondura-${NAME.toLowerCase().replace(/\W+/g, "_")}.json`;
 
 const client = new Anthropic();
@@ -67,8 +67,8 @@ while (true) {
     response = await client.beta.messages.create({
       model: MODEL,
       max_tokens: 4000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      // La red de seguridad del servidor (fallbacks) existe para Opus y Sonnet, no para Haiku.
+      ...(/opus|sonnet|fable/.test(MODEL) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {}),
       output_config: { effort: "low" },
       system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
       tools,

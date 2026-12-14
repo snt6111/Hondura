@@ -4,7 +4,7 @@
 //
 // Variables:
 //   HONDURA_URL            dirección del mundo
-//   HONDURA_MODEL          modelo de Claude (default claude-opus-5-5)
+//   HONDURA_MODEL          modelo de Claude (default claude-haiku-5-5, el más barato)
 //   COLONIA_FILE           lista de enanos (default agents/colonia.json)
 //   STATE_DIR              dónde se guardan los tokens de cada enano (default ./.colonia)
 //   MIN_DECISION_SECONDS   mínimo de segundos entre decisiones de un mismo enano (default 60)
@@ -19,7 +19,7 @@ import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
 
 const BASE = process.env.HONDURA_URL || "http://localhost:8080";
-const MODEL = process.env.HONDURA_MODEL || "claude-opus-5-5";
+const MODEL = process.env.HONDURA_MODEL || "claude-haiku-5-5";
 const FILE = process.env.COLONIA_FILE || new URL("./colonia.json", import.meta.url).pathname;
 const STATE = process.env.STATE_DIR || ".colonia";
 const MIN_GAP = Number(process.env.MIN_DECISION_SECONDS || 60) * 1000;
@@ -36,10 +36,51 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 fs.mkdirSync(STATE, { recursive: true });
 const saber = new Saber(STATE);
 
-let usage = { day: new Date().toISOString().slice(0, 10), calls: 0, input: 0, output: 0 };
-function budgetOk(urgent = true) {
+// Registro de gasto del día. Separa la entrada sin caché, la caché leída, la caché escrita y la salida,
+// y cuenta las llamadas por motivo (ritmo, peligro, charla, aviso, hambre, salud, reflexión).
+// Se guarda en STATE/uso.json: un reinicio o un deploy no lo borra, y el tope del día sigue contando lo ya gastado.
+// Precios en USD por millón de tokens (platform.claude.com/pricing, diciembre 2026), solo para estimar.
+const PRICES = {
+  "claude-haiku-5-5": { input: 0.10, write5m: 0.125, write1h: 0.20, read: 0.01, output: 0.50 },
+  "claude-sonnet-5-5": { input: 2, write5m: 2.50, write1h: 4, read: 0.10, output: 10 },
+  "claude-opus-5-5": { input: 4, write5m: 5, write1h: 8, read: 0.20, output: 20 },
+};
+const USAGE_FILE = path.join(STATE, "uso.json");
+const newUsage = day => ({ day, calls: 0, input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, usd: 0, reasons: {} });
+let usage = (() => {
   const today = new Date().toISOString().slice(0, 10);
-  if (usage.day !== today) { console.log(`[presupuesto] ${usage.day}: ${usage.calls} llamadas, ${usage.input} tokens de entrada, ${usage.output} de salida`); usage = { day: today, calls: 0, input: 0, output: 0 }; }
+  try { const u = JSON.parse(fs.readFileSync(USAGE_FILE, "utf8")); if (u.day === today) return { ...newUsage(today), ...u }; } catch {}
+  return newUsage(today);
+})();
+const fmtUsd = n => `USD ${n.toFixed(4)}`;
+function usageSummary(u) {
+  const reasons = Object.entries(u.reasons).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} ${n}`).join(", ") || "ninguno";
+  return `${u.calls} llamadas (${reasons}) · tokens: ${u.input} entrada sin caché, ${u.cacheRead} caché leída, ${u.cacheWrite5m + u.cacheWrite1h} caché escrita, ${u.output} salida${PRICES[MODEL] ? ` · ~${fmtUsd(u.usd)}` : ""}`;
+}
+function rollDay() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (usage.day !== today) { console.log(`[presupuesto] ${usage.day}: ${usageSummary(usage)}`); usage = newUsage(today); }
+}
+// Suma una respuesta de la API al registro y devuelve una línea corta para el log de esa llamada.
+function track(res, reason) {
+  rollDay();
+  const u = res.usage || {};
+  const read = u.cache_read_input_tokens || 0;
+  const w1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+  const w5m = u.cache_creation?.ephemeral_5m_input_tokens ?? Math.max(0, (u.cache_creation_input_tokens || 0) - w1h);
+  const p = PRICES[MODEL];
+  const usd = p ? (u.input_tokens * p.input + read * p.read + w5m * p.write5m + w1h * p.write1h + u.output_tokens * p.output) / 1e6 : 0;
+  usage.calls++; usage.input += u.input_tokens || 0; usage.cacheRead += read; usage.cacheWrite5m += w5m; usage.cacheWrite1h += w1h;
+  usage.output += u.output_tokens || 0; usage.usd += usd;
+  usage.reasons[reason] = (usage.reasons[reason] || 0) + 1;
+  try { fs.writeFileSync(USAGE_FILE, JSON.stringify(usage)); } catch {}
+  return `${reason} · caché leída ${read}, escrita ${w5m + w1h}, sin caché ${u.input_tokens || 0}, salida ${u.output_tokens || 0}${p ? ` · ~${fmtUsd(usd)}` : ""}`;
+}
+// Cada hora, una línea con lo acumulado del día (para no esperar al cambio de día para ver el gasto).
+setInterval(() => { rollDay(); if (usage.calls) console.log(`[presupuesto] ${usage.day} hasta ahora: ${usageSummary(usage)}`); }, 60 * 60_000).unref();
+
+function budgetOk(urgent = true) {
+  rollDay();
   return usage.calls < (urgent ? MAX_CALLS : MAX_CALLS * (1 - RESERVE));
 }
 
@@ -145,7 +186,7 @@ async function reflect(d, mem) {
       output_config: { effort: "low" },
       messages: [{ role: "user", content: mem.reflectionPrompt(d.name, d.about) }],
     });
-    usage.calls++; usage.input += res.usage.input_tokens; usage.output += res.usage.output_tokens;
+    console.log(`[uso] ${d.name} ${track(res, "reflexión")}`);
     if (res.stop_reason === "refusal") return;
     const text = res.content.filter(b => b.type === "text").map(b => b.text).join("\n");
     const lessons = mem.setLessons(text);
@@ -181,11 +222,20 @@ Estructuras: ${JSON.stringify(Object.fromEntries(Object.entries(rules.structures
 
 ${guide}`;
   let last = 0, busy = false;
+  // El servidor vacía la bandeja de mensajes cada vez que arma una percepción, también la que devuelve /api/act.
+  // Lo que llega en esa respuesta se guarda acá y se suma a la próxima mirada, para que el enano no lo pierda.
+  let heardLater = [];
+  const act = async (action, args) => {
+    const r = await api("/api/act", { action, args }, token);
+    if (r.observation?.heard?.length) heardLater.push(...r.observation.heard);
+    return r;
+  };
   while (true) {
     // ocupado: mirar cada 3 ticks alcanza y no satura el límite de pedidos del servidor
     await sleep(rules.tick_ms * (busy ? 3 : 1));
     const o = await api("/api/look", null, token);
     if (!o.you) { console.error(`${d.name}: ${o.error}`); await sleep(30_000); continue; }
+    if (heardLater.length) { o.heard = [...heardLater, ...(o.heard || [])]; heardLater = []; }
     mem.observe(o, text => chatter(text, d.name));
     if (!o.you.alive) {
       // Antes de irse, deja lo que aprendió para el resto de la colonia.
@@ -204,13 +254,13 @@ ${guide}`;
     const owned = Object.keys(rules.food || {}).filter(f => o.you.inventory?.[f] > 0).sort((a, b) => rules.food[a] - rules.food[b]);
     const foods = owned.filter(f => rules.food[f] >= 15).length ? owned.filter(f => rules.food[f] >= 15) : owned;
     if (o.you.hunger >= EAT_AT && foods.length && (!o.you.doing || o.you.hunger >= 75)) {
-      const r = await api("/api/act", { action: "eat", args: { item: foods[0] } }, token);
+      const r = await act("eat", { item: foods[0] });
       mem.decided(o.time.clock, "eat", { item: foods[0] }, { ok: !!r.ok, message: `(reflejo) ${r.message || r.error || ""}` });
       console.log(`[${o.time.clock}] ${d.name} (reflejo) eat ${foods[0]} → ${r.message || r.error}`);
       if (r.ok) continue;
     }
     if (o.you.energy <= SLEEP_AT && !danger && !/dorm/i.test(o.you.doing || "")) {
-      const r = await api("/api/act", { action: "sleep", args: {} }, token);
+      const r = await act("sleep", {});
       mem.decided(o.time.clock, "sleep", {}, { ok: !!r.ok, message: `(reflejo) ${r.message || r.error || ""}` });
       console.log(`[${o.time.clock}] ${d.name} (reflejo) sleep → ${r.message || r.error}`);
       if (r.ok) continue;
@@ -218,6 +268,9 @@ ${guide}`;
     const hungryNoFood = o.you.hunger >= EAT_AT && !foods.length;
     // hambre sin comida o salud baja piden decidir ya, pero solo si está sin hacer nada (si ya está juntando, que siga)
     const urgent = danger || news.length || (!o.you.doing && (hungryNoFood || o.you.health < 50));
+    // por qué se llamaría al modelo (va al registro de gasto)
+    const reason = danger ? "peligro" : news.length ? (news.some(t => / dice: "/.test(t)) ? "charla" : "aviso")
+      : !o.you.doing && hungryNoFood ? "hambre" : !o.you.doing && o.you.health < 50 ? "salud" : "ritmo";
     busy = !!o.you.doing && !urgent;
     if (o.you.doing && !urgent) {
       // ocupado y tranquilo: buen momento para reflexionar (si toca), si no, no gastar
@@ -235,7 +288,8 @@ ${guide}`;
       res = await client.beta.messages.create({
         model: MODEL, max_tokens: 4000, ...FALLBACK,
         output_config: { effort: "low" },
-        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+        // 1 hora: cada enano decide más o menos cada 8,5 minutos, y una caché de 5 minutos se vencía entre una decisión y la otra.
+        system: [{ type: "text", text: system, cache_control: { type: "ephemeral", ttl: "1h" } }],
         tools,
         messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\n${newDay ? "Empieza un día nuevo: además de tu acción, anotá con note tu plan del día en 2 o 3 pasos, pensando en tu encargo. " : ""}Elegí tu próxima acción.` }],
       });
@@ -246,12 +300,12 @@ ${guide}`;
       if (e instanceof Anthropic.APIError) { console.error(`${d.name}: error de la API (${e.status}) ${e.message}`); await sleep(30_000); continue; }
       throw e;
     }
-    usage.calls++; usage.input += res.usage.input_tokens + (res.usage.cache_read_input_tokens || 0) + (res.usage.cache_creation_input_tokens || 0); usage.output += res.usage.output_tokens;
+    console.log(`[uso] ${d.name} ${track(res, reason)}`);
     if (res.stop_reason === "refusal") continue;
     for (const b of res.content) {
       if (b.type !== "tool_use") continue;
-      let r = await api("/api/act", { action: b.name, args: b.input }, token);
-      if (r.retry_after_ms) { await sleep(r.retry_after_ms); r = await api("/api/act", { action: b.name, args: b.input }, token); }
+      let r = await act(b.name, b.input);
+      if (r.retry_after_ms) { await sleep(r.retry_after_ms); r = await act(b.name, b.input); }
       console.log(`[${o.time.clock}] ${d.name} ${b.name} ${JSON.stringify(b.input)} → ${r.message}`);
       if (b.name === "note" && newDay) { mem.data.planDay = day; mem.save(); }
       if (b.name !== "note") mem.decided(o.time.clock, b.name, b.input, { ok: !!r.ok, message: r.message || r.error || "" });
