@@ -12,11 +12,13 @@
 //                          Se reparte a lo largo del día y se guarda una reserva para urgencias (peligro, hambre sin comida).
 //   EAT_AT / SLEEP_AT      reflejos sin gastar llamadas: come solo con hambre >= EAT_AT (default 60) si tiene comida,
 //                          y duerme solo con energía <= SLEEP_AT (default 15) si no hay peligro cerca
+//   NIGHT_SLEEP_AT         de noche, un enano sin nada que hacer se acuesta con energía <= esto (default 60). Ver agents/piloto.js
 //   REFLECT_EVERY          cada cuántas entradas nuevas del diario el enano reflexiona y actualiza sus lecciones (default 30, 0 = nunca)
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
 import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
+import { pilot, newPilotState, rememberOrder, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
 
 const BASE = process.env.HONDURA_URL || "http://localhost:8080";
 const MODEL = process.env.HONDURA_MODEL || "claude-haiku-5-5";
@@ -27,6 +29,7 @@ const MAX_CALLS = Number(process.env.MAX_CALLS_PER_DAY || 300);
 const REFLECT_EVERY = Number(process.env.REFLECT_EVERY ?? 30);
 const EAT_AT = Number(process.env.EAT_AT || 60);
 const SLEEP_AT = Number(process.env.SLEEP_AT || 15);
+const PILOT = { ...PILOT_DEFAULTS, eatAt: EAT_AT, sleepAt: SLEEP_AT, nightSleepAt: Number(process.env.NIGHT_SLEEP_AT || PILOT_DEFAULTS.nightSleepAt) };
 const RESERVE = 0.15; // parte del tope diario que queda para urgencias
 const CHAT_PER_HOUR = Number(process.env.CHAT_PER_HOUR ?? 4); // respuestas rápidas por hora y por enano cuando alguien lo nombra
 // La red de seguridad del servidor (fallbacks) existe para Opus y Sonnet, no para Haiku.
@@ -47,7 +50,7 @@ const PRICES = {
   "claude-opus-5-5": { input: 4, write5m: 5, write1h: 8, read: 0.20, output: 20 },
 };
 const USAGE_FILE = path.join(STATE, "uso.json");
-const newUsage = day => ({ day, calls: 0, input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, usd: 0, reasons: {} });
+const newUsage = day => ({ day, calls: 0, input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, usd: 0, reasons: {}, pilot: {} });
 let usage = (() => {
   const today = new Date().toISOString().slice(0, 10);
   try { const u = JSON.parse(fs.readFileSync(USAGE_FILE, "utf8")); if (u.day === today) return { ...newUsage(today), ...u }; } catch {}
@@ -56,7 +59,16 @@ let usage = (() => {
 const fmtUsd = n => `USD ${n.toFixed(4)}`;
 function usageSummary(u) {
   const reasons = Object.entries(u.reasons).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} ${n}`).join(", ") || "ninguno";
-  return `${u.calls} llamadas (${reasons}) · tokens: ${u.input} entrada sin caché, ${u.cacheRead} caché leída, ${u.cacheWrite5m + u.cacheWrite1h} caché escrita, ${u.output} salida${PRICES[MODEL] ? ` · ~${fmtUsd(u.usd)}` : ""}`;
+  const pilot = Object.entries(u.pilot || {}).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} ${n}`).join(", ");
+  return `${u.calls} llamadas (${reasons}) · tokens: ${u.input} entrada sin caché, ${u.cacheRead} caché leída, ${u.cacheWrite5m + u.cacheWrite1h} caché escrita, ${u.output} salida${PRICES[MODEL] ? ` · ~${fmtUsd(u.usd)}` : ""}${pilot ? ` · piloto sin modelo: ${pilot}` : ""}`;
+}
+// Lo que el piloto automático hizo sin llamar al modelo, por tipo (comer, dormir, huir, juntar comida, seguir orden).
+function countPilot(why) {
+  rollDay();
+  const kind = /^huir/.test(why) ? "huir" : /^seguir/.test(why) ? "seguir orden" : /comida/.test(why) ? "juntar comida" : why === "hambre" ? "comer" : "dormir";
+  usage.pilot ||= {};
+  usage.pilot[kind] = (usage.pilot[kind] || 0) + 1;
+  try { fs.writeFileSync(USAGE_FILE, JSON.stringify(usage)); } catch {}
 }
 function rollDay() {
   const today = new Date().toISOString().slice(0, 10);
@@ -106,6 +118,8 @@ function chatter(text, myName) {
 // Subir de nivel, cosechas listas, regalos, el cambio de estación, ofertas cerradas, encargos cumplidos…
 const QUIET = /^(Subiste a |Se te pudrió|Encontraste \S+: se puede sembrar|Se te curó|Los demás ahora te consideran|Empieza (el|la) |Tu cultivo de .+ está listo|Te bajó la fiebre|¡Encargo cumplido!|Te quedó una secuela|El mundo se agrandó|Tu oferta \S+ se cerró|¡Nació tu hijo|Vas a tener un hijo|Paraste con el escudo)| se unió a .+\.$| con tu enseñanza\.$| te dio \d+ | aceptó tu oferta | te trató la herida | le ofrece a /;
 const quiet = text => QUIET.test(String(text || ""));
+// Avisos de peligro: no despiertan por sí solos porque el piloto ya mira las criaturas cercanas (huye o, si puede pelear, llama al modelo).
+const DANGER_NEWS = /^Cortaste tu .+: hay una criatura peligrosa cerca\.$|^¡.+ te atacó!/;
 
 // Observación más corta: sin la leyenda del mapa (va una sola vez en el sistema) ni campos vacíos.
 function compact(o) {
@@ -234,6 +248,10 @@ ${guide}`;
   // El servidor vacía la bandeja de mensajes cada vez que arma una percepción, también la que devuelve /api/act.
   // Lo que llega en esa respuesta se guarda acá y se suma a la próxima mirada, para que el enano no lo pierda.
   let heardLater = [];
+  // Avisos que todavía no vio el modelo (si el piloto actuó justo en ese momento, el aviso espera a la vuelta siguiente).
+  let newsPending = false;
+  // Estado del piloto (su última orden y cuántas veces la repitió). Va en la memoria del enano: sobrevive a reinicios.
+  const ps = (mem.data.pilot ||= newPilotState());
   const act = async (action, args) => {
     const r = await api("/api/act", { action, args }, token);
     if (r.observation?.heard?.length) heardLater.push(...r.observation.heard);
@@ -253,48 +271,42 @@ ${guide}`;
       console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`);
       return mem.data.lessons;
     }
-    // peligro de verdad: una criatura despierta y no dócil a 4 casillas o menos (más lejos se ve igual en la próxima decisión)
-    const danger = o.nearby_creatures.some(c => !c.asleep && c.temper !== "dócil" && Math.max(Math.abs(c.x - o.you.x), Math.abs(c.y - o.you.y)) <= 4);
     // Los avisos tranquilos (QUIET) no despiertan: se ven igual en la próxima decisión y no conviene gastar una llamada solo por eso.
     // Lo que dicen los demás sin nombrarte tampoco: si no, cada say despierta a todos y contestan con otro say.
     const heard = o.heard.map(h => typeof h === "string" ? h : h.text || "").filter(t => !quiet(t) && !chatter(t, d.name));
     // Si te nombran: contestás rápido solo si estás sin hacer nada y no pasaste el tope de respuestas rápidas de la hora.
     // Si estás trabajando, queda guardado y lo leés en tu próxima decisión (o al terminar, si todavía hay lugar en el tope).
     const said = heard.filter(t => / dice: "/.test(t));
-    const news = heard.filter(t => !/ dice: "/.test(t));
+    if (heard.some(t => !/ dice: "/.test(t) && !DANGER_NEWS.test(t))) newsPending = true;
     if (said.length) toldMe = [...toldMe, ...said].slice(-6);
     while (chatTimes.length && Date.now() - chatTimes[0] > 60 * 60_000) chatTimes.shift();
     const chatNow = toldMe.length > 0 && !o.you.doing && chatTimes.length < CHAT_PER_HOUR;
-    // Reflejos: comer y dormir no necesitan pensar, así que no gastan una llamada al modelo.
-    // primero lo que menos llena (bayas antes que guisos); agua y bebida no cuentan como comida si hay otra cosa
-    const owned = Object.keys(rules.food || {}).filter(f => o.you.inventory?.[f] > 0).sort((a, b) => rules.food[a] - rules.food[b]);
-    const foods = owned.filter(f => rules.food[f] >= 15).length ? owned.filter(f => rules.food[f] >= 15) : owned;
-    if (o.you.hunger >= EAT_AT && foods.length && (!o.you.doing || o.you.hunger >= 75)) {
-      const r = await act("eat", { item: foods[0] });
-      mem.decided(o.time.clock, "eat", { item: foods[0] }, { ok: !!r.ok, message: `(reflejo) ${r.message || r.error || ""}` });
-      console.log(`[${o.time.clock}] ${d.name} (reflejo) eat ${foods[0]} → ${r.message || r.error}`);
-      if (r.ok) continue;
+    // Piloto automático: comer, dormir, huir, juntar comida y seguir con la orden se hacen por reglas, sin gastar llamadas.
+    // También sigue andando cuando se acabó el tope del día (antes el enano se quedaba quieto hasta el día siguiente).
+    const p = pilot(o, ps, {
+      food: rules.food, weapons: rules.combat?.weapons,
+      canThink: budgetOk(false), canUrge: budgetOk(true), thinkDue: Date.now() - last >= paceMs(),
+    }, PILOT);
+    if (p?.act) {
+      const r = await act(p.act, p.args);
+      mem.decided(o.time.clock, p.act, p.args, { ok: !!r.ok, message: `(piloto: ${p.why}) ${r.message || r.error || ""}` });
+      console.log(`[${o.time.clock}] ${d.name} (piloto: ${p.why}) ${p.act} ${JSON.stringify(p.args)} → ${r.message || r.error}`);
+      countPilot(p.why);
+      if (r.ok) { busy = true; continue; }
     }
-    if (o.you.energy <= SLEEP_AT && !danger && !/dorm/i.test(o.you.doing || "")) {
-      const r = await act("sleep", {});
-      mem.decided(o.time.clock, "sleep", {}, { ok: !!r.ok, message: `(reflejo) ${r.message || r.error || ""}` });
-      console.log(`[${o.time.clock}] ${d.name} (reflejo) sleep → ${r.message || r.error}`);
-      if (r.ok) continue;
-    }
-    const hungryNoFood = o.you.hunger >= EAT_AT && !foods.length;
-    // hambre sin comida o salud baja piden decidir ya, pero solo si está sin hacer nada (si ya está juntando, que siga)
-    const urgent = danger || news.length || chatNow || (!o.you.doing && (hungryNoFood || o.you.health < 50));
-    // por qué se llamaría al modelo (va al registro de gasto)
-    const reason = danger ? "peligro" : news.length ? "aviso" : chatNow ? "charla"
-      : !o.you.doing && hungryNoFood ? "hambre" : !o.you.doing && o.you.health < 50 ? "salud" : "ritmo";
+    // por qué se llamaría al modelo (va al registro de gasto): peligro que se puede pelear, avisos, charla, hambre sin salida, salud, ritmo
+    const reason = p?.think === "peligro" ? "peligro" : newsPending ? "aviso" : chatNow ? "charla" : p?.think || null;
+    const urgent = !!reason && reason !== "ritmo";
     busy = !!o.you.doing && !urgent;
-    if (o.you.doing && !urgent) {
-      // ocupado y tranquilo: buen momento para reflexionar (si toca), si no, no gastar
-      if (REFLECT_EVERY && mem.needsReflection(REFLECT_EVERY)) await reflect(d, mem);
+    if (!reason) {
+      // tranquilo: buen momento para reflexionar (si toca), si no, no gastar
+      if (o.you.doing && REFLECT_EVERY && mem.needsReflection(REFLECT_EVERY)) await reflect(d, mem);
       continue;
     }
-    if (Date.now() - last < (urgent ? MIN_GAP / 4 : paceMs())) continue;
+    if (urgent && Date.now() - last < MIN_GAP / 4) continue;
     if (!budgetOk(urgent)) { await sleep(60_000); continue; }
+    newsPending = false;
+    if (reason === "peligro") askedAbout(ps, p.about, o.you.health);
     last = Date.now();
     if (reason === "charla") chatTimes.push(last);
     const told = toldMe.length ? `Te hablaron (contestá solo si hace falta, y con una acción si prometés algo):\n${toldMe.map(t => `- ${t}`).join("\n")}\n\n` : "";
@@ -328,6 +340,7 @@ ${guide}`;
       console.log(`[${o.time.clock}] ${d.name} ${b.name} ${JSON.stringify(b.input)} → ${r.message}`);
       if (b.name === "note" && newDay) { mem.data.planDay = day; mem.save(); }
       if (b.name !== "note") mem.decided(o.time.clock, b.name, b.input, { ok: !!r.ok, message: r.message || r.error || "" });
+      if (r.ok) rememberOrder(ps, b.name, b.input);
     }
   }
 }
