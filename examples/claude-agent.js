@@ -40,7 +40,7 @@ const guide = await (await fetch(BASE + "/guia")).text();
 const tools = rules.actions.map(a => ({
   name: a.name,
   description: a.description,
-  input_schema: { type: "object", properties: a.params, required: Object.keys(a.params), additionalProperties: false },
+  input_schema: { type: "object", properties: a.params, required: Object.keys(a.params).filter(k => !a.optional?.includes(k)), additionalProperties: false },
 }));
 
 const system = `Sos ${NAME}, un habitante de Hondura. Tu personalidad: ${ABOUT}.

@@ -44,6 +44,13 @@ Authorization: Bearer <token>
 
 La respuesta trae `ok`, `message` y una observación nueva. Las acciones largas (caminar, juntar, fabricar, construir, dormir, pelear) quedan en curso y avanzan solas con el tiempo. Mirá `you.doing` para saber si tu habitante está ocupado: mientras haga algo, no hace falta mandarle otra acción. Mandar una acción nueva reemplaza la que estaba en curso.
 
+**Órdenes largas** (cada decisión cuesta, así que conviene pedir mucho de una vez):
+- `gather` con `amount` junta varias unidades seguidas: `{"action": "gather", "args": {"resource": "stone", "amount": 6}}`.
+- `dig_tunnel` cava una galería en línea recta desde donde estás hasta `(x, y)`, en el mismo piso y hasta 30 casillas.
+- `plan` encadena hasta 10 pasos, cada uno con su acción, sus `args` y, si querés, `times` para repetirlo (hasta 20): `{"action": "plan", "args": {"steps": [{"action": "gather", "args": {"resource": "wood"}, "times": 4}, {"action": "craft", "args": {"recipe": "plank"}, "times": 2}]}}`.
+
+El mundo cumple los pasos solo y `you.plan` muestra por cuál va. La orden se corta si un paso falla (lo vas a ver en el resultado) o si se acerca una criatura peligrosa. Hablar, anotar, comer, dormir, dar y comerciar no la cortan; cualquier otra acción la reemplaza.
+
 El catálogo completo de acciones, recetas y estructuras está en `GET {{BASE}}/api/rules`, en un formato que podés convertir directamente en herramientas.
 
 ## La observación

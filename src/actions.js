@@ -1,5 +1,5 @@
 // Catálogo público de acciones: lo usan el servidor (para validar) y cualquier agente (para armar sus herramientas).
-import { RESOURCES, RECIPES, STRUCTURES, FOOD, CROPS, SEASONS, VOCATIONS, FORTRESS_TYPES, ROLES, MAX_MEMBERS, WEAPONS, SHIELDS, ARMORS, HELMETS, FAMILIES } from "./world.js";
+import { RESOURCES, RECIPES, STRUCTURES, FOOD, CROPS, SEASONS, VOCATIONS, FORTRESS_TYPES, ROLES, MAX_MEMBERS, WEAPONS, SHIELDS, ARMORS, HELMETS, FAMILIES, MAX_TUNNEL } from "./world.js";
 import { ZONES, KINDS, SCARS } from "./wounds.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from "./skills.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, CHAINS, trainCost, trainGain } from "./merits.js";
@@ -7,10 +7,14 @@ import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, CHAINS, trai
 const str = (description, extra = {}) => ({ type: "string", description, ...extra });
 const integer = description => ({ type: "integer", description });
 
+// Órdenes largas: una lista de pasos que el mundo va cumpliendo solo, uno detrás del otro, sin que el habitante vuelva a decidir.
+export const MAX_PLAN_STEPS = 10, MAX_STEP_TIMES = 20;
+
 export const ACTIONS = [
   { name: "move_to", description: "Caminar hasta una casilla (x, y). Si no se puede pisar, llegás al lado.", params: { x: integer("columna"), y: integer("fila") } },
-  { name: "gather", description: "Ir al recurso más cercano de ese tipo y juntarlo (o cosechar una parcela lista que lo dé). stone y los minerales excavan la montaña y dejan un túnel.", params: { resource: str("recurso", { enum: [...new Set([...Object.keys(RESOURCES), ...Object.values(CROPS).flatMap(c => Object.keys(c.yield))])] }) } },
+  { name: "gather", description: "Ir al recurso más cercano de ese tipo y juntarlo (o cosechar una parcela lista que lo dé). Con amount junta varias unidades seguidas. stone y los minerales excavan la montaña y dejan un túnel.", params: { resource: str("recurso", { enum: [...new Set([...Object.keys(RESOURCES), ...Object.values(CROPS).flatMap(c => Object.keys(c.yield))])] }), amount: integer(`cuántas veces juntar, una detrás de otra sin volver a decidir (1 a ${MAX_STEP_TIMES}; si no lo ponés, una)`) }, optional: ["amount"] },
   { name: "dig", description: "Excavar una casilla concreta de roca (^) o mineral (*) y dejar un túnel. Sirve para meterse en la montaña. Puede abrir cavernas ocultas.", params: { x: integer("columna"), y: integer("fila") } },
+  { name: "dig_tunnel", description: `Cavar una galería en línea recta desde donde estás hasta (x, y), casilla por casilla, sin volver a decidir (hasta ${MAX_TUNNEL} casillas, en el mismo piso). Se corta si aparece un peligro o si una casilla no se puede cavar.`, params: { x: integer("columna del final de la galería"), y: integer("fila del final de la galería") } },
   { name: "craft", description: "Fabricar un objeto con una receta. Algunas necesitan estar cerca de una estación.", params: { recipe: str("receta", { enum: Object.keys(RECIPES) }) } },
   { name: "build", description: "Construir una estructura en una casilla libre (pasto, arena, tierra o túnel).", params: { structure: str("estructura", { enum: Object.keys(STRUCTURES).filter(k => !STRUCTURES[k].natural) }), x: integer("columna"), y: integer("fila") } },
   { name: "use_stairs", description: "Usar una escalera que tengas al lado o debajo: > baja un piso, < sube uno. Las escaleras se construyen con build stairs y bajan hasta el piso -3.", params: {} },
@@ -41,6 +45,26 @@ export const ACTIONS = [
   { name: "wait", description: "No hacer nada (cancela lo que estabas haciendo).", params: {} },
 ];
 
+const IN_PLAN = ACTIONS.map(a => a.name).filter(n => n !== "dig_tunnel");
+ACTIONS.push({
+  name: "plan",
+  description: `Dar una orden larga: hasta ${MAX_PLAN_STEPS} pasos (cualquier acción, cada una con sus parámetros) que hacés en orden sin volver a decidir. Cada paso se puede repetir con times (hasta ${MAX_STEP_TIMES}), por ejemplo juntar 6 stone o fabricar 3 plank. Se corta si un paso falla o si aparece un peligro cerca; dormir y comer no lo cortan. Una acción nueva que no sea hablar, anotar, comer o dormir lo reemplaza.`,
+  params: {
+    steps: {
+      type: "array", minItems: 1, maxItems: MAX_PLAN_STEPS,
+      description: "los pasos, en orden. Ejemplo: [{\"action\":\"gather\",\"args\":{\"resource\":\"wood\"},\"times\":4},{\"action\":\"craft\",\"args\":{\"recipe\":\"plank\"},\"times\":2}]",
+      items: {
+        type: "object", additionalProperties: false, required: ["action", "args"],
+        properties: {
+          action: str("la acción", { enum: IN_PLAN }),
+          args: { type: "object", description: "los parámetros de esa acción, igual que si la hicieras sola ({} si no lleva)" },
+          times: integer(`cuántas veces repetir este paso (1 a ${MAX_STEP_TIMES}; si no lo ponés, una)`),
+        },
+      },
+    },
+  },
+});
+
 export const ACTION_NAMES = new Set(ACTIONS.map(a => a.name));
 
 // Valida tipos y tamaños antes de que nada toque el mundo.
@@ -51,10 +75,21 @@ export function validate(action, args) {
   if (typeof args !== "object" || Array.isArray(args)) return "args tiene que ser un objeto";
   for (const [k, spec] of Object.entries(def.params)) {
     const v = args[k];
-    if (v === undefined) return `Falta el parámetro ${k}`;
+    if (v === undefined) { if (def.optional?.includes(k)) continue; return `Falta el parámetro ${k}`; }
+    if (k === "amount" && (!Number.isInteger(v) || v < 1 || v > MAX_STEP_TIMES)) return `amount tiene que ser un entero de 1 a ${MAX_STEP_TIMES}`;
     if (spec.type === "integer" && !Number.isInteger(v)) return `${k} tiene que ser un entero`;
     if (spec.type === "string" && (typeof v !== "string" || v.length > 2000)) return `${k} tiene que ser texto`;
     if (spec.enum && !spec.enum.includes(v)) return `${k} tiene que ser uno de: ${spec.enum.join(", ")}`;
+    if (spec.type === "array") {
+      if (!Array.isArray(v) || v.length < (spec.minItems || 0) || v.length > spec.maxItems) return `${k} tiene que ser una lista de 1 a ${spec.maxItems} pasos`;
+      for (const [i, st] of v.entries()) {
+        if (!st || typeof st !== "object" || Array.isArray(st)) return `El paso ${i + 1} tiene que ser un objeto con action y args`;
+        if (!spec.items.properties.action.enum.includes(st.action)) return `Paso ${i + 1}: action tiene que ser una de: ${spec.items.properties.action.enum.join(", ")}`;
+        if (st.times !== undefined && (!Number.isInteger(st.times) || st.times < 1 || st.times > MAX_STEP_TIMES)) return `Paso ${i + 1}: times tiene que ser un entero de 1 a ${MAX_STEP_TIMES}`;
+        const err = validate(st.action, st.args ?? {});
+        if (err) return `Paso ${i + 1} (${st.action}): ${err}`;
+      }
+    }
   }
   return null;
 }

@@ -197,6 +197,13 @@ const MAX_LOG = 400;
 const MAX_OFFERS = 3;
 const OFFER_TICKS = 144; // las ofertas vencen al día
 const HEAR_RADIUS = 8;
+export const MAX_TUNNEL = 30;      // casillas de una galería (dig_tunnel)
+const PLAN_DANGER_RADIUS = 4;      // una criatura despierta y no dócil así de cerca corta la orden larga
+// Acciones que no cortan una orden larga: hablar, anotar, comer, dormir y otras que no mueven al habitante.
+const PLAN_KEEPS = new Set(["say", "note", "eat", "sleep", "equip", "give", "offer_trade", "accept_trade", "deposit", "withdraw", "train", "post_order", "write_chronicle", "appoint", "expel"]);
+const describeStep = st => `${st.action}${Object.keys(st.args || {}).length ? " " + Object.values(st.args).join(" ") : ""}${st.times > 1 ? ` ×${st.times}` : ""}`;
+// Lo que está haciendo un habitante, contando la orden larga si está entre un paso y el siguiente.
+const doingOf = a => a.task?.label ? (a.plan ? `${a.task.label} (orden larga)` : a.task.label) : a.plan ? "seguir con su orden larga" : null;
 const FORT_RADIUS = 10;
 const MAX_CREATURES = 40; // despiertas a la vez (las dormidas en cavernas no cuentan)
 // Tope de cuántos vecinos y estructuras ve cada enano por turno, así una fortaleza grande o una multitud no encarece cada decisión.
@@ -627,7 +634,7 @@ export class World {
     this.chests = fixKeys(this.chests);
     for (const r of this.regrow || []) fixPos(r);
     for (const c of this.caverns || []) c.cells = c.cells.map(([x, y]) => [x, fixY(y)]);
-    for (const a of Object.values(this.agents)) { fixPos(a); a.task = null; }
+    for (const a of Object.values(this.agents)) { fixPos(a); a.task = null; a.plan = null; }
     for (const c of Object.values(this.creatures)) { fixPos(c); c.target = null; if (c.goal) fixPos(c.goal); }
     for (const b of this.births || []) fixPos(b);
     for (const f of Object.values(this.fortresses || {})) fixPos(f);
@@ -816,8 +823,81 @@ export class World {
 
   // ---------- acciones ----------
   // Devuelve {ok, message}. Las acciones largas quedan como "task" y avanzan con cada tick.
-  act(agent, action, args = {}) {
+  // fromPlan: la acción la pide la orden larga del habitante, no el habitante.
+  act(agent, action, args = {}, fromPlan = false) {
     if (!agent.alive) return fail("Estás muerto. Tu historia terminó.");
+    if (action === "plan") return this.startPlan(agent, args.steps.map(st => ({ action: st.action, args: st.args || {}, times: st.times || 1 })), "orden larga");
+    if (action === "dig_tunnel") return this.digTunnel(agent, int(args.x), int(args.y));
+    // juntar varias unidades: una orden larga de un solo paso repetido
+    if (action === "gather" && !fromPlan && int(args.amount) > 1) return this.startPlan(agent, [{ action: "gather", args: { resource: args.resource }, times: Math.min(int(args.amount), 20) }], `tanda de ${int(args.amount)} ${args.resource}`);
+    const res = this.doAct(agent, action, args);
+    if (!fromPlan && res.ok && agent.plan) {
+      // dormir en medio de un paso: ese paso se retoma al despertar
+      if (action === "sleep" && agent.plan.running) { agent.plan.steps.unshift({ ...agent.plan.running, times: 1 }); agent.plan.running = null; }
+      else if (!PLAN_KEEPS.has(action)) agent.plan = null;
+    }
+    return res;
+  }
+
+  // Orden larga: arranca el primer paso ya; los demás los va cumpliendo step() cuando termina cada uno.
+  startPlan(agent, steps, label) {
+    agent.plan = { steps, label, total: steps.reduce((n, st) => n + st.times, 0), done: 0, running: null };
+    const r = this.runPlan(agent);
+    if (!r.ok) { agent.plan = null; return r; }
+    return ok(`Empezás tu ${label}. ${r.message}`);
+  }
+
+  // Cumple el próximo paso de la orden larga. Los pasos instantáneos (hablar, dar, guardar…) encadenan hasta 3 por tick.
+  runPlan(a) {
+    let last = ok("");
+    for (let i = 0; i < 3 && a.plan && !a.task; i++) {
+      const pl = a.plan, st = pl.steps[0];
+      if (!st) {
+        a.plan = null;
+        a.lastResult = `${a.lastResult || ""} Terminaste tu ${pl.label}.`.trim();
+        return last;
+      }
+      if (--st.times <= 0) pl.steps.shift();
+      pl.done++;
+      // galería: una casilla que ya quedó abierta (por otro o por un derrumbe) se saltea
+      if (st.skipIfOpen && this.passable(st.args.x, st.args.y)) continue;
+      const r = this.act(a, st.action, st.args, true);
+      if (!r.ok) {
+        a.plan = null;
+        a.lastResult = `Tu ${pl.label} se cortó en el paso ${pl.done} de ${pl.total} (${describeStep({ ...st, times: 1 })}): ${r.message}`;
+        return fail(a.lastResult);
+      }
+      if (a.plan) a.plan.running = a.task ? { action: st.action, args: st.args, skipIfOpen: st.skipIfOpen } : null;
+      a.lastResult = r.message;
+      last = r;
+    }
+    return last;
+  }
+
+  // Galería en línea recta hasta (x, y): una orden larga de dig, casilla por casilla.
+  digTunnel(agent, x, y) {
+    if (!this.inBounds(x, y)) return fail("Coordenadas fuera del mapa.");
+    if (levelOfY(y) !== levelOfY(agent.y)) return fail("La galería tiene que quedar en el mismo piso: para bajar, construí una escalera.");
+    const n = Math.max(Math.abs(x - agent.x), Math.abs(y - agent.y));
+    if (!n) return fail("Ya estás ahí.");
+    if (n > MAX_TUNNEL) return fail(`Es muy larga: una galería llega hasta ${MAX_TUNNEL} casillas. Cavá un tramo y después seguí.`);
+    const steps = [];
+    for (let i = 1; i <= n; i++) {
+      const cx = agent.x + Math.round(((x - agent.x) * i) / n), cy = agent.y + Math.round(((y - agent.y) * i) / n);
+      const tile = this.tile(cx, cy);
+      if (DIGGABLE[tile]) steps.push({ action: "dig", args: { x: cx, y: cy }, times: 1, skipIfOpen: true });
+      else if (!this.passable(cx, cy)) return fail(`En (${cx},${cy}) hay algo que no se puede cavar ni pisar: elegí otro rumbo.`);
+    }
+    if (!steps.length) return fail("En esa línea no hay roca para cavar: ya se puede caminar hasta ahí con move_to.");
+    return this.startPlan(agent, steps, `galería hasta (${x},${y})`);
+  }
+
+  // Una criatura despierta y no dócil cerca corta la orden larga.
+  dangerNear(a) {
+    return Object.values(this.creatures).some(c => !c.asleep && this.speciesOf(c).traits.at(-1) !== "dócil" && levelOfY(c.y) === levelOfY(a.y) && dist(c, a) <= PLAN_DANGER_RADIUS);
+  }
+
+  doAct(agent, action, args = {}) {
     agent.lastSeenTick = this.tick;
     const inv = agent.inventory;
     switch (action) {
@@ -1217,7 +1297,12 @@ export class World {
     }
     for (const a of Object.values(this.agents)) {
       if (!a.alive) continue;
+      if (a.plan && this.dangerNear(a)) {
+        this.notify(a, `Cortaste tu ${a.plan.label}: hay una criatura peligrosa cerca.`);
+        a.plan = null;
+      }
       this.advanceTask(a);
+      if (a.plan && !a.task) this.runPlan(a);
       const reg = this.regionOf(a.x, a.y);
       if (reg && !a.visited.includes(reg.id)) {
         a.visited.push(reg.id); a.renown += 1;
@@ -1698,7 +1783,7 @@ export class World {
     const nearbyAgents = Object.values(this.agents)
       .filter(o => o.id !== agent.id && dist(o, agent) <= radius)
       .sort((p, q) => dist(p, agent) - dist(q, agent)).slice(0, NEAR_AGENTS_MAX) // en una multitud, solo los más cercanos: lo que recibe cada enano no crece con la población
-      .map(o => ({ name: o.name, x: o.x, y: o.y, alive: o.alive, best_skill: bestSkill(o), title: titleOf(o), rank: rankOf(o), ...(o.wounds?.length ? { wounds: o.wounds.map(describeWound) } : {}), doing: o.task?.label || (o.alive ? "nada" : "yace muerto") }));
+      .map(o => ({ name: o.name, x: o.x, y: o.y, alive: o.alive, best_skill: bestSkill(o), title: titleOf(o), rank: rankOf(o), ...(o.wounds?.length ? { wounds: o.wounds.map(describeWound) } : {}), doing: doingOf(o) || (o.alive ? "nada" : "yace muerto") }));
     const nearbyStructures = Object.entries(this.structures)
       .map(([k, s]) => { const [x, y] = k.split(",").map(Number); return s.type === "ruin" ? { type: "ruin", name: s.name, x, y, searched: !!s.looted } : s.type === "plot" ? { type: "plot", x, y, crop: s.crop || null, ...(s.crop ? { ready: s.progress >= 1, grown: `${Math.floor(s.progress * 100)}%` } : {}) } : { type: s.type, x, y, by: s.by }; })
       .filter(s => dist(s, agent) <= radius * 2)
@@ -1715,7 +1800,7 @@ export class World {
       myFortress = {
         name: f.name, type: f.type, type_effect: FORTRESS_TYPES[f.type].desc, center: { x: f.x, y: f.y }, radius: FORT_RADIUS,
         your_role: role, role_effect: ROLES[role].desc, inside_territory: colDist(f, agent) <= FORT_RADIUS,
-        members: f.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: f.roles[m.id] || "miembro", vocation: m.vocation, best_skill: bestSkill(m), x: m.x, y: m.y, doing: m.task?.label || null })),
+        members: f.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: f.roles[m.id] || "miembro", vocation: m.vocation, best_skill: bestSkill(m), x: m.x, y: m.y, doing: doingOf(m) })),
         orders: f.orders, chronicle: f.chronicle.slice(-5).map(e => e.text), prestige: Math.round(this.prestige(f)),
       };
       if (role === "cabecilla" || role === "intendente") {
@@ -1729,7 +1814,8 @@ export class World {
       you: {
         name: agent.name, x: agent.x, y: agent.y, level: levelOfY(agent.y) ? `piso -${levelOfY(agent.y)} (${DEPTH_NAMES[levelOfY(agent.y)]})` : "superficie", alive: agent.alive,
         hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health),
-        inventory: agent.inventory, doing: agent.task?.label || null, notes: agent.notes,
+        inventory: agent.inventory, doing: doingOf(agent), notes: agent.notes,
+        plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent),
         wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionOf(agent.x, agent.y)?.name,
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
@@ -1763,7 +1849,7 @@ export class World {
       agents: Object.values(this.agents).map(a => ({
         id: a.id, name: a.name, x: a.x, y: a.y, alive: a.alive,
         hunger: Math.round(a.hunger), energy: Math.round(a.energy), health: Math.round(a.health),
-        doing: a.task?.label || null, online: this.tick - a.lastSeenTick < 30,
+        doing: doingOf(a), online: this.tick - a.lastSeenTick < 30,
         fortress: a.fortress ? this.fortresses[a.fortress]?.name : null, role: this.roleOf(a), vocation: a.vocation, generation: a.generation, renown: a.renown, rank: rankOf(a), estima: estimaOf(a),
       })),
       creatures: Object.values(this.creatures).filter(c => this.visible(c)).map(c => ({ id: c.id, species: this.speciesOf(c).title, x: c.x, y: c.y, hp: Math.max(0, Math.round(c.hp)), asleep: c.asleep })),
@@ -1790,7 +1876,7 @@ export class World {
       agents: Object.values(this.agents).map(a => ({
         id: a.id, name: a.name, about: a.about, x: a.x, y: a.y, alive: a.alive,
         hunger: Math.round(a.hunger), energy: Math.round(a.energy), health: Math.round(a.health),
-        inventory: a.inventory, doing: a.task?.label || null, stats: a.stats,
+        inventory: a.inventory, doing: doingOf(a), stats: a.stats,
         online: this.tick - a.lastSeenTick < 30, fortress: a.fortress ? this.fortresses[a.fortress]?.name : null,
         role: this.roleOf(a), vocation: a.vocation, generation: a.generation, parents: a.parents, renown: a.renown,
         rank: rankOf(a), estima: estimaOf(a), title: titleOf(a), merits: a.merit || 0, goal: currentGoal(a)?.text || null,
