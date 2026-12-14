@@ -128,7 +128,8 @@ function compact(o) {
 async function api(p, body, token) {
   const r = await fetch(BASE + p, {
     method: body ? "POST" : "GET",
-    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    // COLONY_KEY (secreto de Fly, el mismo que en el mundo): al entrar, el mundo le guarda lugar y nombre a la colonia.
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(p === "/api/join" && process.env.COLONY_KEY ? { "x-colony-key": process.env.COLONY_KEY } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   return r.json().catch(() => ({ error: `HTTP ${r.status}` }));

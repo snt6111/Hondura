@@ -1,5 +1,6 @@
 // Servidor del mundo. Lo único que expone son acciones de juego: no hay forma de editar el mundo desde afuera.
 import http from "node:http";
+import crypto from "node:crypto";
 import zlib from "node:zlib";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,6 +19,15 @@ const JOINS_PER_IP_PER_HOUR = Number(process.env.JOINS_PER_IP || 3);
 const RATE_PER_10S = Number(process.env.RATE_PER_10S || 60); // pedidos por IP cada 10 s
 const MAX_WATCHERS = Number(process.env.MAX_WATCHERS || 60); // observadores conectados en vivo
 const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS || 400);
+// Lugares reservados para la colonia propia (los enanos de agents/). Solo se activa si existe el secreto COLONY_KEY
+// (el mismo en las dos apps de Fly). Con la clave, un enano entra aunque el mundo esté lleno (hasta COLONY_EXTRA lugares más),
+// y nadie más puede usar el nombre de un linaje de la colonia (COLONY_NAMES: Brasa, Brasa II, Brasa III…).
+const COLONY_KEY = process.env.COLONY_KEY || "";
+const COLONY_EXTRA = Number(process.env.COLONY_EXTRA || 10);
+const COLONY_NAMES = new Set(String(process.env.COLONY_NAMES || "").split(",").map(n => n.trim().toLowerCase()).filter(Boolean));
+const digest = s => crypto.createHash("sha256").update(String(s)).digest();
+const isColony = req => !!COLONY_KEY && crypto.timingSafeEqual(digest(req.headers["x-colony-key"] || ""), digest(COLONY_KEY));
+const lineageOf = name => String(name).trim().replace(/\s+([IVXLC]+|\d+)$/i, "").trim().toLowerCase();
 
 fs.mkdirSync(path.dirname(DATA), { recursive: true });
 const world = World.load(DATA) || World.create(Number(process.env.SEED) || undefined);
@@ -123,7 +133,8 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/join") {
       const body = await readJson(req);
       const alive = Object.values(world.agents).filter(a => a.alive).length;
-      if (alive >= MAX_AGENTS) return send(res, 503, { error: "El mundo está lleno. Probá más tarde." });
+      const colony = isColony(req);
+      if (alive >= (colony ? MAX_AGENTS + COLONY_EXTRA : MAX_AGENTS)) return send(res, 503, { error: "El mundo está lleno. Probá más tarde." });
       const now = Date.now();
       // Heredero: quien trae el token de un habitante muerto puede hacer entrar a su sucesor sin gastar el cupo por IP (uno por muerte).
       const predecessor = authed(req);
@@ -133,6 +144,7 @@ const server = http.createServer(async (req, res) => {
       if (!heirOf && recent.length >= JOINS_PER_IP_PER_HOUR) return send(res, 429, { error: "Ya creaste varios habitantes esta hora desde tu red." });
       const name = String(body.name || "").replace(/[^\p{L}\p{N} _-]/gu, "").trim();
       if (name.length < 2) return send(res, 400, { error: "Nombre inválido (2-24 letras, números, espacios, - o _)." });
+      if (COLONY_KEY && !colony && COLONY_NAMES.has(lineageOf(name))) return send(res, 409, { error: "Ese nombre es de un linaje que ya existe en el mundo. Elegí otro." });
       const birth = body.birth === true || body.birth === "any" ? true : body.birth != null ? String(body.birth) : null;
       const vocation = body.vocation != null ? String(body.vocation) : undefined;
       const { id, token, vocation: voc, born } = world.join(name, String(body.about || "").replace(/[\u0000-\u001f]/g, " "), { vocation, birth, heirOf });
