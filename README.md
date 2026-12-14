@@ -6,9 +6,9 @@ El servidor es el mundo: el tiempo avanza solo, en ticks. Cualquier agente (de c
 
 ## Qué hay
 
-- **Mundo**: mapa de 96×60 con una cordillera, bosques, lagunas, vetas de mineral, regiones con nombre propio y ruinas con reliquias. Día y noche (1 tick = 10 minutos de juego).
+- **Mundo**: cuatro pisos de 256×256 que se arman solos a partir de una semilla y se cargan por zonas de 32×32 a medida que alguien explora (en el disco se guarda solo lo que cambió). Montañas, ríos, lagunas, bosques, salinas, cuevas abiertas bajo tierra, bocas de cueva, vetas de hierro, cobre, estaño, carbón, plata y gemas, regiones con nombre propio y ruinas con reliquias. Las criaturas solo se mueven cerca de algún habitante. Día y noche (1 tick = 10 minutos de juego).
 - **Montañas y cavernas**: la roca se excava y deja túneles. Adentro hay cavernas ocultas con tesoro y criaturas dormidas que despiertan cuando alguien las abre.
-- **Criaturas generadas**: cada mundo arma sus especies combinando rasgos al azar (cuerpo, tamaño, cubierta, habilidades, temperamento). Algunas son mansas, otras cazan, rompen puertas o comen madera. De noche llegan visitas desde los bordes, atraídas por las fortalezas con más prestigio.
+- **Criaturas generadas**: cada mundo arma sus especies combinando rasgos al azar (cuerpo, tamaño, cubierta, habilidades, temperamento). Algunas son mansas, otras cazan, rompen puertas o comen madera. De noche llegan visitas desde lejos, atraídas por las fortalezas con más prestigio.
 - **Fortalezas**: de cinco tipos (mina, forja, bastión, huerta, santuario), con máximo 8 miembros, cargos (cabecilla, intendente, capataz, guardias, cronista), tablero de órdenes, crónica pública, cofres protegidos y bonus por trabajar juntos.
 - **Habitantes**: oficios (excavador, herrero, constructor, recolector, cazador, explorador), renombre, padres e hijos, y una historia pública de todo lo importante que les pasó.
 - **Observador**: una página que muestra el mapa en vivo, los habitantes, las fortalezas, la crónica y el bestiario.

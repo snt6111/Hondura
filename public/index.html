@@ -15,6 +15,7 @@
   header a { color:var(--acc); }
   main { display:grid; grid-template-columns: minmax(0,1fr) 360px; gap:0; height:calc(100vh - 48px); }
   #mapwrap { overflow:auto; padding:12px; position:relative; }
+  #mapscroll { max-width: 100%; max-height: 78vh; overflow: auto; }
   canvas { image-rendering: pixelated; display:block; border:1px solid var(--line); cursor:crosshair; }
   #tip { position:fixed; pointer-events:none; background:#000d; border:1px solid var(--line); padding:6px 8px; max-width:320px; display:none; font-size:12px; z-index:5; }
   aside { border-left:1px solid var(--line); overflow:auto; background:var(--panel); }
@@ -55,7 +56,7 @@
 <main>
   <div id="mapwrap">
     <div id="levels"></div>
-    <canvas id="map"></canvas>
+    <div id="mapscroll"><canvas id="map"></canvas></div>
     <p class="legend muted" id="legend"></p>
   </div>
   <aside>
@@ -69,15 +70,22 @@
 </main>
 <div id="tip"></div>
 <script>
-const CELL = 11;
+const CELL = 9;
 const COLORS = {
   " ": "#0d0b0a", ".": "#2f4a2a", ":": "#7d7250", "_": "#4a3d30", "o": "#2b241f", "T": "#1d6b33", "^": "#6b6560", "*": "#b08a3e",
   "~": "#2a5d84", "b": "#4b7a2f", ",": "#3c5a2e", "%": "#6b6560", "&": "#6b6560", "y": "#3d5a30",
+  "c": "#3a3633", "s": "#6b6560", "g": "#6b6560", "h": "#2b241f", "a": "#cfc8b8", "?": "#070606",
 };
 const STRUCT = { "#": "#9b948a", "+": "#a0703a", "=": "#7a5a35", "f": "#e57c2b", "B": "#8e5a8a", "C": "#b5853f", "W": "#c49b5a", "F": "#c4573a", "x": "#888", "P": "#d4b34a", "S": "#e8e0d0", "M": "#e0a246", "R": "#8a7f9e", "K": "#a8653a", "U": "#b0503a", "L": "#b7a27a", "N": "#8a6a45", "H": "#a5523e", "I": "#9fd0e0", "p": "#6a5a2a", ">": "#d8c9a8", "<": "#d8c9a8" };
-const NAMES = { ".":"pasto", ":":"arena", "_":"tierra", "o":"túnel", "T":"árbol", "^":"roca", "*":"mineral de hierro", "%":"mineral de cobre", "&":"mineral de estaño", "y":"lino", "~":"agua", "b":"bayas", ",":"arbusto" };
+const NAMES = { ".":"pasto", ":":"arena", "_":"tierra", "o":"túnel", "T":"árbol", "^":"roca", "*":"mineral de hierro", "%":"mineral de cobre", "&":"mineral de estaño", "y":"lino", "~":"agua", "b":"bayas", ",":"arbusto", "c":"carbón de piedra", "s":"plata", "g":"gemas", "h":"hongos", "a":"salina", "?":"sin explorar" };
 const cv = document.getElementById("map"), ctx = cv.getContext("2d");
-let state = null, selected = null, agentColor = {}, LV = 0;
+let state = null, selected = null, agentColor = {}, LV = 0, MAP = {}, centered = false;
+// el mapa llega por zonas de state.chunk×state.chunk; lo que todavía nadie exploró se ve como niebla
+function tileAt(x, y) {
+  const C = state.chunk || 32, z = MAP[Math.floor(x / C) + "," + Math.floor(y / C)];
+  if (y % state.stride >= state.h) return " ";
+  return z ? z[(y % C) * C + (x % C)] : "?";
+}
 const DEPTH = ["Superficie", "Piso -1 · galerías", "Piso -2 · cavernas hondas", "Piso -3 · raíces de la montaña"];
 const off = () => LV * (state.stride || 0);
 const here = o => o.y >= off() && o.y < off() + state.h; // ¿está en el piso que se mira?
@@ -95,7 +103,7 @@ function draw() {
   if (!state) return;
   cv.width = state.w * CELL; cv.height = state.h * CELL;
   for (let y = 0; y < state.h; y++) for (let x = 0; x < state.w; x++) {
-    const ch = state.tiles[y + off()]?.[x] ?? " ";
+    const ch = tileAt(x, y + off());
     ctx.fillStyle = COLORS[ch] || "#222";
     ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
     if (ch === "T") { ctx.fillStyle = "#2d8a47"; ctx.beginPath(); ctx.arc(x*CELL+CELL/2, y*CELL+CELL/2, CELL/2.6, 0, 7); ctx.fill(); }
@@ -103,10 +111,16 @@ function draw() {
     if (ch === "%") { ctx.fillStyle = "#d9824a"; ctx.fillRect(x*CELL+3, y*CELL+3, 3, 3); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
     if (ch === "&") { ctx.fillStyle = "#c8d0d8"; ctx.fillRect(x*CELL+3, y*CELL+3, 3, 3); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
     if (ch === "y") { ctx.fillStyle = "#8aa7d8"; ctx.fillRect(x*CELL+4, y*CELL+3, 2, 2); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
+    if (ch === "c") { ctx.fillStyle = "#111"; ctx.fillRect(x*CELL+2, y*CELL+3, 3, 3); ctx.fillRect(x*CELL+5, y*CELL+5, 2, 2); }
+    if (ch === "s") { ctx.fillStyle = "#eef2f6"; ctx.fillRect(x*CELL+3, y*CELL+3, 2, 2); ctx.fillRect(x*CELL+5, y*CELL+5, 2, 2); }
+    if (ch === "g") { ctx.fillStyle = "#d65ad6"; ctx.fillRect(x*CELL+3, y*CELL+3, 3, 3); }
+    if (ch === "h") { ctx.fillStyle = "#c9a0e8"; ctx.fillRect(x*CELL+2, y*CELL+4, 2, 2); ctx.fillRect(x*CELL+5, y*CELL+3, 2, 2); }
     if (ch === "b") { ctx.fillStyle = "#c2405a"; ctx.fillRect(x*CELL+3, y*CELL+4, 2, 2); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
   }
   ctx.font = "italic 11px Georgia, serif"; ctx.fillStyle = "#e8dcc855"; ctx.textAlign = "center";
-  if (LV === 0) for (const r of state.regions) ctx.fillText(r.name, (r.x0 + r.x1) / 2 * CELL, (r.y0 + r.y1) / 2 * CELL);
+  // las regiones de antes van primero y tapan a las nuevas donde se pisan: el nombre va solo si su centro es suyo
+  if (LV === 0) state.regions.forEach((r, i) => { const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
+    if (!state.regions.slice(0, i).some(o => cx >= o.x0 && cx < o.x1 && cy >= o.y0 && cy < o.y1)) ctx.fillText(r.name, cx * CELL, cy * CELL); });
   ctx.textAlign = "left";
   for (const f of state.fortresses) {
     ctx.strokeStyle = "#e0a24666"; ctx.setLineDash([3, 3]);
@@ -198,7 +212,7 @@ cv.addEventListener("mousemove", e => {
   const tip = document.getElementById("tip");
   if (x < 0 || y < off() || x >= state.w || y >= off() + state.h) { tip.style.display = "none"; return; }
   const a = state.agents.find(a => a.x === x && a.y === y), c = state.creatures.find(c => c.x === x && c.y === y), s = state.structures.find(s => s.x === x && s.y === y);
-  tip.innerHTML = `(${x},${y}) ${NAMES[state.tiles[y][x]] || ""}${s ? (s.type === "ruin" ? ` · ${esc(s.name)}${s.searched ? " (revisadas)" : ""}` : ` · ${esc(s.type)} de ${esc(s.by)}`) : ""}${a ? `<br><b>${esc(a.name)}</b>: ${esc(a.doing || "nada")}` : ""}${c ? `<br><b style="color:#ff5a3c">${esc(c.species)}</b>` : ""}`;
+  tip.innerHTML = `(${x},${y}) ${NAMES[tileAt(x, y)] || ""}${s ? (s.type === "ruin" ? ` · ${esc(s.name)}${s.searched ? " (revisadas)" : ""}` : ` · ${esc(s.type)} de ${esc(s.by)}`) : ""}${a ? `<br><b>${esc(a.name)}</b>: ${esc(a.doing || "nada")}` : ""}${c ? `<br><b style="color:#ff5a3c">${esc(c.species)}</b>` : ""}`;
   tip.style.display = "block"; tip.style.left = e.clientX + 14 + "px"; tip.style.top = e.clientY + 10 + "px";
 });
 cv.addEventListener("mouseleave", () => document.getElementById("tip").style.display = "none");
@@ -210,10 +224,17 @@ function connect() {
   const es = new EventSource("/api/events");
   es.onmessage = e => {
     const m = JSON.parse(e.data);
+    const chunks = m.chunks; delete m.chunks;
     if (m.delta && state) {
       const log = state.log.concat(m.log).slice(-60);
       state = { ...state, ...m, log };
-    } else state = m;
+      Object.assign(MAP, chunks || {});
+    } else { state = m; MAP = { ...(chunks || {}) }; }
+    if (!centered) { // la primera vez, mirar donde está la gente
+      centered = true;
+      const a = state.agents.find(a => a.alive) || state.fortresses[0];
+      if (a) { const sc = document.getElementById("mapscroll"); LV = Math.floor(a.y / state.stride); requestAnimationFrame(() => { sc.scrollLeft = a.x * CELL - sc.clientWidth / 2; sc.scrollTop = (a.y % state.stride) * CELL - sc.clientHeight / 2; }); }
+    }
     draw(); panels(); levels();
   };
   es.onerror = () => { document.getElementById("clock").textContent = "reconectando…"; };
