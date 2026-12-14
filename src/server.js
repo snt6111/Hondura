@@ -3,7 +3,7 @@ import http from "node:http";
 import zlib from "node:zlib";
 import fs from "node:fs";
 import path from "node:path";
-import crypto from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { World } from "./world.js";
 import { validate, rules } from "./actions.js";
@@ -30,7 +30,7 @@ function narratorAuthed(req) {
   const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || "");
   if (!world.narratorOn || !m) return false;
   const a = Buffer.from(m[1]), b = Buffer.from(NARRATOR_TOKEN);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 console.log(`Mundo cargado: ${world.clock()}, ${Object.keys(world.agents).length} habitantes, semilla ${world.seed}`);
 
