@@ -136,13 +136,12 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   if (threat) {
     const weak = you.health < cfg.fleeHealth || (!armed(you.inventory, ctx.weapons) && (threat.danger || 0) >= cfg.fleeDanger);
     // huir no sirve si la criatura lo sigue lastimando: con 15 de salud menos desde que empezó a huir, que decida el modelo
-    if (s.fleeHealth0 == null) s.fleeHealth0 = you.health;
-    const fleeingFails = (s.fleeFails || 0) >= 2 || you.health <= s.fleeHealth0 - 15;
+    const fleeingFails = (s.fleeFails || 0) >= 2 || (s.fleeHealth0 != null && you.health <= s.fleeHealth0 - 15);
     if ((weak || !ctx.canUrge) && (!fleeingFails || !ctx.canUrge)) {
       // ya está huyendo hace poco: dejarlo caminar en vez de recalcular cada vuelta
       if (!idle && now - s.fleeAt < 20_000) return null;
       const to = fleeTarget(o, threat, s.fleeBad || []);
-      if (to) { s.fleeAt = now; return { act: "move_to", args: to, why: `huir de ${threat.species || "una criatura"}` }; }
+      if (to) { s.fleeAt = now; if (s.fleeHealth0 == null) s.fleeHealth0 = you.health; return { act: "move_to", args: to, why: `huir de ${threat.species || "una criatura"}` }; }
     }
     // Ya le preguntó al modelo por esta misma criatura hace poco y no lo lastimó desde entonces: sigue con lo que eligió.
     const a = s.asked;
