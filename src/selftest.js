@@ -60,6 +60,7 @@ place(C, rx + 1, ry);
 r = w.act(C, "search", {}); assert.ok(r.ok, r.message);
 run(10);
 assert.equal(C.stats.relics, 1, C.lastResult);
+assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas cuentan su historia");
 
 // habilidades: se ganan con la práctica, se enseñan, se heredan y se oxidan
 {
@@ -726,6 +727,61 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   w.step(); assert.ok(!Hh.alive && Hh.history.some(h => /peste/.test(h.text)), "se puede morir de peste");
   Z.buried = Hh.buried = { x: 0, y: 0 };
   delete G.sick; w.tick = tick0;
+}
+
+// narrador de eventos, pedidos del cabecilla e historia previa del mundo
+{
+  const { pickEvent, ruinLore } = await import("./director.js");
+  const ev = w.prehistory.events;
+  assert.ok(ev.length >= 8 && ev.at(-1).year <= 0, "hay historia previa");
+  assert.ok(ev.every((e, i) => !i || ev[i - 1].year <= e.year), "en orden");
+  assert.deepEqual(ruinLore("Ruinas de X", w.prehistory), ruinLore("Ruinas de X", w.prehistory), "lo que cuentan unas ruinas no cambia");
+  assert.ok(w.snapshot().history.length === ev.length);
+  assert.equal(pickEvent(1, () => 0.5), ["ola_de_frio", "plaga", "manada"][1], "si va bien, algo duro");
+  assert.ok(["juglar", "buena_racha", "caravana_extra"].includes(pickEvent(0, () => 0.5)), "si va mal, algo calmo");
+  // ola de frío: afuera, en el territorio, hace 12 grados menos
+  const t0 = w.tempAt(f.x, f.y % STRIDE);
+  assert.equal(w.runEvent(f, "ola_de_frio"), "ola_de_frio");
+  assert.ok(w.tempAt(f.x, f.y % STRIDE) < t0, "ola de frío");
+  f.coldSnapUntil = 0;
+  // plaga y buena racha sobre las parcelas del territorio
+  let pk = null;
+  for (let d = 2; !pk && d < 6; d++) { const k = w.key(f.x + d, f.y % STRIDE); if (!w.structures[k]) pk = k; }
+  w.structures[pk] = { type: "plot", by: "t", hp: 5, crop: "tuber", progress: 0.8 };
+  w.runEvent(f, "plaga"); assert.equal(w.structures[pk].progress, 0.4, "la plaga se come la mitad");
+  w.runEvent(f, "buena_racha"); assert.ok(Math.abs(w.structures[pk].progress - 0.7) < 1e-9, "buena racha");
+  delete w.structures[pk];
+  const Pia = w.agents[w.join("Pia", "").id]; place(Pia, f.x, f.y % STRIDE); Pia.fortress = f.key; f.members.push(Pia.id); f.roles[Pia.id] = "cabecilla";
+  const members = f.members.map(id => w.agents[id]).filter(a => a?.alive);
+  assert.ok(members.length >= 1);
+  w.runEvent(f, "juglar"); assert.ok(members.every(a => a.feelings.some(x => x.t === "vino un juglar")), "el juglar alegra");
+  const cv0 = f.caravan; f.caravan = null;
+  w.runEvent(f, "caravana_extra"); assert.ok(f.caravan, "caravana de más"); f.caravan = cv0;
+  assert.ok(w.directorLog.length >= 5);
+  // pedido del cabecilla: aparece, se ve en la observación, se cumple con un cofre del territorio y da prestigio
+  const day = Math.floor(w.tick / 144);
+  f.request = null; f.nextRequest = day; f.honor = 0;
+  w.requestDay(f, () => 0);
+  assert.equal(f.request.item, "figurine");
+  assert.match(w.observe(members[0]).my_fortress.request, /figurine/);
+  const ck = w.key(f.x - 2, f.y % STRIDE), oldChest = w.chests[ck];
+  w.chests[ck] = { figurine: 1 };
+  w.requestDay(f);
+  assert.ok(!f.request && f.honor === 10 && !w.chests[ck].figurine, "pedido cumplido");
+  if (oldChest) w.chests[ck] = oldChest; else delete w.chests[ck];
+  // una obra que no se hace a tiempo baja el ánimo
+  f.request = { build: "table", base: w.countBuilt(f, "table"), due: w.tick - 1 };
+  w.requestDay(f);
+  assert.ok(!f.request && members.every(a => a.feelings.some(x => x.t === "no cumplimos el pedido del cabecilla")), "pedido vencido");
+  f.request = { build: "table", base: w.countBuilt(f, "table"), due: w.tick + 500 };
+  const tk = w.key(f.x + 1, f.y % STRIDE - 3), oldS = w.structures[tk];
+  w.structures[tk] = { type: "table", by: "t", hp: 15 };
+  w.requestDay(f); assert.ok(!f.request && f.honor === 20, "obra hecha");
+  if (oldS) w.structures[tk] = oldS; else delete w.structures[tk];
+  for (const a of members) a.feelings = a.feelings.filter(x => !/juglar|pedido/.test(x.t));
+  assert.ok(Pia.renown >= 4, "el cabecilla gana renombre");
+  f.members = f.members.filter(id => id !== Pia.id); delete f.roles[Pia.id]; Pia.fortress = null;
+  f.honor = 0; f.nextRequest = day + 1000;
 }
 
 // historia
