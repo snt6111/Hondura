@@ -12,6 +12,7 @@
 //                          Se reparte a lo largo del día y se guarda una reserva para urgencias (peligro, hambre sin comida).
 //   EAT_AT / SLEEP_AT      reflejos sin gastar llamadas: come solo con hambre >= EAT_AT (default 60) si tiene comida,
 //                          y duerme solo con energía <= SLEEP_AT (default 15) si no hay peligro cerca
+//   HABIT_RUNS             veces seguidas que una costumbre (un plan que ya salió bien) reemplaza una decisión por ritmo (default 2). Ver agents/costumbres.js
 //   NIGHT_SLEEP_AT         de noche, un enano sin nada que hacer se acuesta con energía <= esto (default 60). Ver agents/piloto.js
 //   REFLECT_EVERY          cada cuántas entradas nuevas del diario el enano reflexiona y actualiza sus lecciones (default 30, 0 = nunca)
 import Anthropic from "@anthropic-ai/sdk";
@@ -19,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
 import { pilot, newPilotState, rememberOrder, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
+import { Costumbres } from "./costumbres.js";
 
 const BASE = process.env.HONDURA_URL || "http://localhost:8080";
 const MODEL = process.env.HONDURA_MODEL || "claude-haiku-5-5";
@@ -30,6 +32,7 @@ const REFLECT_EVERY = Number(process.env.REFLECT_EVERY ?? 30);
 const EAT_AT = Number(process.env.EAT_AT || 60);
 const SLEEP_AT = Number(process.env.SLEEP_AT || 15);
 const PILOT = { ...PILOT_DEFAULTS, eatAt: EAT_AT, sleepAt: SLEEP_AT, nightSleepAt: Number(process.env.NIGHT_SLEEP_AT || PILOT_DEFAULTS.nightSleepAt) };
+const HABIT_RUNS = Number(process.env.HABIT_RUNS ?? 2); // veces seguidas que una costumbre reemplaza una decisión por ritmo (0 = nunca)
 const RESERVE = 0.15; // parte del tope diario que queda para urgencias
 const CHAT_PER_HOUR = Number(process.env.CHAT_PER_HOUR ?? 4); // respuestas rápidas por hora y por enano cuando alguien lo nombra
 // La red de seguridad del servidor (fallbacks) existe para Opus y Sonnet, no para Haiku.
@@ -65,7 +68,7 @@ function usageSummary(u) {
 // Lo que el piloto automático hizo sin llamar al modelo, por tipo (comer, dormir, huir, juntar comida, seguir orden).
 function countPilot(why) {
   rollDay();
-  const kind = /^huir/.test(why) ? "huir" : /^seguir/.test(why) ? "seguir orden" : /comida/.test(why) ? "juntar comida" : why === "hambre" ? "comer" : "dormir";
+  const kind = why === "costumbre" ? "costumbre" : /^huir/.test(why) ? "huir" : /^seguir/.test(why) ? "seguir orden" : /comida/.test(why) ? "juntar comida" : why === "hambre" ? "comer" : "dormir";
   usage.pilot ||= {};
   usage.pilot[kind] = (usage.pilot[kind] || 0) + 1;
   try { fs.writeFileSync(USAGE_FILE, JSON.stringify(usage)); } catch {}
@@ -252,6 +255,8 @@ ${guide}`;
   let newsPending = false;
   // Estado del piloto (su última orden y cuántas veces la repitió). Va en la memoria del enano: sobrevive a reinicios.
   const ps = (mem.data.pilot ||= newPilotState());
+  // Costumbres: los planes que le salieron bien, con su encargo y su condición (ver agents/costumbres.js).
+  const habits = new Costumbres(mem.data.habits ||= [], rules.recipes);
   const act = async (action, args) => {
     const r = await api("/api/act", { action, args }, token);
     if (r.observation?.heard?.length) heardLater.push(...r.observation.heard);
@@ -270,6 +275,12 @@ ${guide}`;
       if (mem.data.lessons.length) saber.inherit(d.name, mem.data.lessons);
       console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`);
       return mem.data.lessons;
+    }
+    // Terminó la orden que seguía: si salió bien queda como costumbre (o la refuerza); si salió mal, la cuenta en contra.
+    if (ps.pending && !o.you.doing) {
+      const how = habits.settle(ps.pending, o.last_result);
+      if (how) { console.log(`[${o.time.clock}] ${d.name} costumbre ${how}: ${ps.pending.sig} (${ps.pending.goal})`); ps.pending = null; mem.save(); }
+      else if (Date.now() - (ps.pending.at || 0) > 30 * 60_000) ps.pending = null; // nunca se supo cómo terminó
     }
     // Los avisos tranquilos (QUIET) no despiertan: se ven igual en la próxima decisión y no conviene gastar una llamada solo por eso.
     // Lo que dicen los demás sin nombrarte tampoco: si no, cada say despierta a todos y contestan con otro say.
@@ -292,6 +303,7 @@ ${guide}`;
       mem.decided(o.time.clock, p.act, p.args, { ok: !!r.ok, message: `(piloto: ${p.why}) ${r.message || r.error || ""}` });
       console.log(`[${o.time.clock}] ${d.name} (piloto: ${p.why}) ${p.act} ${JSON.stringify(p.args)} → ${r.message || r.error}`);
       countPilot(p.why);
+      if (r.ok && /^seguir/.test(p.why)) ps.pending = habits.started(o, p.act, p.args, { at: Date.now() });
       if (r.ok) { busy = true; continue; }
     }
     // por qué se llamaría al modelo (va al registro de gasto): peligro que se puede pelear, avisos, charla, hambre sin salida, salud, ritmo
@@ -305,8 +317,29 @@ ${guide}`;
     }
     if (urgent && Date.now() - last < MIN_GAP / 4) continue;
     if (!budgetOk(urgent)) { await sleep(60_000); continue; }
+    // Le toca decidir por ritmo y tiene una costumbre para este encargo y este piso: la repite sin llamar al modelo.
+    // Como mucho HABIT_RUNS veces seguidas; después vuelve a pensar, así no se queda en una rutina para siempre.
+    // (no en la primera decisión del día de juego: esa le pide al modelo el plan del día)
+    const gameDay = Number(/Día (\d+)/.exec(o.time.clock)?.[1] || 0);
+    if (reason === "ritmo" && !(gameDay && mem.data.planDay !== gameDay) && (ps.habitRuns || 0) < HABIT_RUNS) {
+      const h = habits.pick(o);
+      if (h) {
+        const r = await act(h.action, h.args);
+        mem.decided(o.time.clock, h.action, h.args, { ok: !!r.ok, message: `(costumbre, ${h.wins} veces bien) ${r.message || r.error || ""}` });
+        console.log(`[${o.time.clock}] ${d.name} (costumbre) ${h.action} ${JSON.stringify(h.args)} → ${r.message || r.error}`);
+        countPilot("costumbre");
+        if (r.ok) {
+          last = Date.now(); ps.habitRuns = (ps.habitRuns || 0) + 1;
+          ps.order = { action: h.action, args: h.args }; ps.ok = null; ps.repeats = 0;
+          ps.pending = habits.started(o, h.action, h.args, { at: last });
+          busy = true; continue;
+        }
+        habits.settle(habits.started(o, h.action, h.args), "No pudiste: la orden no arrancó.");
+      }
+    }
     newsPending = false;
     if (reason === "peligro") askedAbout(ps, p.about, o.you.health);
+    ps.habitRuns = 0;
     last = Date.now();
     if (reason === "charla") chatTimes.push(last);
     const told = toldMe.length ? `Te hablaron (contestá solo si hace falta, y con una acción si prometés algo):\n${toldMe.map(t => `- ${t}`).join("\n")}\n\n` : "";
@@ -340,7 +373,12 @@ ${guide}`;
       console.log(`[${o.time.clock}] ${d.name} ${b.name} ${JSON.stringify(b.input)} → ${r.message}`);
       if (b.name === "note" && newDay) { mem.data.planDay = day; mem.save(); }
       if (b.name !== "note") mem.decided(o.time.clock, b.name, b.input, { ok: !!r.ok, message: r.message || r.error || "" });
-      if (r.ok) rememberOrder(ps, b.name, b.input);
+      if (r.ok) {
+        rememberOrder(ps, b.name, b.input);
+        // una orden que se puede repetir queda a prueba: si sale bien, se vuelve costumbre
+        const pend = habits.started(o, b.name, b.input, { at: Date.now() });
+        if (pend) ps.pending = pend; else if (!ps.order) ps.pending = null;
+      }
     }
   }
 }

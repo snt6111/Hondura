@@ -1,8 +1,9 @@
 // Pruebas de lo que corre en la app de los enanos (agents/), sin red y sin llamar al modelo.
 // Las corre node src/selftest.js (la importa al principio), igual que en la publicación.
 import assert from "node:assert/strict";
-import { World, FOOD } from "../src/world.js";
+import { World, FOOD, RECIPES } from "../src/world.js";
 import { WEAPONS } from "../src/combat.js";
+import { Costumbres, needsOf } from "./costumbres.js";
 import { pilot, newPilotState, rememberOrder, askedAbout, repeatable, orderWorked, fleeTarget } from "./piloto.js";
 
 const w = World.create(321);
@@ -83,4 +84,37 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   delete w.agents[P.id];
 }
 
-console.log("Enanos: piloto bien ✔");
+// costumbres de los enanos (agents/costumbres.js): repetir sin modelo los planes que salieron bien
+{
+  const fake = (goal, level = "superficie", inv = {}) => ({ you: { goal: goal ? { text: goal } : null, level, inventory: inv } });
+  const plan = { steps: [{ action: "gather", args: { resource: "wood" }, times: 2 }, { action: "craft", args: { recipe: "plank" }, times: 2 }] };
+  assert.deepEqual(needsOf("plan", plan, RECIPES), {}, "la madera la junta el mismo plan");
+  assert.deepEqual(needsOf("craft", { recipe: "pickaxe" }, RECIPES), { wood: 2, stone: 2 }, "fabricar solo pide los insumos");
+  const list = [];
+  const hb = new Costumbres(list, RECIPES);
+  const o = fake("Juntá 10 plank");
+  assert.equal(hb.started(o, "build", { structure: "wall", x: 1, y: 1 }), null, "construir en un lugar no se vuelve costumbre");
+  let pend = hb.started(o, "plan", plan);
+  assert.equal(hb.settle(pend, "Tu orden larga se cortó en el paso 1 de 2 (gather wood): no hay wood cerca"), null, "lo que falla la primera vez no se guarda");
+  assert.equal(list.length, 0);
+  assert.equal(hb.settle(pend, "Fabricaste 2 plank. Terminaste tu orden larga."), "aprendida");
+  assert.equal(hb.settle(pend, "Juntaste 2 wood. Terminaste tu orden larga."), "reforzada");
+  assert.equal(hb.pick(o)?.sig, pend.sig, "mismo encargo y piso: la usa");
+  assert.equal(hb.pick(fake("Otro encargo")), null, "otro encargo: no");
+  assert.equal(hb.pick(fake("Juntá 10 plank", "piso -1 (galerías)")), null, "otro piso: no");
+  // condición: fabricar un pico necesita los materiales encima
+  pend = hb.started(o, "craft", { recipe: "pickaxe" });
+  hb.settle(pend, "Fabricaste 1 pickaxe."); hb.settle(pend, "Fabricaste 1 pickaxe."); hb.settle(pend, "Fabricaste 1 pickaxe.");
+  assert.equal(hb.pick(fake("Juntá 10 plank", "superficie", {}))?.action, "plan", "sin materiales, la otra");
+  assert.equal(hb.pick(fake("Juntá 10 plank", "superficie", { wood: 2, stone: 2 }))?.action, "craft", "con materiales, la que más veces salió bien");
+  // dos fallas seguidas la olvidan
+  assert.equal(hb.settle(pend, "No pudiste terminar: te falta stone."), "falló");
+  assert.equal(hb.settle(pend, "No pudiste terminar: te falta stone."), "olvidada");
+  assert.ok(!list.some(h => h.action === "craft"));
+  // tope de costumbres guardadas
+  for (let i = 0; i < 30; i++) hb.settle(hb.started(fake(`encargo ${i}`), "gather", { resource: "wood", amount: 2 }), "Juntaste 2 wood.");
+  assert.equal(list.length, 16);
+}
+
+
+console.log("Enanos: piloto y costumbres bien ✔");
