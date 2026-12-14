@@ -20,7 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
 import { Vinculos } from "./social.js";
-import { pilot, newPilotState, rememberOrder, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
+import { pilot, newPilotState, fleeFailed, rememberOrder, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
 import { Costumbres } from "./costumbres.js";
 
 const BASE = process.env.HONDURA_URL || "http://localhost:8080";
@@ -308,6 +308,7 @@ ${guide}`;
       console.log(`[${o.time.clock}] ${d.name} (piloto: ${p.why}) ${p.act} ${JSON.stringify(p.args)} → ${r.message || r.error}`);
       countPilot(p.why);
       if (r.ok && /^seguir/.test(p.why)) ps.pending = habits.started(o, p.act, p.args, { at: Date.now() });
+      if (p.act === "move_to" && /^huir/.test(p.why)) { if (r.ok) ps.fleeFails = 0; else fleeFailed(ps, p.args); }
       if (r.ok) { busy = true; continue; }
     }
     // por qué se llamaría al modelo (va al registro de gasto): peligro que se puede pelear, avisos, charla, hambre sin salida, salud, ritmo

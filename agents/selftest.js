@@ -9,7 +9,7 @@ import { Memoria, importantEntry } from "./memoria.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pilot, newPilotState, rememberOrder, askedAbout, repeatable, orderWorked, fleeTarget } from "./piloto.js";
+import { pilot, newPilotState, rememberOrder, askedAbout, repeatable, orderWorked, fleeTarget, fleeFailed } from "./piloto.js";
 
 const w = World.create(321);
 const place = (a, x, y) => { a.x = x; a.y = y; };
@@ -86,6 +86,15 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   P.lastResult = "No pudiste terminar: te falta stone."; rememberOrder(ps, "gather", { resource: "stone" });
   assert.equal(pilot(look(), ps, ctx()), null, "si falló, no la repite");
   assert.equal(fleeTarget({ you: { x: 0, y: 0 }, map: {} }, { x: 1, y: 0 }), null);
+  // huida sin camino: no repite la misma casilla, y con 2 fallas deja que decida el modelo
+  const fo = { you: { x: 1, y: 1, health: 30, inventory: {}, doing: null }, map: { top_left: { x: 0, y: 0 }, rows: ["...", "...", "..."] }, time: {} };
+  const fc = { x: 0, y: 0 };
+  const t1 = fleeTarget(fo, fc);
+  assert.ok(t1, "hay adónde huir");
+  const fs1 = newPilotState(); fleeFailed(fs1, t1);
+  assert.notDeepEqual(fleeTarget(fo, fc, fs1.fleeBad), t1, "no vuelve a la casilla sin camino");
+  fleeFailed(fs1, fleeTarget(fo, fc, fs1.fleeBad));
+  assert.equal(fs1.fleeFails, 2);
   delete w.agents[P.id];
 }
 
