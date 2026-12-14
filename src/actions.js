@@ -96,9 +96,10 @@ export function validate(action, args) {
 
 export function rules() {
   return {
-    actions: ACTIONS, resources: RESOURCES, recipes: RECIPES, food: FOOD, legend: LEGEND,
+    actions: ACTIONS, resources: RESOURCES, recipes: RECIPES, food: FOOD,
     structures: Object.fromEntries(Object.entries(STRUCTURES).filter(([, v]) => !v.natural)),
     vocations: VOCATIONS,
+    legend: LEGEND,
     farming: { crops: CROPS, seasons: SEASONS, days_per_season: 30 },
     wounds: { zones: Object.keys(ZONES), kinds: KINDS, scars: SCARS },
     combat: { weapons: WEAPONS, families: FAMILIES, shields: SHIELDS, armors: ARMORS, helmets: HELMETS },
