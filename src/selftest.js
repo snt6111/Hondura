@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { weaponOf, shieldOf, edge, weaponHint } from "./combat.js";
+import "./selftest-mercado.js"; // pruebas del mercado (libro de órdenes, impuestos y desgaste)
 
 const w = World.create(123);
 const A = w.agents[w.join("Ama", "", { vocation: "constructor" }).id];
