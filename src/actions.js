@@ -1,5 +1,5 @@
 // Catálogo público de acciones: lo usan el servidor (para validar) y cualquier agente (para armar sus herramientas).
-import { RESOURCES, RECIPES, STRUCTURES, FOOD, CROPS, SEASONS, VOCATIONS, FORTRESS_TYPES, ROLES, MAX_MEMBERS, WEAPONS, SHIELDS, ARMORS, HELMETS, FAMILIES, MAX_TUNNEL } from "./world.js";
+import { RESOURCES, RECIPES, STRUCTURES, FOOD, CROPS, SEASONS, VOCATIONS, FORTRESS_TYPES, ROLES, MAX_MEMBERS, WEAPONS, SHIELDS, ARMORS, HELMETS, FAMILIES, MAX_TUNNEL, LEGEND } from "./world.js";
 import { ZONES, KINDS, SCARS } from "./wounds.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from "./skills.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, CHAINS, trainCost, trainGain } from "./merits.js";
@@ -96,7 +96,7 @@ export function validate(action, args) {
 
 export function rules() {
   return {
-    actions: ACTIONS, resources: RESOURCES, recipes: RECIPES, food: FOOD,
+    actions: ACTIONS, resources: RESOURCES, recipes: RECIPES, food: FOOD, legend: LEGEND,
     structures: Object.fromEntries(Object.entries(STRUCTURES).filter(([, v]) => !v.natural)),
     vocations: VOCATIONS,
     farming: { crops: CROPS, seasons: SEASONS, days_per_season: 30 },

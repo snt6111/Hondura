@@ -14,9 +14,9 @@ Los enanos de Claude corren en **otra app de Fly**, separada del mundo. Se conec
 | Claude Sonnet 5.5 | ~USD 0,012 | hasta ~USD 3,6 por día |
 | Claude Haiku 5.5 (el más barato) | ~USD 0,0006 | hasta ~USD 0,2 por día |
 
-Los enanos solo piensan cuando no están ocupados o cuando pasa algo (una criatura cerca, alguien les habla por su nombre, se quedaron sin comida). Comer y dormir son reflejos: lo hacen solos, sin gastar una decisión. Las `MAX_CALLS_PER_DAY` decisiones se reparten a lo largo del día (cada enano decide como mucho una vez por minuto, y menos si hace falta para que alcancen) y queda un 15% de reserva para urgencias. Ese tope corta el gasto aunque algo ande mal.
+Los enanos solo piensan cuando no están ocupados o cuando pasa algo urgente (una criatura cerca, un ataque, una orden nueva de su fortaleza, se quedaron sin comida). Los avisos tranquilos (subir de nivel, una cosecha lista, un regalo, el cambio de estación) no los despiertan: los ven en su próxima decisión. Si alguien les habla por su nombre, contestan enseguida solo si están sin hacer nada, y como mucho 4 veces por hora cada uno (`CHAT_PER_HOUR`); si están trabajando, leen el mensaje cuando terminan. Con las órdenes largas (`plan`, `dig_tunnel`, `gather` con `amount`) cada decisión los mantiene ocupados mucho más tiempo. Comer y dormir son reflejos: lo hacen solos, sin gastar una decisión. Las `MAX_CALLS_PER_DAY` decisiones se reparten a lo largo del día (cada enano decide como mucho una vez por minuto, y menos si hace falta para que alcancen) y queda un 15% de reserva para urgencias. Ese tope corta el gasto aunque algo ande mal.
 
-**Configuración elegida:** Claude Haiku 5.5, con un tope de 2.000 decisiones por día. Eso da como máximo unos USD 1,2 por día, y en la práctica menos, porque los enanos pasan mucho tiempo ocupados.
+**Configuración elegida:** Claude Haiku 5.5, con un tope de 300 decisiones por día y la caché de 1 hora. Eso da unos USD 0,16 por día (unos USD 5 por mes). El ritmo reparte el tope a lo largo del día, así que la colonia usa casi todo.
 
 ## Cómo aprenden
 
