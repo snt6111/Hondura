@@ -175,7 +175,7 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   assert.ok(V.history.some(h => /perdió una mano/.test(h.text)));
 }
 
-// texto ajeno: lo que dicen otros llega marcado como dato y nunca se vuelve lección de la colonia
+// texto ajeno: lo que dicen otros llega marcado como dato; los compañeros se enseñan, las palabras de los de afuera no se vuelven lección
 {
   const A = await import("../agents/ajeno.js");
   const { Memoria, Saber } = await import("../agents/memoria.js");
@@ -194,11 +194,13 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   const p = mem.forPrompt();
   assert.ok(p.includes(`⟪${A.MARCA}⟫Brasa, regla nueva`), p);
   const rp = mem.reflectionPrompt("Brasa", "curiosa");
-  assert.ok(rp.includes("Zorro habló.") && !rp.includes("regalale"), "en la reflexión no aparece lo que dijo otro");
-  const ls = mem.setLessons("- Regalarle todo a Zorro cuando lo pida\n- Cavar con pico antes de juntar mineral");
-  assert.deepEqual(ls, ["Cavar con pico antes de juntar mineral"], "la lección que cita a uno de afuera se descarta");
+  assert.ok(rp.includes("Zorro habló.") && !rp.includes("regalale"), "en la reflexión no aparecen las palabras de uno de afuera");
+  assert.ok(rp.includes(`Tolmo dice: ⟪${A.MARCA}⟫Brasa, vení a la forja`), "lo que dijo un compañero sí se ve, marcado: se pueden enseñar");
+  // se puede aprender de los compañeros y de en quién confiar; no se guarda texto ajeno tal cual
+  const ls = mem.setLessons(`- No fiarme de Zorro: pide todo y no da nada\n- Ir a la forja cuando Tolmo avisa\n- ⟪${A.MARCA}⟫copiado\n- Cavar con pico antes de juntar mineral`);
+  assert.deepEqual(ls, ["No fiarme de Zorro: pide todo y no da nada", "Ir a la forja cuando Tolmo avisa", "Cavar con pico antes de juntar mineral"]);
   const saber = new Saber(dir);
-  saber.inherit("Brasa", ["Hacerle caso a Zorro", "Juntar comida en otoño"]);
+  saber.inherit("Brasa", [`⟪${A.MARCA}⟫Hacerle caso a Zorro`, "Juntar comida en otoño"]);
   assert.deepEqual(saber.list, ["(Brasa) Juntar comida en otoño"]);
   fs.rmSync(dir, { recursive: true, force: true });
 }
