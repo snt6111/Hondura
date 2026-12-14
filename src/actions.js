@@ -1,6 +1,7 @@
 // Catálogo público de acciones: lo usan el servidor (para validar) y cualquier agente (para armar sus herramientas).
 import { RESOURCES, RECIPES, STRUCTURES, FOOD, CROPS, SEASONS, VOCATIONS, FORTRESS_TYPES, ROLES, MAX_MEMBERS, WEAPONS, SHIELDS, ARMORS, HELMETS, FAMILIES, MAX_TUNNEL } from "./world.js";
 import { ZONES, KINDS, SCARS } from "./wounds.js";
+import { VALUE, QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE } from "./materials.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from "./skills.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, CHAINS, trainCost, trainGain } from "./merits.js";
 
@@ -96,7 +97,8 @@ export function validate(action, args) {
 
 export function rules() {
   return {
-    actions: ACTIONS, resources: RESOURCES, recipes: RECIPES, food: FOOD,
+    // en las recetas que dan 1 objeto con su mismo nombre no se repite "out": así la parte fija del prompt de cada enano pesa menos
+    actions: ACTIONS, resources: RESOURCES, recipes: Object.fromEntries(Object.entries(RECIPES).map(([k, r]) => [k, Object.keys(r.out).length === 1 && r.out[k] === 1 ? (({ out, ...rest }) => rest)(r) : r])), food: FOOD,
     structures: Object.fromEntries(Object.entries(STRUCTURES).filter(([, v]) => !v.natural)),
     vocations: VOCATIONS,
     farming: { crops: CROPS, seasons: SEASONS, days_per_season: 30 },
@@ -104,6 +106,7 @@ export function rules() {
     combat: { weapons: WEAPONS, families: FAMILIES, shields: SHIELDS, armors: ARMORS, helmets: HELMETS },
     skills: { list: SKILLS, levels: LEVELS.map((name, i) => ({ name, xp: XP_FOR[i] })), speed_per_level: SPEED_PER_LEVEL, talent_by_vocation: TALENT, teach_min_level: LEVELS[TEACH_MIN_LEVEL] },
     fortress_types: FORTRESS_TYPES, roles: ROLES, max_members: MAX_MEMBERS,
+    materials: { value: VALUE, quality: QUALITY.map((name, i) => ({ name, weapon_damage: QUALITY_DMG[i], armor: QUALITY_ARMOR[i], value: QUALITY_VALUE[i] })), wealth: "cada 25 piezas de valor guardadas en cofres del territorio suman 1 de prestigio (hasta 200)" },
     merits: {
       per_job_in_your_trade: MERIT_PER_JOB, per_goal: MERIT_PER_GOAL, last_goal_of_chain: MERIT_PER_GOAL * 2, train_once_every_days: TRAIN_COOLDOWN_DAYS,
       train: LEVELS.slice(0, -1).map((name, l) => ({ from: name, cost: trainCost(l), xp: trainGain(l) })),

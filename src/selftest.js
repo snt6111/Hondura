@@ -465,6 +465,56 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   calm();
 }
 
+// materiales: lo que deja cada cubierta, calidad de lo fabricado y riqueza guardada
+{
+  const { lootFor, extraLoot } = await import("./creatures.js");
+  const { rollQuality } = await import("./materials.js");
+  const { armorValue, describeEquipment } = await import("./combat.js");
+  assert.ok(lootFor("grande", () => 0.9, "pelaje", "hunch").fur >= 2, "el pelaje deja fur");
+  assert.ok(lootFor("mediana", () => 0.9, "escamas", "bird").scales >= 1 && lootFor("mediana", () => 0.9, "escamas", "bird").bone, "las escamas dejan scales y desde mediana hay huesos");
+  assert.equal(lootFor("grande", () => 0.9, "piel", "hunch").horn, 2, "los cuerpos con cuernos dejan horn");
+  assert.ok(w.species.every(sp => sp.cover), "cada especie sabe su cubierta");
+  // un mundo guardado antes: la especie sin cover la recibe al cargar y suma lo de su cubierta
+  const old = w.species.find(sp => sp.cover === "pelaje" || sp.cover === "escamas" || sp.cover === "caparazon") || w.species[0];
+  const copy = JSON.parse(JSON.stringify(old)); delete copy.cover; copy.loot = { meat: 2, hide: 1 };
+  w.species.push(copy); w.migrate();
+  assert.equal(copy.cover, old.cover); assert.ok(Object.keys(copy.loot).length > 2 || old.cover === "piel", JSON.stringify(copy.loot));
+  w.species.pop();
+  // calidad: un gran maestro hace más obras maestras que un novato
+  let seq = 0; const fixed = () => (seq++ % 100) / 100;
+  const count = lvl => { let n = 0; seq = 0; for (let i = 0; i < 100; i++) if (rollQuality(lvl, fixed) === 3) n++; return n; };
+  assert.equal(count(0), 0, "un novato nunca hace una obra maestra"); assert.ok(count(6) >= 10, "un gran maestro sí");
+  const Q = w.agents[w.join("Quina", "", { vocation: "herrero" }).id];
+  const qx = s.x + 9, qy = s.y - 6; place(Q, qx, qy);
+  w.structures[w.key(qx + 1, qy)] = { type: "workshop", by: "t", hp: 30 };
+  Q.inventory = { horn: 2, leather: 1 };
+  const rnd0 = Math.random; Math.random = () => 0; // todo sale lo mejor posible
+  Q.skills.artesania = { xp: 300, peak: 5, used: w.tick };
+  let rr = w.act(Q, "craft", { recipe: "horn_helm" }); assert.ok(rr.ok, rr.message);
+  for (let i = 0; i < 20 && Q.task; i++) { Q.hunger = 0; Q.energy = 100; Q.health = 100; w.advanceTask(Q); }
+  Math.random = rnd0;
+  assert.equal(Q.quality.horn_helm, 3, "salió obra maestra"); assert.match(Q.lastResult, /obra maestra/);
+  assert.equal(armorValue(Q), 4, "el casco de cuerno obra maestra protege 2 + 2");
+  assert.ok(Q.history.some(h => /obra maestra/.test(h.text)), "queda en la historia");
+  assert.equal(w.observe(Q).you.quality.horn_helm, "obra maestra");
+  // la calidad viaja con el último objeto
+  const R2 = w.agents[w.join("Remo", "").id]; place(R2, qx, qy + 1);
+  assert.ok(w.act(Q, "give", { to: "Remo", item: "horn_helm", qty: 1 }).ok);
+  assert.ok(!Q.quality.horn_helm && R2.quality.horn_helm === 3, "pasó a Remo");
+  R2.inventory.steel_axe = 1; R2.quality.steel_axe = 2;
+  assert.match(describeEquipment(R2).weapon, /excelente/);
+  // abrigo de piel: abriga como la ropa abrigada
+  const { WARM } = await import("./world.js"); assert.ok(WARM.includes("fur_coat"));
+  // riqueza: lo guardado en los cofres de la fortaleza suma prestigio
+  const fp = w.fortresses.piedrahonda, p0 = w.prestige(fp);
+  w.chests[w.key(fp.x + 1, fp.y + 1)] = { jewel: 10 };
+  assert.ok(w.prestige(fp) >= p0 + 30, "10 joyas guardadas dan prestigio");
+  delete w.chests[w.key(fp.x + 1, fp.y + 1)];
+  // recetas sin out repetido en /api/rules
+  const { rules } = await import("./actions.js");
+  assert.ok(!rules().recipes.axe.out && rules().recipes.bone_pickaxe.out.pickaxe === 1);
+}
+
 // historia
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);

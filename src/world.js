@@ -3,7 +3,8 @@
 
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { makeSpecies } from "./creatures.js";
+import { makeSpecies, extraLoot, COVER_IDS } from "./creatures.js";
+import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash } from "./terrain.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
@@ -129,7 +130,19 @@ export const RECIPES = {
   cut_gem: { in: { rough_gem: 1 }, out: { gem: 1 }, ticks: 6, station: "workshop" },
   jewel: { in: { silver: 1, gem: 1 }, out: { jewel: 1 }, ticks: 8, station: "workshop" },
   salted_meat: { in: { meat: 2, salt: 1 }, out: { salted_meat: 3 }, ticks: 3 },
+  // pieles, huesos, cuernos, escamas, caparazones y púas de las criaturas
+  fur_coat: { in: { fur: 3, leather: 1 }, out: { fur_coat: 1 }, ticks: 5, station: "tannery" },
+  scale_armor: { in: { scales: 4, leather: 1 }, out: { scale_armor: 1 }, ticks: 7, station: "tannery" },
+  shell_shield: { in: { shell: 2, plank: 1 }, out: { shell_shield: 1 }, ticks: 5, station: "workshop" },
+  horn_helm: { in: { horn: 2, leather: 1 }, out: { horn_helm: 1 }, ticks: 4, station: "workshop" },
+  bone_pickaxe: { in: { bone: 2, wood: 1 }, out: { pickaxe: 1 }, ticks: 3 },
+  bone_bolt: { in: { bone: 1 }, out: { bolt: 3 }, ticks: 2, station: "workshop" },
+  quill_bolt: { in: { quills: 2 }, out: { bolt: 4 }, ticks: 2 },
 };
+// Ropa que abriga en invierno.
+export const WARM = ["warm_clothes", "fur_coat"];
+// Lo fabricado que sale con calidad (común, bueno, excelente u obra maestra).
+const HAS_QUALITY = new Set([...Object.keys(WEAPONS), ...Object.keys(ARMORS), ...Object.keys(SHIELDS), ...Object.keys(HELMETS), ...WARM, "figurine", "jewel", "tools_kit"]);
 
 export { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES };
 
@@ -190,7 +203,7 @@ export const ROLES = {
   cronista: { max: 1, desc: "escribe la crónica de la fortaleza" },
   miembro: { max: 99, desc: "trabaja para la fortaleza" },
 };
-const VALUABLES = new Set(["steel", "bronze", "steel_spear", "steel_hammer", "steel_axe", "steel_armor", "ingot", "trophy", "iron_armor", "iron_spear", "battle_axe", "war_hammer", "crossbow", "iron_shield", "iron_helm", "silver", "gem", "jewel"]);
+const VALUABLES = new Set(["scale_armor", "steel", "bronze", "steel_spear", "steel_hammer", "steel_axe", "steel_armor", "ingot", "trophy", "iron_armor", "iron_spear", "battle_axe", "war_hammer", "crossbow", "iron_shield", "iron_helm", "silver", "gem", "jewel"]);
 export const MAX_MEMBERS = 8;
 
 const MAX_LOG = 400;
@@ -409,7 +422,35 @@ export class World {
       const [x, y] = k.split(",").map(Number);
       if (colDist(f, { x, y }) <= FORT_RADIUS) p += STRUCTURES[s.type].value * (FORTRESS_TYPES[f.type]?.prestige?.includes(s.type) ? 2 : 1);
     }
-    return p + f.slain * 5 + f.dug * 0.5 + f.members.length * 3;
+    return p + f.slain * 5 + f.dug * 0.5 + f.members.length * 3 + this.wealthBonus(f);
+  }
+
+  // Riqueza guardada en los cofres del territorio: cada 25 piezas de valor suma 1 de prestigio (hasta 200).
+  wealth(f) {
+    let v = 0;
+    for (const [k, items] of Object.entries(this.chests)) {
+      const [x, y] = k.split(",").map(Number);
+      if (colDist(f, { x, y }) > FORT_RADIUS) continue;
+      const q = this.chestQuality?.[k] || {};
+      for (const [it, n] of Object.entries(items)) if (n > 0) v += valueOf(it) * n + (q[it] ? valueOf(it) * (QUALITY_VALUE[q[it]] - 1) : 0);
+    }
+    return Math.round(v);
+  }
+  wealthBonus(f) { return Math.min(200, Math.floor(this.wealth(f) / 25)); }
+
+  // ---------- calidad ----------
+  // Cada uno guarda la mejor calidad que tiene de cada objeto (a.quality, y los cofres en chestQuality).
+  // Cuando el último objeto de ese tipo pasa a otro lado (dar, trueque, cofre, muerte), la calidad viaja con él.
+  passQuality(srcQ, srcInv, dstQ, item) {
+    const q = srcQ?.[item];
+    if (!q || (srcInv[item] || 0) > 0) return;
+    delete srcQ[item];
+    if (dstQ) dstQ[item] = Math.max(dstQ[item] || 0, q);
+  }
+  qualityView(a) {
+    const out = {};
+    for (const [it, q] of Object.entries(a.quality || {})) if (q && a.inventory[it]) out[it] = QUALITY[q];
+    return Object.keys(out).length ? out : undefined;
   }
 
   // ¿hay otro miembro de la misma fortaleza trabajando cerca? Da bonus de velocidad.
@@ -649,6 +690,13 @@ export class World {
     this.ensureSpecies();
     this.addRegions();
     this.trades ||= []; this.nextTrade ||= 1;
+    // especies de antes: se deduce la cubierta por la descripción y se suma lo que deja (escamas, pelaje, cuernos…)
+    for (const sp of this.species) {
+      if (sp.cover) continue;
+      sp.cover = COVER_IDS.find(([, d]) => sp.description.includes(d))?.[0] || "piel";
+      const base = { diminuta: 1, pequeña: 1, mediana: 2, grande: 3, enorme: 5 }[sp.traits[1]] || 1;
+      Object.assign(sp.loot, extraLoot(base, sp.cover, sp.traits[0], sp.loot));
+    }
     for (const a of Object.values(this.agents)) {
       // la vieja habilidad única de combate pasa a la familia del arma que usa
       if (a.skills?.combate) {
@@ -1202,6 +1250,7 @@ export class World {
         if (dist(to, agent) > 2) return fail(`${to.name} está muy lejos (hay que estar a 2 casillas o menos).`);
         if ((inv[args.item] || 0) < qty) return fail(`No tenés ${qty} ${args.item}.`);
         take(inv, { [args.item]: qty }); put(to.inventory, { [args.item]: qty });
+        this.passQuality(agent.quality, inv, (to.quality ||= {}), args.item);
         this.notify(to, `${agent.name} te dio ${qty} ${args.item}.`);
         this.emit("give", `${agent.name} le dio ${qty} ${args.item} a ${to.name}.`, { agent: agent.id });
         return ok(`Le diste ${qty} ${args.item} a ${to.name}.`);
@@ -1220,6 +1269,7 @@ export class World {
         if (missing) return fail(`Para ofrecer eso te falta: ${missing}.`);
         take(inv, give); // queda guardado hasta que alguien acepte o venza
         const t = { id: `t${this.nextTrade++}`, from: agent.id, fromName: agent.name, to: target, give, want, tick: this.tick };
+        for (const it of Object.keys(give)) this.passQuality(agent.quality, inv, (t.quality ||= {}), it);
         this.trades.push(t);
         if (target.kind === "habitante") this.notify(this.agents[target.id], `${agent.name} te ofrece ${fmtInv(give)} a cambio de ${fmtInv(want)} (oferta ${t.id}). Para aceptar: accept_trade ${t.id}.`);
         if (target.kind === "fortaleza") for (const id of this.fortresses[target.key].members) if (id !== agent.id && this.agents[id]?.alive) this.notify(this.agents[id], `${agent.name} le ofrece a ${target.name} ${fmtInv(give)} a cambio de ${fmtInv(want)} (oferta ${t.id}).`);
@@ -1236,6 +1286,8 @@ export class World {
         if (missing) return fail(`Para aceptar te falta: ${missing}.`);
         const from = this.agents[t.from];
         take(inv, t.want); put(inv, t.give); put(from.inventory, t.want);
+        for (const it of Object.keys(t.want)) this.passQuality(agent.quality, inv, (from.quality ||= {}), it);
+        for (const [it, q] of Object.entries(t.quality || {})) (agent.quality ||= {})[it] = Math.max(agent.quality[it] || 0, q);
         this.trades = this.trades.filter(x => x !== t);
         from.renown += 1; agent.renown += 1;
         from.stats.trades = (from.stats.trades || 0) + 1; agent.stats.trades = (agent.stats.trades || 0) + 1;
@@ -1259,6 +1311,8 @@ export class World {
         const [src, dst] = action === "deposit" ? [inv, store] : [store, inv];
         if ((src[args.item] || 0) < qty) return fail(`No hay ${qty} ${args.item} para mover.`);
         take(src, { [args.item]: qty }); put(dst, { [args.item]: qty });
+        const cq = ((this.chestQuality ||= {})[chest.key] ||= {});
+        if (action === "deposit") this.passQuality(agent.quality, inv, cq, args.item); else this.passQuality(cq, store, (agent.quality ||= {}), args.item);
         this.emit(action, `${agent.name} ${action === "deposit" ? "guardó" : "sacó"} ${qty} ${args.item} ${action === "deposit" ? "en" : "del"} cofre de (${chest.x},${chest.y}).`, { agent: agent.id });
         return ok(`Listo. El cofre tiene: ${fmtInv(store) || "nada"}.`);
       }
@@ -1308,7 +1362,7 @@ export class World {
         a.visited.push(reg.id); a.renown += 1;
         this.chronicle(a, `Llegó por primera vez a ${reg.name}.`);
       }
-      a.hunger = Math.min(100, a.hunger + 0.25 * (season.hunger > 1 && !a.inventory.warm_clothes ? season.hunger : 1));
+      a.hunger = Math.min(100, a.hunger + 0.25 * (season.hunger > 1 && !WARM.some(k => a.inventory[k]) ? season.hunger : 1));
       if (a.task?.type !== "sleep") a.energy = Math.max(0, a.energy - (this.isNight ? 0.6 : 0.3) - (tiresFaster(a) ? 0.15 : 0));
       this.woundsStep(a);
       if (a.hunger >= 100 || a.energy <= 0) a.health -= 1;
@@ -1339,6 +1393,7 @@ export class World {
     if (Object.keys(a.inventory).length && !this.structureAt(a.x, a.y)) {
       this.structures[this.key(a.x, a.y)] = { type: "chest", by: `restos de ${a.name}`, tick: this.tick, hp: 20 };
       this.chests[this.key(a.x, a.y)] = a.inventory; a.inventory = {};
+      if (a.quality && Object.keys(a.quality).length) { (this.chestQuality ||= {})[this.key(a.x, a.y)] = a.quality; a.quality = {}; }
     }
     const f = this.fortressOf(a);
     if (f) { this.removeMember(f, a, "murió"); this.fortressLog(f, `${a.name} murió ${cause}.`); }
@@ -1358,7 +1413,7 @@ export class World {
     const crew = Object.values(this.agents).filter(o => o.alive && o.id !== a.id && dist(o, c) <= 1).length;
     const home = this.inOwnTerritory(a);
     const bonus = (VOCATIONS[a.vocation]?.combat || 0) + (home && FORTRESS_TYPES[home.type]?.combat || 0) + (home && this.roleOf(a) === "guardia" ? 3 : 0);
-    const raw = 3 + (w?.dmg || 0) + bonus + skillLevel(a, family) + crew * 2 + e.flat - s.def * e.defMult - combatPenalty(a);
+    const raw = 3 + (w?.dmg || 0) + (QUALITY_DMG[a.quality?.[weapon]] || 0) + bonus + skillLevel(a, family) + crew * 2 + e.flat - s.def * e.defMult - combatPenalty(a);
     const dmg = Math.max(1, Math.round(raw * e.mult) + Math.floor(Math.random() * 3));
     c.hp -= dmg; c.asleep = false; c.target = a.id;
     this.gainXp(a, family, 1);
@@ -1388,7 +1443,7 @@ export class World {
     }
     const home = this.inOwnTerritory(a);
     const guard = (home && FORTRESS_TYPES[home.type]?.armor || 0) + (home && this.roleOf(a) === "guardia" ? 2 : 0);
-    const dmg = Math.max(1, s.atk + Math.floor(Math.random() * 3) - armorValue(a) - (shield ? SHIELDS[shield].armor : 0) - guard - (a.inventory.bone_charm ? 1 : 0));
+    const dmg = Math.max(1, s.atk + Math.floor(Math.random() * 3) - armorValue(a) - (shield ? SHIELDS[shield].armor + (QUALITY_ARMOR[a.quality?.[shield]] || 0) : 0) - guard - (a.inventory.bone_charm ? 1 : 0));
     a.health -= dmg;
     if (s.venom) a.poison = (a.poison || 0) + 5 * s.venom;
     const wound = woundFromHit(dmg, this.tick);
@@ -1427,7 +1482,7 @@ export class World {
   closeTrade(t, why) {
     this.trades = this.trades.filter(x => x !== t);
     const from = this.agents[t.from];
-    if (from) put(from.inventory, t.give);
+    if (from) { put(from.inventory, t.give); for (const [it, q] of Object.entries(t.quality || {})) (from.quality ||= {})[it] = Math.max(from.quality[it] || 0, q); }
     if (from?.alive && why !== "la cancelaste") this.notify(from, `Tu oferta ${t.id} se cerró (${why}): te devolvieron ${fmtInv(t.give)}.`);
   }
 
@@ -1573,7 +1628,7 @@ export class World {
     s.hp = (s.hp ?? STRUCTURES[s.type].hp) - dmg;
     if (s.hp <= 0) {
       delete this.structures[k];
-      if (this.chests[k]) { delete this.chests[k]; }
+      if (this.chests[k]) { delete this.chests[k]; delete this.chestQuality?.[k]; }
       this.emit("destroyed", `${by || "Algo"} destruyó ${s.type} en (${x},${y}).`);
     }
   }
@@ -1664,11 +1719,23 @@ export class World {
         const missing = lacks(inv, r.in);
         if (missing) { a.task = null; a.lastResult = `No pudiste terminar: te falta ${missing}.`; return; }
         take(inv, r.in); put(inv, r.out); a.stats.crafted++;
+        const made = Object.keys(r.out)[0];
+        let quality = 0;
+        if (HAS_QUALITY.has(made)) {
+          quality = rollQuality(skillLevel(a, skillOfTask(t, RECIPES)));
+          if (quality > (a.quality?.[made] || 0)) (a.quality ||= {})[made] = quality;
+          if (quality === 3) {
+            a.renown += 3; a.stats.masterworks = (a.stats.masterworks || 0) + 1;
+            this.chronicle(a, `Hizo una obra maestra: ${made}.`);
+            this.emit("masterwork", `${a.name} hizo una obra maestra: ${made}.`, { agent: a.id });
+            const f = this.fortressOf(a); if (f) this.fortressLog(f, `${a.name} hizo una obra maestra: ${made}.`);
+          }
+        }
         (a.made ||= {})[t.recipe] = (a.made[t.recipe] || 0) + 1;
         this.gainXp(a, skillOfTask(t, RECIPES), r.ticks);
         if (!a.firsts[t.recipe]) { a.firsts[t.recipe] = true; this.chronicle(a, `Fabricó su primer ${t.recipe}.`); }
         this.emit("craft", `${a.name} fabricó ${t.recipe}.`, { agent: a.id });
-        a.task = null; a.lastResult = `Fabricaste ${fmtInv(r.out)}.`;
+        a.task = null; a.lastResult = `Fabricaste ${fmtInv(r.out)}${quality ? ` (${QUALITY[quality]})` : ""}.`;
         return;
       }
       case "build": {
@@ -1816,7 +1883,7 @@ export class World {
         hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health),
         inventory: agent.inventory, doing: doingOf(agent), notes: agent.notes,
         plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
-        vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent),
+        vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),
         wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionOf(agent.x, agent.y)?.name,
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
         fortress: f ? f.name : null, role, crew_bonus: this.hasCrew(agent),
