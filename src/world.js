@@ -199,6 +199,9 @@ const OFFER_TICKS = 144; // las ofertas vencen al día
 const HEAR_RADIUS = 8;
 const FORT_RADIUS = 10;
 const MAX_CREATURES = 40; // despiertas a la vez (las dormidas en cavernas no cuentan)
+// Tope de cuántos vecinos y estructuras ve cada enano por turno, así una fortaleza grande o una multitud no encarece cada decisión.
+const NEAR_AGENTS_MAX = 8;
+const NEAR_STRUCTURES_MAX = 25;
 const ACTIVE_RADIUS = 40; // las criaturas solo se mueven si hay algún habitante a esta distancia o menos
 
 // PRNG con semilla para que el mapa sea reproducible.
@@ -1694,10 +1697,12 @@ export class World {
     }
     const nearbyAgents = Object.values(this.agents)
       .filter(o => o.id !== agent.id && dist(o, agent) <= radius)
+      .sort((p, q) => dist(p, agent) - dist(q, agent)).slice(0, NEAR_AGENTS_MAX) // en una multitud, solo los más cercanos: lo que recibe cada enano no crece con la población
       .map(o => ({ name: o.name, x: o.x, y: o.y, alive: o.alive, best_skill: bestSkill(o), title: titleOf(o), rank: rankOf(o), ...(o.wounds?.length ? { wounds: o.wounds.map(describeWound) } : {}), doing: o.task?.label || (o.alive ? "nada" : "yace muerto") }));
     const nearbyStructures = Object.entries(this.structures)
       .map(([k, s]) => { const [x, y] = k.split(",").map(Number); return s.type === "ruin" ? { type: "ruin", name: s.name, x, y, searched: !!s.looted } : s.type === "plot" ? { type: "plot", x, y, crop: s.crop || null, ...(s.crop ? { ready: s.progress >= 1, grown: `${Math.floor(s.progress * 100)}%` } : {}) } : { type: s.type, x, y, by: s.by }; })
-      .filter(s => dist(s, agent) <= radius * 2);
+      .filter(s => dist(s, agent) <= radius * 2)
+      .sort((p, q) => dist(p, agent) - dist(q, agent)).slice(0, NEAR_STRUCTURES_MAX);
     const nearbyCreatures = Object.values(this.creatures)
       .filter(c => this.visible(c) && dist(c, agent) <= radius)
       .map(c => this.describeCreature(c));
