@@ -180,7 +180,7 @@ function detail() {
   const o = findSel(), d = document.getElementById("detail");
   if (!o) { d.className = "muted"; d.textContent = "Tocá un habitante o una criatura en el mapa."; return; }
   d.className = "";
-  if (selected.kind === "a") d.innerHTML = `<b style="color:${hue(o.name)}">${esc(o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\nEn (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\n<div id="hist" class="muted">cargando…</div>`;
+  if (selected.kind === "a") d.innerHTML = `<b style="color:${hue(o.name)}">${esc(o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\nEn (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}${o.rank ? ` · ${esc(o.rank)} (estima ${o.estima})` : ""}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\n<div id="hist" class="muted">cargando…</div>`;
   if (selected.kind === "a") loadHistory(o.id);
   else { const b = state.bestiary.find(b => b.title === o.species); d.innerHTML = `<b style="color:var(--bad)">${esc(o.species)}</b> (${o.id})\nSalud ${o.hp}${b ? ` · peligro ${b.danger}` : ""}${o.asleep ? " · dormida" : ""}\n${esc(b?.description || "Nadie la estudió todavía.")}`; }
 }

@@ -301,6 +301,42 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   assert.equal(old.tiles.length, TOTAL_H);
 }
 
+// méritos, encargos y estima
+{
+  const M = w.agents[w.join("Mena", "", { vocation: "excavador" }).id];
+  const calm = () => { for (const k in w.creatures) delete w.creatures[k]; M.health = 100; M.hunger = 0; M.energy = 100; };
+  let o = w.observe(M).you;
+  assert.match(o.goal.text, /pico/, "el primer encargo del excavador es fabricar un pico");
+  assert.equal(o.goal.progress, "0/1");
+  assert.equal(o.rank, "común");
+  M.inventory.wood = 2; M.inventory.stone = 2;
+  let rr = w.act(M, "craft", { recipe: "pickaxe" }); assert.ok(rr.ok, rr.message);
+  const before = M.merit;
+  for (let i = 0; i < 40 && M.goal.i === 0; i++) { calm(); w.step(); }
+  assert.equal(M.goal.i, 1, "cumplió el encargo y pasó al siguiente");
+  assert.ok(M.merit >= before + 5, "el encargo da méritos");
+  assert.ok(w.profile(M.id).history.some(h => /Cumplió su encargo/.test(h.text)));
+  assert.match(w.observe(M).you.goal.text, /Excavá 5/);
+  // canjear méritos: una vez por día y cuesta más en cada nivel
+  M.merit = 100;
+  const xp0 = M.skills.excavacion.xp;
+  rr = w.act(M, "train", { skill: "excavacion" }); assert.ok(rr.ok, rr.message);
+  assert.ok(M.skills.excavacion.xp > xp0 && M.merit < 100);
+  assert.ok(!w.act(M, "train", { skill: "excavacion" }).ok, "solo un canje por día");
+  assert.ok(!w.act(M, "train", { skill: "fundicion" }).ok, "no se canjea lo que nunca se practicó");
+  // la estima sube con la fama y da rango
+  M.renown += 30; calm(); for (let i = 0; i < 5; i++) w.step();
+  assert.notEqual(w.observe(M).you.rank, "común");
+  assert.ok(w.snapshot().agents.find(a => a.id === M.id).estima > 0);
+  // el heredero arranca yendo a buscar lo que dejó su antecesor
+  M.inventory = { pickaxe: 1, stone: 3 };
+  const free = w.nearest(M, (x, y) => w.passable(x, y) && !w.structureAt(x, y) && !w.occupied(x, y), false);
+  place(M, free.x, free.y);
+  w.kill(M, "de prueba");
+  const H2 = w.agents[w.join("Mena II", "", { heirOf: M }).id];
+  assert.match(w.observe(H2).you.goal.text, /restos de Mena/);
+}
+
 // historia
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);

@@ -7,11 +7,16 @@ const MAX_ENTRIES = 80;     // entradas que se guardan
 const IN_PROMPT = 15;       // entradas que lee antes de decidir (para que salga barato)
 const MAX_LESSONS = 8;
 
+// Lecciones viejas que ya no sirven: umbrales para comer o dormir (ahora es automático) y anunciar el estado en voz alta.
+const STALE = /(anunci|avis|report|inform|decí|deci)[^.]{0,40}(hambre|energ|estado|inventario)|(hambre|energ)[^.]{0,25}\b\d{2}\b|\b\d{2}\b[^.]{0,15}(hambre|energ)/i;
+export const freshLessons = list => (list || []).filter(l => !STALE.test(l));
+
 export class Memoria {
   constructor(dir, name) {
     this.file = path.join(dir, `${slug(name)}.memoria.json`);
     const empty = { entries: [], tally: {}, lessons: [], sinceReflect: 0, prev: {} };
     this.data = fs.existsSync(this.file) ? { ...empty, ...JSON.parse(fs.readFileSync(this.file, "utf8")) } : empty;
+    this.data.lessons = freshLessons(this.data.lessons);
   }
 
   save() {
@@ -77,11 +82,12 @@ ${d.entries.map(e => `[${e.clock}] ${e.text}`).join("\n")}
 
 Escribí tus lecciones actualizadas: reglas concretas y prácticas que te sirvan para decidir mejor la próxima vez (qué conviene hacer, qué evitar, en qué orden, a qué prestar atención).
 Conservá las lecciones viejas que sigan siendo ciertas, corregí las que la experiencia desmintió y agregá las nuevas.
+No escribas reglas sobre cuándo comer o dormir (tu cuerpo lo hace solo) ni sobre anunciar tu estado: pensá en cómo cumplir tus encargos y progresar en tu oficio.
 Máximo ${MAX_LESSONS} lecciones, de una línea cada una. Respondé SOLO con las lecciones, una por línea, empezando cada una con "- ".`;
   }
 
   setLessons(text) {
-    const lessons = String(text).split("\n").map(l => l.replace(/^\s*[-*•]\s*/, "").trim()).filter(l => l.length > 3).slice(0, MAX_LESSONS).map(l => l.slice(0, 200));
+    const lessons = freshLessons(String(text).split("\n").map(l => l.replace(/^\s*[-*•]\s*/, "").trim()).filter(l => l.length > 3)).slice(0, MAX_LESSONS).map(l => l.slice(0, 200));
     if (lessons.length) this.data.lessons = lessons;
     this.data.sinceReflect = 0;
     this.save();
@@ -91,9 +97,9 @@ Máximo ${MAX_LESSONS} lecciones, de una línea cada una. Respondé SOLO con las
 
 // Saber de la colonia: cuando un enano muere, sus lecciones quedan para los demás.
 export class Saber {
-  constructor(dir) { this.file = path.join(dir, "saber-de-la-colonia.json"); this.list = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, "utf8")) : []; }
+  constructor(dir) { this.file = path.join(dir, "saber-de-la-colonia.json"); this.list = freshLessons(fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, "utf8")) : []); }
   inherit(name, lessons) {
-    for (const l of lessons.slice(0, 3)) this.list.push(`(${name}) ${l}`);
+    for (const l of freshLessons(lessons).slice(0, 3)) this.list.push(`(${name}) ${l}`);
     this.list = this.list.slice(-8);
     fs.writeFileSync(this.file, JSON.stringify(this.list));
   }
