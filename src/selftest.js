@@ -1,6 +1,9 @@
 // Prueba rápida de las reglas sociales, sin servidor: node src/selftest.js
 import assert from "node:assert/strict";
-import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY } from "./world.js";
+import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND } from "./world.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { weaponOf, shieldOf, edge, weaponHint } from "./combat.js";
 
 const w = World.create(123);
@@ -190,6 +193,7 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   // vence y devuelve
   rr = w.act(T2, "offer_trade", { to: "todos", give: "meal:1", want: "ingot:5" }); assert.ok(rr.ok, rr.message);
   assert.ok(!T2.inventory.meal);
+  for (const k in w.creatures) if (w.creatures[k].cavern == null) delete w.creatures[k]; // que ninguna bestia suelta arruine la prueba
   run(150);
   assert.equal(T2.inventory.meal, 1, "al vencer vuelve");
   assert.equal(w.trades.length, 0);
@@ -202,7 +206,7 @@ assert.equal(C.stats.relics, 1, C.lastResult);
 
 // materiales: el mundo tiene cobre, estaño y lino; cadenas de horno, fundición, telar y curtiembre
 {
-  const flat = w.tiles.flat();
+  const flat = []; for (let y = w.spawn.y - 30; y <= w.spawn.y + 30; y++) for (let x = w.spawn.x - 30; x <= w.spawn.x + 30; x++) flat.push(w.tile(x, y));
   assert.ok(flat.includes("copper_ore") && flat.includes("tin_ore") && flat.includes("flax") && flat.includes("ore"), "hay vetas y lino");
   const Z = w.agents[w.join("Zelma", "", { vocation: "herrero" }).id];
   const zx = s.x - 4, zy = s.y - 4; place(Z, zx, zy);
@@ -219,7 +223,7 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   go("ingot"); go("ingot"); assert.equal(Z.inventory.ingot, 2, Z.lastResult);
   assert.ok(Z.skills.alfareria && Z.skills.fundicion.xp > 10, "cada estación entrena su habilidad");
   // juntar arcilla deja tierra que vuelve a ser arena con el tiempo
-  const [sx2, sy2] = (() => { for (let y = 0; y < w.tiles.length; y++) for (let x = 0; x < w.tiles[0].length; x++) if (w.tiles[y][x] === "sand" && w.passable(x, y)) return [x, y]; })();
+  const [sx2, sy2] = (() => { for (let y = w.spawn.y - 40; y <= w.spawn.y + 40; y++) for (let x = w.spawn.x - 40; x <= w.spawn.x + 40; x++) if (w.tile(x, y) === "sand" && w.passable(x, y) && !w.occupied(x, y)) return [x, y]; })();
   place(Z, sx2, sy2);
   calm(); assert.ok(w.act(Z, "gather", { resource: "clay" }).ok); run(20);
   assert.ok(Z.inventory.clay >= 1, Z.lastResult);
@@ -234,7 +238,7 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   const F = w.agents[w.join("Fina", "", { vocation: "recolector" }).id];
   const calm = () => { for (const k in w.creatures) delete w.creatures[k]; F.health = 100; F.hunger = 0; F.energy = 100; };
   const fx = s.x + 2, fy = s.y + 2; place(F, fx, fy);
-  w.tiles[fy][fx + 1] = "grass"; delete w.structures[w.key(fx + 1, fy)];
+  w.setTile(fx + 1, fy, "grass"); delete w.structures[w.key(fx + 1, fy)];
   calm(); assert.ok(w.act(F, "build", { structure: "plot", x: fx + 1, y: fy }).ok); run(5);
   assert.equal(w.structureAt(fx + 1, fy)?.type, "plot");
   assert.ok(!w.act(F, "plant", { crop: "tuber" }).ok, "sin semilla no se siembra");
@@ -268,13 +272,14 @@ assert.equal(C.stats.relics, 1, C.lastResult);
 
 // pisos de profundidad
 {
-  assert.equal(w.tiles.length, TOTAL_H, "hay tres pisos abajo");
+  assert.equal(w.grid.length, TOTAL_H, "hay tres pisos abajo");
+  for (let y = 0; y < 128; y += 32) for (let x = 0; x < 128; x += 32) w.tile(x, 3 * STRIDE + y); // explorar un poco lo más hondo
   assert.ok(w.caverns.some(c => c.level === 3), "hay cavernas en lo más hondo");
   assert.ok(w.species.some(x => x.habitat === "profundidad"), "y criaturas de lo hondo");
   const D = w.agents[w.join("Dora", "", { vocation: "excavador" }).id];
   const calm = () => { for (const k in w.creatures) if (!w.creatures[k].cavern) delete w.creatures[k]; D.health = 100; D.hunger = 0; D.energy = 100; };
   const dx = w.fortresses.piedrahonda.x + 2, dy = w.fortresses.piedrahonda.y + 2;
-  w.tiles[dy][dx + 1] = "grass"; delete w.structures[w.key(dx + 1, dy)];
+  w.setTile(dx + 1, dy, "grass"); delete w.structures[w.key(dx + 1, dy)];
   place(D, dx, dy); D.inventory = { stone: 9, plank: 6, pickaxe: 1 };
   // ninguna caverna justo debajo (para que la prueba sea pareja)
   assert.ok(!w.act(D, "use_stairs", {}).ok, "sin escalera no se baja");
@@ -296,9 +301,78 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   assert.ok(w.observe(D).map.rows.length > 0);
   // volver a subir
   rr = w.act(D, "use_stairs", {}); assert.ok(rr.ok, rr.message); assert.equal(levelOfY(D.y), 0);
-  // un mundo viejo (solo superficie) recibe los pisos al cargarse
-  const old = World.create(77); old.tiles = old.tiles.slice(0, 60); old.caverns = old.caverns.filter(c => !c.level); old.migrate();
-  assert.equal(old.tiles.length, TOTAL_H);
+}
+
+// mundo grande: se arma por zonas con la semilla, guarda solo lo cambiado y pasa los mundos viejos sin perder nada
+{
+  assert.equal(W, 256); assert.equal(H, 256);
+  const g1 = World.create(555), g2 = World.create(555);
+  for (const [x, y] of [[10, 10], [200, 30], [128, 240], [70, STRIDE + 50], [250, 3 * STRIDE + 250]]) assert.equal(g1.tile(x, y), g2.tile(x, y), "la misma semilla da el mismo mapa");
+  assert.ok(g1.grid.chunks.size < 64, "solo existen las zonas que alguien miró");
+  // hay de todo: montañas, cuevas abiertas abajo y los recursos nuevos
+  const seen = new Set();
+  for (let lvl = 0; lvl <= DEPTHS; lvl++) for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) seen.add(g1.tile(x, lvl * STRIDE + y));
+  for (const t of ["rock", "water", "tree", "cave", "coal_seam", "silver_ore", "gem_vein", "mushroom_patch", "salt_flat"]) assert.ok(seen.has(t), `aparece ${t}`);
+  assert.ok(Object.values(g1.structures).some(s => s.type === "stairs" && s.by === "la montaña"), "hay bocas de cueva que bajan");
+  // guardar y cargar: el archivo lleva solo lo cambiado y al volver está todo igual
+  const file = path.join(os.tmpdir(), `hondura-test-${process.pid}.json`);
+  g1.setTile(g1.spawn.x + 1, g1.spawn.y, "tunnel");
+  g1.save(file);
+  assert.ok(fs.statSync(file).size < 400_000, "el archivo guardado es chico");
+  const g3 = World.load(file);
+  assert.equal(g3.tile(g1.spawn.x + 1, g1.spawn.y), "tunnel");
+  assert.equal(g3.tile(200, 3 * STRIDE + 200), g1.tile(200, 3 * STRIDE + 200));
+  assert.equal(g3.caverns.length, g1.caverns.length, "no se vuelven a crear cavernas al cargar");
+  fs.unlinkSync(file);
+  // las criaturas lejos de todo habitante no se mueven
+  const lone = g3.spawnCreature(g3.speciesFor("superficie"), 250, 250);
+  for (let i = 0; i < 20; i++) g3.step();
+  assert.deepEqual([lone.x, lone.y], [250, 250], "lejos de todos, quieta");
+  // nuevos recursos y recetas
+  const M = g3.agents[g3.join("Mina", "", { vocation: "excavador" }).id];
+  const [mx, my] = (() => { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (g3.tile(x, STRIDE + y) === "coal_seam" && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => g3.passable(x + dx, STRIDE + y + dy))) return [x, STRIDE + y]; })();
+  const free = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => [mx + dx, my + dy]).find(([x, y]) => g3.passable(x, y));
+  M.x = free[0]; M.y = free[1]; M.inventory = { pickaxe: 1 };
+  for (const k in g3.creatures) delete g3.creatures[k];
+  let rr = g3.act(M, "gather", { resource: "coal" }); assert.ok(rr.ok, rr.message);
+  for (let i = 0; i < 15; i++) { M.hunger = 0; M.energy = 100; g3.step(); }
+  assert.ok(M.inventory.coal >= 1, M.lastResult);
+  g3.structures[g3.key(M.x, M.y)] = { type: "kiln", by: "t", hp: 50 };
+  rr = g3.act(M, "craft", { recipe: "coke" }); assert.ok(rr.ok, rr.message);
+  for (let i = 0; i < 10; i++) { M.hunger = 0; M.energy = 100; g3.step(); }
+  assert.equal(M.inventory.charcoal, 2, "el carbón de piedra da carbón");
+  // un mundo guardado con el mapa viejo (96×60, pisos cada 80 filas) pasa al grande sin perder nada
+  const oldTiles = Array.from({ length: 300 }, (_, y) => Array.from({ length: 96 }, (_, x) => y % 80 >= 60 ? "bedrock" : y < 80 ? (x === 5 ? "tree" : "grass") : "rock"));
+  oldTiles[85][10] = "tunnel";
+  const legacy = { seed: 9, tick: 500, tiles: oldTiles, structures: { "10,5": { type: "stairs", by: "Ana", hp: 9999 }, "10,85": { type: "stairs_up", by: "Ana", hp: 9999 } }, chests: { "11,85": { ore: 2 } },
+    agents: {}, log: [], nextEventId: 1, regrow: [{ x: 5, y: 3, tile: "tree", at: 900 }], spawn: { x: 48, y: 30 }, caverns: [{ id: 0, cells: [[20, 170]], revealed: false, level: 2, treasure: {} }],
+    species: [], creatures: { c1: { id: "c1", sp: 0, x: 30, y: 250, hp: 5 } }, nextCreature: 2, fortresses: {}, discovered: [], regions: [{ id: 0, name: "Llanos de Prueba", x0: 0, x1: 96, y0: 0, y1: 60 }], births: [], nextBirth: 1, materials: 1 };
+  const lw = new World(JSON.parse(JSON.stringify(legacy))); lw.migrate();
+  assert.equal(lw.tile(5, 10), "tree", "la superficie queda igual y en el mismo lugar");
+  assert.equal(lw.tile(10, STRIDE + 5), "tunnel", "lo excavado abajo se corre al piso nuevo");
+  assert.equal(lw.structureAt(10, STRIDE + 5)?.type, "stairs_up"); assert.equal(lw.structureAt(10, 5)?.type, "stairs");
+  assert.deepEqual(lw.chests[lw.key(11, STRIDE + 5)], { ore: 2 });
+  assert.deepEqual(lw.caverns[0].cells[0], [20, 2 * STRIDE + 10]);
+  assert.equal(lw.creatures.c1.y, 3 * STRIDE + 10);
+  assert.equal(lw.regionOf(10, 10).name, "Llanos de Prueba", "las regiones de antes se conservan");
+  assert.ok(lw.regionOf(200, 200), "y hay regiones nuevas en lo nuevo");
+  assert.ok(lw.species.length >= 16, "hay especies para las cavernas nuevas");
+}
+
+// Tope de lo que recibe cada enano por decisión: si un cambio lo pasa, las pruebas fallan y no se publica.
+// Así ninguna mecánica nueva (mapa, oficios, puntos…) puede subir el gasto en Anthropic sin que se note.
+{
+  const PERCEPTION_MAX = 6000; // caracteres de lo que percibe en cada turno (sin la leyenda, que va en la parte fija)
+  const FIXED_MAX = 7000; // recetas + estructuras + leyenda, que van en la parte fija (cacheada) de cada enano
+  const { rules } = await import("./actions.js");
+  for (const a of Object.values(w.agents).filter(a => a.alive)) {
+    const o = w.observe(a); delete o.map.legend;
+    const n = JSON.stringify(o).length;
+    assert.ok(n <= PERCEPTION_MAX, `lo que percibe ${a.name} pesa ${n} caracteres (tope ${PERCEPTION_MAX})`);
+  }
+  const r = rules();
+  const fixed = JSON.stringify(r.recipes).length + JSON.stringify(Object.fromEntries(Object.entries(r.structures).map(([k, s]) => [k, { cost: s.cost }]))).length + JSON.stringify(LEGEND).length;
+  assert.ok(fixed <= FIXED_MAX, `la parte fija pesa ${fixed} caracteres (tope ${FIXED_MAX})`);
 }
 
 // méritos, encargos y estima

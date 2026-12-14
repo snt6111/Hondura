@@ -43,7 +43,7 @@ export const TALENT = {
 };
 
 const STATION_SKILL = { forge: "herreria", campfire: "cocina", workshop: "artesania", tannery: "artesania", kiln: "alfareria", smelter: "fundicion", loom: "tejeduria" };
-const GATHER_SKILL = { copper_ore: "excavacion", tin_ore: "excavacion", clay: "recoleccion", sand: "recoleccion", fiber: "recoleccion", stone: "excavacion", ore: "excavacion", wood: "tala", berries: "recoleccion", water: "recoleccion" };
+const GATHER_SKILL = { coal: "excavacion", silver_ore: "excavacion", rough_gem: "excavacion", mushroom: "recoleccion", salt: "recoleccion", copper_ore: "excavacion", tin_ore: "excavacion", clay: "recoleccion", sand: "recoleccion", fiber: "recoleccion", stone: "excavacion", ore: "excavacion", wood: "tala", berries: "recoleccion", water: "recoleccion" };
 
 // Qué habilidad usa una tarea en curso (o null si ninguna).
 export function skillOfTask(t, recipes) {
