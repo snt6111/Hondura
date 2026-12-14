@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { World } from "./world.js";
 import { validate, rules } from "./actions.js";
+import { bloqueDeRed } from "./red.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, "..");
@@ -23,7 +24,8 @@ const world = World.load(DATA) || World.create(Number(process.env.SEED) || undef
 console.log(`Mundo cargado: ${world.clock()}, ${Object.keys(world.agents).length} habitantes, semilla ${world.seed}`);
 
 // ---------- límites anti-abuso ----------
-const joinsByIp = new Map(); // ip -> [timestamps]
+// ip -> [timestamps]. Cuenta por bloque de red (ver bloqueDeRed): con IPv6 una sola persona tiene millones de direcciones.
+const joinsByIp = new (class extends Map { get(ip) { return super.get(bloqueDeRed(ip)); } set(ip, v) { return super.set(bloqueDeRed(ip), v); } })();
 const lastActTick = new Map(); // agentId -> tick
 const reqBucket = new Map(); // ip -> {n, t}
 
@@ -44,12 +46,22 @@ function rateLimited(ip) {
 }
 
 // ---------- helpers HTTP ----------
+// Encabezados de seguridad: el navegador no adivina tipos (nosniff) y no manda la dirección de origen a otros sitios.
+// La página del observador además solo puede cargar cosas de este mismo sitio y ninguna otra web la puede meter adentro.
+// (Es una segunda capa: la página ya escapa todo el texto que escriben los jugadores.)
+const SAFE_HEADERS = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+const PAGE_HEADERS = {
+  "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "x-frame-options": "DENY",
+};
 function send(res, code, body, type = "application/json; charset=utf-8") {
   res.writeHead(code, {
     "content-type": type,
     "access-control-allow-origin": "*",
     "access-control-allow-headers": "authorization, content-type",
     "cache-control": "no-store",
+    ...SAFE_HEADERS,
+    ...(type.startsWith("text/html") ? PAGE_HEADERS : {}),
   });
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
@@ -152,7 +164,11 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: "No existe. Mirá /guia" });
   } catch (e) {
-    return send(res, 400, { error: e.message });
+    // Los errores del juego (nombre repetido, JSON inválido, sin lugar…) se explican. Una falla interna no le muestra
+    // al visitante cómo está hecho el servidor por dentro: queda en el registro.
+    if (e?.constructor === Error) return send(res, 400, { error: e.message });
+    console.error(`Error interno en ${req.method} ${url.pathname}:`, e);
+    return send(res, 500, { error: "Error interno. Probá de nuevo en un rato." });
   }
 });
 
@@ -181,5 +197,7 @@ server.requestTimeout = 15_000;
 server.headersTimeout = 10_000;
 // limpiar contadores viejos para que no crezcan sin fin
 setInterval(() => { const now = Date.now(); for (const [ip, b] of reqBucket) if (now - b.t > 60_000) reqBucket.delete(ip); for (const [ip, ts] of joinsByIp) if (!ts.some(t => now - t < 3600_000)) joinsByIp.delete(ip); }, 60_000);
+// la última acción de cada habitante solo sirve para el tick actual: lo viejo se borra (antes crecía sin fin)
+setInterval(() => { for (const [id, tick] of lastActTick) if (tick < world.tick - 1) lastActTick.delete(id); }, 60_000);
 
 server.listen(PORT, () => console.log(`Mundo escuchando en http://localhost:${PORT}  (observador: /  guía para agentes: /guia)`));

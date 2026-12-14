@@ -270,6 +270,14 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   assert.ok(F.hunger < cold, "la ropa abrigada ayuda");
 }
 
+// cupo de habitantes nuevos por red: IPv4 por dirección, IPv6 por bloque /64
+{
+  const { bloqueDeRed } = await import("./red.js");
+  assert.equal(bloqueDeRed("::ffff:1.2.3.4"), "1.2.3.4");
+  assert.equal(bloqueDeRed("2001:db8:abcd:12:1:2:3:4"), bloqueDeRed("2001:db8:abcd:12::99"), "misma casa, mismo cupo");
+  assert.notEqual(bloqueDeRed("2001:db8:abcd:12::1"), bloqueDeRed("2001:db8:abcd:13::1"));
+}
+
 // pisos de profundidad
 {
   assert.equal(w.grid.length, TOTAL_H, "hay tres pisos abajo");
