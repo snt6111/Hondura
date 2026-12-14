@@ -411,6 +411,60 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   assert.match(w.observe(H2).you.goal.text, /restos de Mena/);
 }
 
+// órdenes largas: plan, galería, juntar varias unidades y corte por peligro
+{
+  const { validate } = await import("./actions.js");
+  assert.equal(validate("plan", { steps: [{ action: "gather", args: { resource: "wood" }, times: 3 }] }), null);
+  assert.ok(validate("plan", { steps: [{ action: "plan", args: { steps: [] } }] }), "no se anida un plan");
+  assert.match(validate("plan", { steps: [{ action: "dig", args: { x: 1 } }] }), /Paso 1 \(dig\): Falta el parámetro y/);
+  assert.ok(validate("plan", { steps: [{ action: "wait", args: {}, times: 99 }] }), "times tiene tope");
+  assert.equal(validate("gather", { resource: "wood" }), null, "amount es opcional");
+  assert.ok(validate("gather", { resource: "wood", amount: 0 }));
+  const O = w.agents[w.join("Orfeo", "", { vocation: "excavador" }).id];
+  const calm = () => { for (const k in w.creatures) delete w.creatures[k]; O.health = 100; O.hunger = 0; O.energy = 100; };
+  const until = (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) { calm(); w.step(); } };
+  // un punto libre con al menos 4 casillas de roca seguidas hacia el este, en el mismo piso
+  let spot = null;
+  for (let y = 5; y < H - 5 && !spot; y++) for (let x = 5; x < W - 40 && !spot; x++) {
+    if (!w.passable(x, y) || w.occupied(x, y) || w.structureAt(x, y)) continue;
+    let k = 1; while (k <= 6 && w.tile(x + k, y) === "rock" && !w.structureAt(x + k, y)) k++;
+    if (k > 4) spot = { x, y, len: k - 1 };
+  }
+  assert.ok(spot, "hay una pared de roca para probar la galería");
+  calm(); place(O, spot.x, spot.y); O.inventory = { pickaxe: 1 };
+  assert.ok(!w.act(O, "dig_tunnel", { x: spot.x + 31, y: spot.y }).ok, "la galería tiene tope");
+  let rr = w.act(O, "dig_tunnel", { x: spot.x + spot.len, y: spot.y }); assert.ok(rr.ok, rr.message);
+  assert.ok(w.observe(O).you.plan, "se ve la orden larga");
+  assert.match(w.observe(O).you.doing, /orden larga/);
+  until(() => !O.plan);
+  for (let i = 1; i <= spot.len; i++) assert.ok(w.passable(spot.x + i, spot.y), `la casilla ${i} de la galería quedó abierta`);
+  assert.ok((O.inventory.stone || 0) >= spot.len, "juntó la piedra de cada casilla");
+  assert.match(O.lastResult, /Terminaste tu galería/);
+  // juntar varias unidades con un solo pedido
+  const wood0 = O.inventory.wood || 0;
+  rr = w.act(O, "gather", { resource: "wood", amount: 3 });
+  if (rr.ok) { until(() => !O.plan, 2000); assert.equal((O.inventory.wood || 0) - wood0, 3, "juntó 3 de madera"); }
+  // plan de varios pasos que se corta si aparece una criatura peligrosa
+  calm(); O.inventory = { pickaxe: 1 };
+  rr = w.act(O, "plan", { steps: [{ action: "gather", args: { resource: "stone" }, times: 5 }] }); assert.ok(rr.ok, rr.message);
+  const bad = w.species.findIndex(x => x.traits.at(-1) !== "dócil");
+  const near = w.randomNear(O, 2);
+  w.spawnCreature(bad, near.x, near.y);
+  w.step();
+  assert.equal(O.plan, null, "el peligro corta la orden larga");
+  assert.ok(O.inbox.some(m => /Cortaste tu orden larga: hay una criatura/.test(m.text || m)), "y se entera");
+  // una acción nueva reemplaza la orden; hablar no
+  calm(); O.task = null;
+  assert.ok(w.act(O, "plan", { steps: [{ action: "wait", args: {} }, { action: "gather", args: { resource: "stone" }, times: 3 }] }).ok);
+  assert.ok(w.act(O, "say", { message: "Sigo cavando" }).ok); assert.ok(O.plan, "hablar no corta la orden");
+  assert.ok(w.act(O, "wait", {}).ok); assert.equal(O.plan, null, "otra acción la reemplaza");
+  // un paso que falla corta la orden y dice dónde
+  rr = w.act(O, "plan", { steps: [{ action: "say", args: { message: "voy" } }, { action: "craft", args: { recipe: "pickaxe" }, times: 2 }] });
+  assert.ok(!rr.ok && /se cortó en el paso 2 de 3 \(craft pickaxe\)/.test(O.lastResult), O.lastResult);
+  assert.equal(O.plan, null);
+  calm();
+}
+
 // historia
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);

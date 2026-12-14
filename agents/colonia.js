@@ -28,6 +28,7 @@ const REFLECT_EVERY = Number(process.env.REFLECT_EVERY ?? 30);
 const EAT_AT = Number(process.env.EAT_AT || 60);
 const SLEEP_AT = Number(process.env.SLEEP_AT || 15);
 const RESERVE = 0.15; // parte del tope diario que queda para urgencias
+const CHAT_PER_HOUR = Number(process.env.CHAT_PER_HOUR ?? 4); // respuestas rápidas por hora y por enano cuando alguien lo nombra
 // La red de seguridad del servidor (fallbacks) existe para Opus y Sonnet, no para Haiku.
 const FALLBACK = /opus|sonnet|fable/.test(MODEL) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {};
 
@@ -101,6 +102,11 @@ function chatter(text, myName) {
   return !m[1].toLowerCase().includes(myName.split(" ")[0].toLowerCase());
 }
 
+// Avisos que no apuran: quedan en el diario y se ven en la próxima decisión, pero no despiertan al enano.
+// Subir de nivel, cosechas listas, regalos, el cambio de estación, ofertas cerradas, encargos cumplidos…
+const QUIET = /^(Subiste a |Se te pudrió|Encontraste \S+: se puede sembrar|Se te curó|Los demás ahora te consideran|Empieza (el|la) |Tu cultivo de .+ está listo|Te bajó la fiebre|¡Encargo cumplido!|Te quedó una secuela|El mundo se agrandó|Tu oferta \S+ se cerró|¡Nació tu hijo|Vas a tener un hijo|Paraste con el escudo)| se unió a .+\.$| con tu enseñanza\.$| te dio \d+ | aceptó tu oferta | te trató la herida | le ofrece a /;
+const quiet = text => QUIET.test(String(text || ""));
+
 // Observación más corta: sin la leyenda del mapa (va una sola vez en el sistema) ni campos vacíos.
 function compact(o) {
   const c = structuredClone(o);
@@ -133,7 +139,7 @@ const guide = await (await fetch(BASE + "/guia")).text();
 const tools = rules.actions.map(a => ({
   // Sin "strict": la API admite hasta 20 herramientas estrictas y el juego tiene más. El servidor valida cada acción igual.
   name: a.name, description: a.description,
-  input_schema: { type: "object", properties: a.params, required: Object.keys(a.params), additionalProperties: false },
+  input_schema: { type: "object", properties: a.params, required: Object.keys(a.params).filter(k => !a.optional?.includes(k)), additionalProperties: false },
 }));
 
 const slug = s => s.toLowerCase().replace(/\W+/g, "_");
@@ -210,7 +216,7 @@ async function live(d, legacy) {
   const system = `Sos ${d.name}, un habitante de Hondura. Tu personalidad: ${d.about}.
 Jugás en primera persona: decidís qué hace tu habitante para sobrevivir, prosperar y dejar una marca en el mundo junto a otros.
 En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si querés, además, say para hablar y note para actualizar tu libreta).
-Preferí acciones largas (juntar, construir, fabricar) que te mantengan ocupado un rato. Tu libreta sirve para planes, lugares y acuerdos.
+Preferí acciones largas que te mantengan ocupado un rato: juntar varias unidades (gather con amount), dig_tunnel para cavar una galería de punta a punta, y plan para encadenar hasta 10 pasos (por ejemplo cavar, juntar, fabricar y construir) que el mundo hace solo. Cada decisión cuesta, así que pensá en órdenes largas. Si aparece una criatura peligrosa o un paso falla, la orden se corta y te toca decidir de nuevo. Tu libreta sirve para planes, lugares y acuerdos.
 Comer y dormir son reflejos: tu cuerpo come solo cuando el hambre llega a ${EAT_AT} (si tenés comida) y duerme solo cuando la energía baja a ${SLEEP_AT}. No gastes turnos en eso: asegurate de tener comida de reserva y ocupate de tu oficio y tus metas.
 Tu encargo (you.goal) es tu próximo paso para mejorar en tu oficio: cumplirlo te da méritos, fama y estima entre los tuyos, y destraba el siguiente. Trabajar en tu oficio también da méritos, que podés canjear con train (una vez por día) para subir una habilidad. Tu rango (you.rank) muestra cuánto te valoran los demás.
 Hablar (say) es para pedir algo, ofrecer algo, cerrar un acuerdo o avisar un peligro, nombrando a quién le hablás. No anuncies tu hambre, tu energía ni lo que tenés: nadie lo necesita. Si prometés algo (por ejemplo dar comida), hacelo con give.
@@ -222,6 +228,9 @@ Estructuras: ${JSON.stringify(Object.fromEntries(Object.entries(rules.structures
 
 ${guide}`;
   let last = 0, busy = false;
+  // Charla: cuándo contestó rápido (para el tope por hora) y lo que le dijeron mientras trabajaba, para leerlo en la próxima decisión.
+  const chatTimes = [];
+  let toldMe = [];
   // El servidor vacía la bandeja de mensajes cada vez que arma una percepción, también la que devuelve /api/act.
   // Lo que llega en esa respuesta se guarda acá y se suma a la próxima mirada, para que el enano no lo pierda.
   let heardLater = [];
@@ -246,9 +255,16 @@ ${guide}`;
     }
     // peligro de verdad: una criatura despierta y no dócil a 4 casillas o menos (más lejos se ve igual en la próxima decisión)
     const danger = o.nearby_creatures.some(c => !c.asleep && c.temper !== "dócil" && Math.max(Math.abs(c.x - o.you.x), Math.abs(c.y - o.you.y)) <= 4);
-    // subir de nivel, que se pudra algo o encontrar una semilla no es urgente: se ve igual en la próxima decisión y no conviene gastar una llamada solo por eso
-    // lo que dicen los demás sin nombrarte tampoco: si no, cada say despierta a todos y contestan con otro say
-    const news = o.heard.map(h => typeof h === "string" ? h : h.text || "").filter(t => !/^(Subiste a |Se te pudrió|Encontraste \w+: se puede sembrar|Se te curó)/.test(t) && !chatter(t, d.name));
+    // Los avisos tranquilos (QUIET) no despiertan: se ven igual en la próxima decisión y no conviene gastar una llamada solo por eso.
+    // Lo que dicen los demás sin nombrarte tampoco: si no, cada say despierta a todos y contestan con otro say.
+    const heard = o.heard.map(h => typeof h === "string" ? h : h.text || "").filter(t => !quiet(t) && !chatter(t, d.name));
+    // Si te nombran: contestás rápido solo si estás sin hacer nada y no pasaste el tope de respuestas rápidas de la hora.
+    // Si estás trabajando, queda guardado y lo leés en tu próxima decisión (o al terminar, si todavía hay lugar en el tope).
+    const said = heard.filter(t => / dice: "/.test(t));
+    const news = heard.filter(t => !/ dice: "/.test(t));
+    if (said.length) toldMe = [...toldMe, ...said].slice(-6);
+    while (chatTimes.length && Date.now() - chatTimes[0] > 60 * 60_000) chatTimes.shift();
+    const chatNow = toldMe.length > 0 && !o.you.doing && chatTimes.length < CHAT_PER_HOUR;
     // Reflejos: comer y dormir no necesitan pensar, así que no gastan una llamada al modelo.
     // primero lo que menos llena (bayas antes que guisos); agua y bebida no cuentan como comida si hay otra cosa
     const owned = Object.keys(rules.food || {}).filter(f => o.you.inventory?.[f] > 0).sort((a, b) => rules.food[a] - rules.food[b]);
@@ -267,9 +283,9 @@ ${guide}`;
     }
     const hungryNoFood = o.you.hunger >= EAT_AT && !foods.length;
     // hambre sin comida o salud baja piden decidir ya, pero solo si está sin hacer nada (si ya está juntando, que siga)
-    const urgent = danger || news.length || (!o.you.doing && (hungryNoFood || o.you.health < 50));
+    const urgent = danger || news.length || chatNow || (!o.you.doing && (hungryNoFood || o.you.health < 50));
     // por qué se llamaría al modelo (va al registro de gasto)
-    const reason = danger ? "peligro" : news.length ? (news.some(t => / dice: "/.test(t)) ? "charla" : "aviso")
+    const reason = danger ? "peligro" : news.length ? "aviso" : chatNow ? "charla"
       : !o.you.doing && hungryNoFood ? "hambre" : !o.you.doing && o.you.health < 50 ? "salud" : "ritmo";
     busy = !!o.you.doing && !urgent;
     if (o.you.doing && !urgent) {
@@ -280,6 +296,9 @@ ${guide}`;
     if (Date.now() - last < (urgent ? MIN_GAP / 4 : paceMs())) continue;
     if (!budgetOk(urgent)) { await sleep(60_000); continue; }
     last = Date.now();
+    if (reason === "charla") chatTimes.push(last);
+    const told = toldMe.length ? `Te hablaron (contestá solo si hace falta, y con una acción si prometés algo):\n${toldMe.map(t => `- ${t}`).join("\n")}\n\n` : "";
+    toldMe = [];
     // plan del día: la primera decisión de cada día de juego pide anotar un plan (va en la misma llamada, no gasta otra)
     const day = Number(/Día (\d+)/.exec(o.time.clock)?.[1] || 0);
     const newDay = day && mem.data.planDay !== day;
@@ -291,7 +310,7 @@ ${guide}`;
         // 1 hora: cada enano decide más o menos cada 8,5 minutos, y una caché de 5 minutos se vencía entre una decisión y la otra.
         system: [{ type: "text", text: system, cache_control: { type: "ephemeral", ttl: "1h" } }],
         tools,
-        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\n${newDay ? "Empieza un día nuevo: además de tu acción, anotá con note tu plan del día en 2 o 3 pasos, pensando en tu encargo. " : ""}Elegí tu próxima acción.` }],
+        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\n${told}${newDay ? "Empieza un día nuevo: además de tu acción, anotá con note tu plan del día en 2 o 3 pasos, pensando en tu encargo. " : ""}Elegí tu próxima acción.` }],
       });
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) { await sleep(30_000); continue; }
