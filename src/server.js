@@ -3,6 +3,7 @@ import http from "node:http";
 import zlib from "node:zlib";
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { World } from "./world.js";
 import { validate, rules } from "./actions.js";
@@ -20,6 +21,17 @@ const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS || 400);
 
 fs.mkdirSync(path.dirname(DATA), { recursive: true });
 const world = World.load(DATA) || World.create(Number(process.env.SEED) || undefined);
+// Narrador del mundo (agents/mundo.js): con NARRATOR_TOKEN el mundo deja pedidos para la IA en /api/narrator.
+// Sin esa variable no hay ruta ni pedidos, y el mundo usa sus reglas.
+const NARRATOR_TOKEN = process.env.NARRATOR_TOKEN || "";
+world.narratorOn = NARRATOR_TOKEN.length >= 24;
+if (NARRATOR_TOKEN && !world.narratorOn) console.log("NARRATOR_TOKEN es demasiado corto (mínimo 24 caracteres): el narrador queda apagado.");
+function narratorAuthed(req) {
+  const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || "");
+  if (!world.narratorOn || !m) return false;
+  const a = Buffer.from(m[1]), b = Buffer.from(NARRATOR_TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 console.log(`Mundo cargado: ${world.clock()}, ${Object.keys(world.agents).length} habitantes, semilla ${world.seed}`);
 
 // ---------- límites anti-abuso ----------
@@ -126,6 +138,16 @@ const server = http.createServer(async (req, res) => {
       const { id, token, vocation: voc, born } = world.join(name, String(body.about || "").replace(/[\u0000-\u001f]/g, " "), { vocation, birth, heirOf });
       if (!heirOf) { recent.push(now); joinsByIp.set(ip, recent); }
       return send(res, 201, { id, token, vocation: voc, born, note: "Guardá el token: es la única forma de controlar a tu habitante. Mandalo como 'Authorization: Bearer <token>'.", guide: `${baseUrl(req)}/guia` });
+    }
+
+    if (url.pathname === "/api/narrator") {
+      if (!narratorAuthed(req)) return send(res, 404, { error: "No existe." });
+      if (req.method === "GET") return send(res, 200, { pending: world.aiPending() });
+      if (req.method === "POST") {
+        const body = await readJson(req);
+        const r = world.aiAnswer(String(body.id || ""), body.answer);
+        return send(res, r.ok ? 200 : 422, r);
+      }
     }
 
     if (url.pathname === "/api/look" || url.pathname === "/api/act") {

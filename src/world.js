@@ -8,6 +8,7 @@ import { TAME_FOOD, PEN_RANGE, MAX_PEN, BEAST_RENOWN, tameChance, trophyOf } fro
 import { SEASON_TEMP, UNDERGROUND_TEMP, HEAT, COLD, HOT, DISEASES, IMMUNE_TICKS, CHANCE, tempWord, diseaseFactor, sickView } from "./health.js";
 import { MOOD_START, GOOD_FOOD, DEMANDS, moodWord, moodFactor, feel, moodTarget } from "./mood.js";
 import { EVENT_CHANCE, COLD_SNAP_DAYS, COLD_SNAP_DROP, REQUEST_EVERY, REQUEST_DAYS, REQUEST_HONOR, REQUESTS, howWell, pickEvent, makePrehistory, ruinLore } from "./director.js";
+import { AI_WAIT_TICKS, MAX_QUEUE, CHRONICLE_EVERY_MS, SUMMARY_EVERY_MS, MAX_WORLD_CHRONICLE, MAX_MASTERWORKS, checkAnswer, ruleMasterworkName } from "./narrator.js";
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash } from "./terrain.js";
@@ -251,11 +252,15 @@ export const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y))
 // Distancia "en columna": proyecta los dos puntos a la superficie (el territorio de una fortaleza incluye lo que hay debajo).
 export const colDist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs((a.y % STRIDE) - (b.y % STRIDE)));
 
+// Lo que el cronista del mundo no lee: lo que escriben los habitantes y sus propios avisos.
+const AI_SKIP_EVENTS = new Set(["say", "offer", "world_chronicle", "masterwork_name"]);
+
 export class World {
   constructor(state) {
     const { tiles, grid, ...rest } = state;
     Object.assign(this, rest);
     // los mundos de antes guardaban todas las casillas en una tabla; se pasan al mapa por zonas en migrate()
+    Object.defineProperty(this, "narratorOn", { value: false, writable: true, enumerable: false });
     Object.defineProperty(this, "legacyTiles", { value: Array.isArray(tiles) ? tiles : null, writable: true, enumerable: false });
     const opts = { seed: this.seed || 1, w: W, h: H, stride: STRIDE, levels: DEPTHS + 1, palette: Object.keys(TILES), onNew: (cx, cy) => this.populateChunk(cx, cy) };
     Object.defineProperty(this, "grid", { value: grid && !Array.isArray(grid) ? Grid.fromJSON(grid, opts) : new Grid(opts), writable: true, enumerable: true });
@@ -1423,7 +1428,7 @@ export class World {
     this.creaturesStep();
     this.maybeRaid();
     if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); this.animalsDay(); this.civsDay(); this.moodDay(); this.directorDay(); }
-    if (this.tick % 6 === 0) { this.growPlots(season); for (const a of Object.values(this.agents)) if (a.alive) { this.healthStep(a); this.moodStep(a); } }
+    if (this.tick % 6 === 0) { this.aiStep(); this.growPlots(season); for (const a of Object.values(this.agents)) if (a.alive) { this.healthStep(a); this.moodStep(a); } }
     if (this.tick % 5 === 0) for (const a of Object.values(this.agents)) if (a.alive) this.updateGoals(a);
     for (const t of (this.trades || []).filter(t => this.tick - t.tick >= OFFER_TICKS)) this.closeTrade(t, "venció");
     // los arbustos y árboles vuelven a crecer
@@ -1862,6 +1867,70 @@ export class World {
     this.emit("burial", `${by.name} enterró a ${d.name} en (${x},${y}).`, { agent: by.id });
   }
 
+  // ---------- IA del mundo (gasto bajo): pedidos para el narrador externo, con regla de respaldo ----------
+  // narratorOn lo prende el servidor si hay NARRATOR_TOKEN; no se guarda con el mundo.
+  aiAsk(kind, data, about = null) {
+    if (!this.narratorOn) return this.aiFallback({ kind, data, about });
+    const q = (this.aiQueue ||= []);
+    while (q.length >= MAX_QUEUE) this.aiFallback(q.shift());
+    const req = { id: `ia${(this.aiNext = (this.aiNext || 0) + 1)}`, kind, data, about, tick: this.tick };
+    q.push(req);
+    return req;
+  }
+  aiPending() { return (this.aiQueue || []).map(({ id, kind, data }) => ({ id, kind, data })); }
+  aiAnswer(id, answer) {
+    const q = this.aiQueue || [], i = q.findIndex(r => r.id === id);
+    if (i < 0) return { ok: false, message: "Ese pedido ya no está (venció o ya se contestó)." };
+    const req = q[i], v = checkAnswer(req.kind, answer);
+    if (v.error) return { ok: false, message: v.error };
+    q.splice(i, 1);
+    this.aiApply(req, v);
+    return { ok: true };
+  }
+  // Cada 6 ticks: vencen los pedidos sin respuesta y, con narrador, se piden la crónica del día y el resumen de la semana.
+  aiStep(now = Date.now()) {
+    for (const r of (this.aiQueue || []).filter(r => this.tick - r.tick >= AI_WAIT_TICKS)) { this.aiQueue.splice(this.aiQueue.indexOf(r), 1); this.aiFallback(r); }
+    if (!this.narratorOn) return;
+    const pending = k => (this.aiQueue || []).some(r => r.kind === k);
+    this.aiClock ||= { chronicle: now, summary: now, lastEvent: this.log.at(-1)?.id || 0 };
+    if (now - this.aiClock.chronicle >= CHRONICLE_EVERY_MS && !pending("cronica")) {
+      const evs = this.log.filter(e => e.id > this.aiClock.lastEvent && !AI_SKIP_EVENTS.has(e.type));
+      this.aiClock.chronicle = now;
+      if (evs.length) {
+        this.aiClock.lastEvent = this.log.at(-1).id;
+        const pick = evs.length > 40 ? evs.filter((_, i) => i % Math.ceil(evs.length / 40) === 0) : evs;
+        this.aiAsk("cronica", { from: evs[0].clock, to: evs.at(-1).clock, events: pick.map(e => String(e.text).slice(0, 160)) });
+      }
+    }
+    if (now - this.aiClock.summary >= SUMMARY_EVERY_MS && !pending("resumen")) {
+      this.aiClock.summary = now;
+      const days = (this.worldChronicle || []).filter(e => e.kind === "día").slice(-7).map(e => e.text);
+      if (days.length) this.aiAsk("resumen", { entries: days });
+    }
+  }
+  aiApply(req, v) {
+    if (req.kind === "cronica" || req.kind === "resumen") {
+      (this.worldChronicle ||= []).push({ day: Math.floor(this.tick / TICKS_PER_DAY) + 1, clock: this.clock(), kind: req.kind === "cronica" ? "día" : "semana", text: v.text });
+      this.worldChronicle = this.worldChronicle.slice(-MAX_WORLD_CHRONICLE);
+      this.emit("world_chronicle", req.kind === "cronica" ? "El cronista del mundo escribió una entrada nueva." : "El cronista del mundo escribió el resumen de la semana.");
+    } else if (req.kind === "obra") {
+      const a = this.agents[req.about], { item } = req.data;
+      (this.masterworks ||= []).push({ item, by: req.data.maker, name: v.name, desc: v.desc || "", day: Math.floor(this.tick / TICKS_PER_DAY) + 1 });
+      this.masterworks = this.masterworks.slice(-MAX_MASTERWORKS);
+      if (a) {
+        ((a.mwNames ||= {})[item] = v.name);
+        this.notify(a, `Tu obra maestra (${item}) se llama «${v.name}»${v.desc ? `: ${v.desc}` : "."}`);
+        this.chronicle(a, `Bautizó su obra maestra: «${v.name}» (${item}).`);
+      }
+      this.emit("masterwork_name", `La obra maestra de ${req.data.maker} se llama «${v.name}».`, a ? { agent: a.id } : {});
+    }
+  }
+  // Sin narrador (o sin respuesta a tiempo): la crónica y el resumen no se escriben; la obra recibe un nombre por regla.
+  aiFallback(req) {
+    if (req.kind === "obra") this.aiApply(req, { name: ruleMasterworkName(Math.random, req.data.maker), desc: "" });
+    return null;
+  }
+
   // ---------- historia previa, narrador de eventos y pedidos del cabecilla ----------
   ensureHistory() {
     this.prehistory ||= makePrehistory(mulberry32((this.seed || 1) + 21), placeName, this.civs.map(c => ({ name: c.name, desc: kindOf(c).desc })), this.regions);
@@ -2240,6 +2309,7 @@ export class World {
             this.chronicle(a, `Hizo una obra maestra: ${made}.`);
             this.emit("masterwork", `${a.name} hizo una obra maestra: ${made}.`, { agent: a.id });
             const f = this.fortressOf(a); if (f) this.fortressLog(f, `${a.name} hizo una obra maestra: ${made}.`);
+            this.aiAsk("obra", { item: made, maker: a.name, vocation: a.vocation, fortress: f?.name || null, region: this.regionOf(a.x, a.y)?.name || null }, a.id);
           }
         }
         (a.made ||= {})[t.recipe] = (a.made[t.recipe] || 0) + 1;
@@ -2516,6 +2586,8 @@ export class World {
         orders: o.orders.slice(-3), chronicle: o.chronicle.slice(-8),
       })),
       history: this.prehistory?.events || [],
+      world_chronicle: (this.worldChronicle || []).slice(-20),
+      masterworks: (this.masterworks || []).slice(-20),
       director: (this.directorLog || []).slice(-10),
       bestiary: this.discovered.map(i => ({ title: this.species[i].title, description: this.species[i].description, danger: this.species[i].danger, habitat: this.species[i].habitat })),
       log: this.log.slice(-60),
