@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { World, FOOD, RECIPES } from "../src/world.js";
 import { WEAPONS } from "../src/combat.js";
-import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, goalCond, DEFAULT_PRIO } from "./capataz.js";
+import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, goalCond, DEFAULT_PRIO, setMeta, metaView } from "./capataz.js";
 import { rules } from "../src/actions.js";
 import { Vinculos, relationLabel } from "./social.js";
 import { Memoria, importantEntry } from "./memoria.js";
@@ -147,9 +147,42 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.deepEqual(haul.args.steps.slice(1).map(st => st.args.item), ["stone", "wood"]);
   delete w.structures[w.key(ch.x, ch.y)];
 
+  // metas propias: se validan, el capataz las trabaja antes que el encargo y se cumplen solas
+  {
+    const ms = newCapatazState();
+    assert.match(setMeta(K, ms, { texto: "Bailar", hacer: "bailar:mucho" }), /No entendí/);
+    assert.match(setMeta(K, ms, { texto: "x", hacer: "construir:castillo" }), /No existe/);
+    assert.equal(ms.meta, null);
+    assert.match(metaView(o, ms), /No tenés meta propia/);
+    setMeta(K, ms, { texto: "Una mesa para comer juntos", hacer: "construir:table", cantidad: 2 });
+    const mj = nextJob(K, o, ms, 1e9);
+    assert.match(mj.why, /^meta: Una mesa/, "la meta va antes que el encargo");
+    assert.deepEqual(mj.args.steps.map(st => st.action), ["gather", "craft", "build"]);
+    assert.match(metaView(o, ms), /\(0\/2\)/);
+    // terminó bien: suma uno; con dos, se cumple y queda la noticia
+    nextJob(K, { ...o, last_result: "Construiste table. Terminaste tu orden larga." }, ms, 1e9 + 1);
+    assert.equal(ms.meta.hechos, 1);
+    nextJob(K, { ...o, last_result: "Construiste table. Terminaste tu orden larga." }, ms, 1e9 + 2);
+    assert.equal(ms.meta, null, "meta cumplida");
+    assert.deepEqual(ms.news, ["¡Cumplí mi meta propia: Una mesa para comer juntos!"]);
+    assert.match(metaView(o, ms), /ya cumpliste: Una mesa/);
+    // juntar: se mide por lo que tiene encima
+    setMeta(K, ms, { texto: "Reserva de piedra", hacer: "juntar:stone", cantidad: 5 });
+    const g5 = nextJob(K, { ...o, you: { ...o.you, inventory: { berries: 6, stone: 2 } } }, ms, 1e9);
+    assert.deepEqual(g5.args.steps, [{ action: "gather", args: { resource: "stone" }, times: 3 }]);
+    nextJob(K, { ...o, you: { ...o.you, inventory: { berries: 6, stone: 5 } } }, ms, 1e9);
+    assert.equal(ms.meta, null, "con 5 encima, cumplida");
+    // prioridades guardadas antes de las metas: la meta se mete igual
+    const old = { ...newCapatazState(), prio: ["comida", "encargo", "oficio"] };
+    setMeta(K, old, { texto: "Lanzas", hacer: "fabricar:spear", cantidad: 1 });
+    assert.match(nextJob(K, o, old, 1e9).why, /^meta/);
+    assert.match(setMeta(K, old, { hacer: "ninguna" }), /Dejaste/);
+  }
+
   // Sin modelo, unos días de juego: el enano casi nunca queda parado y avanza en la casa.
   C.task = null; C.plan = null; C.inventory = { berries: 6 }; C.hunger = 0; C.energy = 100;
   const ps = newPilotState(), csim = newCapatazState();
+  setMeta(K, csim, { texto: "Dos mesas para la casa", hacer: "construir:table", cantidad: 2 });
   let idle = 0, jobs = 0, t0 = 1e9;
   const T = 1500;
   for (let i = 0; i < T; i++) {
@@ -166,9 +199,10 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
     w.step();
   }
   const done = w.fortresses[C.fortress]?.homeDone || [];
-  if (process.env.CAPATAZ_DEBUG) console.log(`capataz: parado ${idle}/${T}, ${jobs} trabajos, casa: ${done.join(", ")}, encargo: ${w.goalOf(C)?.text}`);
+  if (process.env.CAPATAZ_DEBUG) console.log(`capataz: parado ${idle}/${T}, ${jobs} trabajos, casa: ${done.join(", ")}, metas: ${csim.done.join(", ")}, encargo: ${w.goalOf(C)?.text}`);
   assert.ok(C.alive, "sigue vivo");
   assert.ok(idle / T < 0.15, `parado ${idle} de ${T} ticks`);
+  assert.deepEqual(csim.done, ["Dos mesas para la casa"], "y cumplió su meta propia");
   assert.ok(done.includes("fogon") && done.includes("camas"), `la casa avanzó solo con el capataz: ${done.join(", ")} (${jobs} trabajos)`);
   // con el capataz trabajando, cuando le toca pensar se llama al modelo aunque esté ocupado; con una orden del modelo, no
   const ob = w.observe(C);
