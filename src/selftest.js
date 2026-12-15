@@ -4,6 +4,7 @@ import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND } fr
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import "../agents/selftest.js"; // pruebas de los enanos (piloto automático y lo que venga), sin red ni modelo
 import { weaponOf, shieldOf, edge, weaponHint } from "./combat.js";
 
 const w = World.create(123);
