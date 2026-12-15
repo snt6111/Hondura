@@ -17,6 +17,7 @@ import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
 import { CROPS, WILD_SEEDS, SEASONS, seasonOf, rotInventory } from "./farming.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, RUST_AFTER_DAYS, RUST_PER_DAY, TALENT, skillOfTask, levelOf, skillLevel, skillsView, bestSkill, describeSkill } from "./skills.js";
+import { HOME_STEPS, HOME_HONOR, FOUND_MERITS, JOIN_MERITS, HOME_FOOD, HOME_BED_ENERGY, HOME_SLEEP_MOOD, NO_HOME } from "./hogar.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, trainCost, trainGain, estimaOf, rankOf, titleOf, baseOf, progressOf, currentGoal, isLastOfChain } from "./merits.js";
 
 // El mundo grande: cada piso mide 256×256 casillas y se arma solo a partir de la semilla, por zonas de 32×32
@@ -618,6 +619,70 @@ export class World {
     if ((TALENT[a.vocation] || []).includes(skill)) a.merit = (a.merit || 0) + MERIT_PER_JOB;
   }
 
+  // ---------- hogar: encargos de colonia y de la casa (ver src/hogar.js) ----------
+  // Cuánto hay de cada paso del hogar dentro del territorio de f: [{ key, text, have, need, done }].
+  homeStatus(f) {
+    const inside = [];
+    for (const [k, st] of Object.entries(this.structures)) {
+      const [x, y] = k.split(",").map(Number);
+      if (colDist(f, { x, y }) <= FORT_RADIUS) inside.push([k, st]);
+    }
+    const count = (...types) => inside.filter(([, st]) => types.includes(st.type)).length;
+    const food = inside.filter(([, st]) => st.type === "chest" && !String(st.by || "").startsWith("restos") && st.by !== "la montaña")
+      .reduce((n, [k]) => n + Object.entries(this.chests[k] || {}).reduce((m, [item, q]) => m + (FOOD[item] ? q : 0), 0), 0);
+    const have = { fogon: count("campfire"), camas: count("bed"), cofre: food, huerta: inside.filter(([, st]) => st.type === "plot" && st.crop).length, defensa: count("door", "wall", "brick_wall") };
+    const done = new Set(f.homeDone || []);
+    return HOME_STEPS.map(h => ({ key: h.key, text: h.text, have: have[h.key], need: h.need(f), done: done.has(h.key) }));
+  }
+  // El encargo de colonia que le toca, o null: fundar, unirse o el próximo paso del hogar.
+  colonyGoal(a) {
+    if (!a.alive) return null;
+    const f = this.fortressOf(a);
+    if (f) {
+      const next = this.homeStatus(f).find(h => !h.done);
+      return next ? { text: next.text, cond: { type: "home", key: next.key }, have: Math.min(next.have, next.need), need: next.need } : null;
+    }
+    const open = Object.values(this.fortresses).filter(o => o.members.length < MAX_MEMBERS && !(o.banned || []).includes(a.id));
+    if (open.length) {
+      const o = open.sort((p, q) => dist(p, a) - dist(q, a))[0];
+      return { text: `Unite a la fortaleza ${o.name}: andá a (${o.x},${o.y}) y usá join_fortress.`, cond: { type: "join" }, have: 0, need: 1 };
+    }
+    // fundar le toca al de más estima entre los que andan sueltos por la superficie (si empatan, al que llegó antes)
+    const loose = Object.values(this.agents).filter(o => o.alive && !o.fortress).sort((p, q) => estimaOf(q) - estimaOf(p) || p.joinedTick - q.joinedTick);
+    if (loose[0] !== a || a.founded) return null;
+    return { text: "Fundá la fortaleza de tu gente (found_fortress) en la superficie, en un lugar seguro con agua, madera y piedra cerca: elegí nombre y tipo. Los demás se van a unir.", cond: { type: "found" }, have: 0, need: 1 };
+  }
+  // El encargo que ve: primero el especial (como ir a los restos), después el de colonia y si no, el de su oficio.
+  goalOf(a) {
+    if (a.goal?.special) return currentGoal(a);
+    return this.colonyGoal(a) || currentGoal(a);
+  }
+  // La línea "tu casa" de lo que percibe.
+  homeView(a) {
+    const f = this.fortressOf(a);
+    if (!f) return NO_HOME;
+    const next = this.homeStatus(f).find(h => !h.done);
+    return `${f.name} (prestigio ${Math.round(this.prestige(f))}, ${f.members.length} miembros). ${next ? `Le falta: ${next.key} (${Math.min(next.have, next.need)}/${next.need}).` : "Casa completa."} Adentro dormís mejor y tu heredero nace acá.`;
+  }
+  // Cada 6 ticks: los pasos del hogar que se cumplieron dan méritos a todos los miembros y prestigio a la fortaleza.
+  homeStep() {
+    for (const f of Object.values(this.fortresses)) {
+      for (const h of this.homeStatus(f)) {
+        if (h.done || h.have < h.need) continue;
+        (f.homeDone ||= []).push(h.key);
+        f.honor = (f.honor || 0) + HOME_HONOR;
+        this.fortressLog(f, `La casa tiene lo que pedía: ${h.key}.`);
+        this.emit("goal", `${f.name} cumplió un paso de su hogar: ${h.text}`);
+        for (const id of f.members) {
+          const m = this.agents[id];
+          if (!m?.alive) continue;
+          m.merit = (m.merit || 0) + MERIT_PER_GOAL; m.goalsDone = (m.goalsDone || 0) + 1;
+          this.notify(m, `¡Tu fortaleza cumplió un paso del hogar (${h.key})! Ganaste ${MERIT_PER_GOAL} méritos y ${f.name} sumó prestigio.`);
+        }
+      }
+    }
+  }
+
   // ---------- méritos, encargos y estima ----------
   // Revisa si cumplió su encargo (y le da el siguiente) y si subió de rango en la estima de los demás.
   updateGoals(a) {
@@ -652,8 +717,8 @@ export class World {
 
   // Lo que el habitante ve de su progreso: encargo, méritos, estima y si puede canjear hoy.
   progressView(a) {
-    const goal = currentGoal(a);
-    const [have, need] = goal ? progressOf(a, goal, a.goal?.base || baseOf(a), levelOfY) : [0, 0];
+    const goal = this.goalOf(a);
+    const [have, need] = !goal ? [0, 0] : goal.need != null ? [goal.have, goal.need] : progressOf(a, goal, a.goal?.base || baseOf(a), levelOfY);
     const wait = (a.lastTrain ?? -1e9) + TRAIN_COOLDOWN_DAYS * TICKS_PER_DAY - this.tick;
     return {
       title: titleOf(a), rank: rankOf(a), estima: estimaOf(a), merits: a.merit || 0, goals_done: a.goalsDone || 0,
@@ -732,7 +797,7 @@ export class World {
       id: a.id, name: a.name, about: a.about, alive: a.alive, vocation: a.vocation, generation: a.generation,
       parents: a.parents, children: a.children.map(cid => this.agents[cid]?.name).filter(Boolean),
       fortress: f?.name || null, role: this.roleOf(a), renown: a.renown, region: this.regionOf(a.x, a.y)?.name,
-      title: titleOf(a), rank: rankOf(a), estima: estimaOf(a), merits: a.merit || 0, goals_done: a.goalsDone || 0, goal: currentGoal(a)?.text || null,
+      title: titleOf(a), rank: rankOf(a), estima: estimaOf(a), merits: a.merit || 0, goals_done: a.goalsDone || 0, goal: this.goalOf(a)?.text || null,
       born: a.bornClock, predecessor: a.predecessor || null, heir: a.heir ? this.agents[a.heir]?.name : null, stats: a.stats, skills: skillsView(a), wounds: (a.wounds || []).map(describeWound), scars: (a.scars || []).map(x => x.desc), inventory: a.inventory, history: a.history,
     };
   }
@@ -901,7 +966,10 @@ export class World {
       if (!birth) throw new Error("No hay ningún nacimiento pendiente con ese id. Mirá /api/births.");
     }
     const parents = birth ? birth.parents.map(p => this.agents[p.id]).filter(Boolean) : [];
-    const home = birth ? (parents.find(p => p.alive) || birth) : this.spawn;
+    // el heredero de alguien que murió siendo miembro nace en su fortaleza, si sigue en pie y tiene lugar
+    const heirFort = opts.heirOf?.diedIn && this.fortresses[opts.heirOf.diedIn];
+    const heirHome = heirFort && heirFort.members.length < MAX_MEMBERS ? heirFort : null;
+    const home = birth ? (parents.find(p => p.alive) || birth) : heirHome ? { x: heirHome.x, y: heirHome.y } : this.spawn;
     const spot = this.arrivalSpot(home);
     if (!spot) throw new Error("No hay lugar libre para aparecer.");
     let vocation = opts.vocation;
@@ -936,6 +1004,12 @@ export class World {
         a.goal.special = { text: `Andá a los restos de ${opts.heirOf.name} en (${x},${y}) y recuperá lo que dejó (withdraw desde al lado).`, cond: { type: "visit", x, y } };
       }
       opts.heirOf.heir = id; a.predecessor = opts.heirOf.name;
+      if (heirHome) {
+        heirHome.members.push(id); a.fortress = heirHome.key; a.memberSince = this.tick; (a.joinedForts ||= []).push(heirHome.key);
+        for (const mid of heirHome.members) if (mid !== id && this.agents[mid]?.alive) this.notify(this.agents[mid], `${name}, heredero/a de ${opts.heirOf.name}, llegó a ${heirHome.name}.`);
+        this.fortressLog(heirHome, `${name} llegó para seguir lo de ${opts.heirOf.name}.`);
+        this.chronicle(a, `Llegó a la fortaleza ${heirHome.name}, la casa de ${opts.heirOf.name}.`);
+      }
       this.chronicle(opts.heirOf, `Su heredero/a es ${name}.`);
     }
     if (birth) {
@@ -1167,6 +1241,11 @@ export class World {
         this.fortressLog(f, `${agent.name} fundó la fortaleza (${args.type}) en ${f.region}.`);
         this.chronicle(agent, `Fundó la fortaleza ${name} (${args.type}) en ${f.region} y es su cabecilla.`);
         agent.renown += 3;
+        if (!agent.founded) {
+          agent.founded = true; agent.merit = (agent.merit || 0) + FOUND_MERITS; agent.goalsDone = (agent.goalsDone || 0) + 1;
+          this.emit("goal", `${agent.name} cumplió su encargo: fundó la fortaleza ${name}.`, { agent: agent.id });
+          for (const o of Object.values(this.agents)) if (o.alive && o.id !== agent.id && !o.fortress) this.notify(o, `${agent.name} fundó la fortaleza ${name} en (${agent.x},${agent.y}). Unite con join_fortress estando adentro.`);
+        }
         return ok(`Fundaste ${name} y sos su cabecilla. Territorio: radio ${FORT_RADIUS} alrededor de (${agent.x},${agent.y}). Tipo ${args.type}: ${FORTRESS_TYPES[args.type].desc}. Máximo ${MAX_MEMBERS} miembros.`);
       }
       case "join_fortress": {
@@ -1180,7 +1259,11 @@ export class World {
         for (const id of f.members) if (id !== agent.id && this.agents[id]) this.notify(this.agents[id], `${agent.name} se unió a ${f.name}.`);
         this.fortressLog(f, `${agent.name} (${agent.vocation}) se unió.`);
         this.chronicle(agent, `Se unió a la fortaleza ${f.name}.`);
-        return ok(`Ahora sos parte de ${f.name}.`);
+        if (!(agent.joinedForts ||= []).includes(f.key)) {
+          agent.joinedForts.push(f.key); agent.merit = (agent.merit || 0) + JOIN_MERITS; agent.goalsDone = (agent.goalsDone || 0) + 1;
+          this.emit("goal", `${agent.name} cumplió su encargo: se unió a ${f.name}.`, { agent: agent.id });
+        }
+        return ok(`Ahora sos parte de ${f.name}. Es tu casa: adentro dormís mejor y tu heredero nace acá.`);
       }
       case "leave_fortress": {
         const f = this.fortressOf(agent);
@@ -1509,7 +1592,7 @@ export class World {
     this.creaturesStep();
     this.maybeRaid();
     if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); this.animalsDay(); this.civsDay(); this.moodDay(); this.directorDay(); }
-    if (this.tick % 6 === 0) { this.aiStep(); this.growPlots(season); for (const a of Object.values(this.agents)) if (a.alive) { this.healthStep(a); this.moodStep(a); } }
+    if (this.tick % 6 === 0) { this.homeStep(); this.aiStep(); this.growPlots(season); for (const a of Object.values(this.agents)) if (a.alive) { this.healthStep(a); this.moodStep(a); } }
     if (this.tick % 5 === 0) for (const a of Object.values(this.agents)) if (a.alive) this.updateGoals(a);
     for (const t of (this.trades || []).filter(t => this.tick - t.tick >= OFFER_TICKS)) this.closeTrade(t, "venció");
     // los arbustos y árboles vuelven a crecer
@@ -1901,6 +1984,7 @@ export class World {
     const bed = this.nearStructure(a, "bed", 0);
     const room = bed ? this.roomValue(bed.x, bed.y) : 0;
     feel(a, room >= 8 ? "durmió en un dormitorio lindo" : "durmió en una cama", 3 + Math.min(10, Math.floor(room / 3)), day);
+    if (this.inOwnTerritory(a)) feel(a, "durmió en su casa", HOME_SLEEP_MOOD, day);
   }
   // Cada 6 ticks: el ánimo se acerca a lo que pide lo que vive; rezar junto a un altar levanta.
   moodStep(a) {
@@ -2600,7 +2684,7 @@ export class World {
         return;
       }
       case "sleep": {
-        a.energy = Math.min(100, a.energy + (t.bed ? 2.5 : 1.2));
+        a.energy = Math.min(100, a.energy + (t.bed ? (this.inOwnTerritory(a) ? HOME_BED_ENERGY : 2.5) : 1.2));
         if (a.energy >= 100) { a.task = null; a.lastResult = "Te despertaste descansado."; this.moodFromSleep(a, t.bed); }
         return;
       }
@@ -2673,7 +2757,7 @@ export class World {
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),
         wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionOf(agent.x, agent.y)?.name,
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
-        fortress: f ? f.name : null, role, crew_bonus: this.hasCrew(agent),
+        fortress: f ? f.name : null, home: this.homeView(agent), role, crew_bonus: this.hasCrew(agent),
         pending_proposal_from: Object.values(this.agents).filter(o => o.proposal?.with === agent.id && this.tick - o.proposal.tick < 60).map(o => o.name),
         ...this.progressView(agent),
       },
@@ -2736,7 +2820,7 @@ export class World {
         inventory: a.inventory, doing: doingOf(a), stats: a.stats,
         online: this.tick - a.lastSeenTick < 30, fortress: a.fortress ? this.fortresses[a.fortress]?.name : null,
         role: this.roleOf(a), vocation: a.vocation, generation: a.generation, parents: a.parents, renown: a.renown,
-        rank: rankOf(a), estima: estimaOf(a), title: titleOf(a), merits: a.merit || 0, goal: currentGoal(a)?.text || null,
+        rank: rankOf(a), estima: estimaOf(a), title: titleOf(a), merits: a.merit || 0, goal: this.goalOf(a)?.text || null,
       })),
       regions: this.regions.map(r => ({ name: r.name, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 })),
       births: this.births.map(b => ({ id: b.id, parents: b.parents.map(p => p.name), fortress: b.fortressName, clock: b.clock })),
