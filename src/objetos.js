@@ -37,6 +37,10 @@ export const ITEM_USE = {
 
 // Lo que hace efecto mientras el enano lo lleva encima. Lo que esté acá no se debería guardar en un cofre sin pensarlo.
 export const CARRIED = ["bone_charm", "tools_kit", "jar", "warm_clothes", "fur_coat", "axe", "pickaxe", "spear"];
+// Lo que el capataz no lleva al cofre: lo que hace efecto encima, más lo que se usa desde el inventario
+// (monedas para el mercado, munición, lo de curar y las semillas). Las armas, armaduras, cascos y escudos
+// el capataz los saca de las tablas de combate. Va en /api/rules (carry), no en el prompt: no gasta en IA.
+export const KEEP_ON = [...CARRIED, "coin", "bolt", "bandage", "splint", "salve", "berry_seed", "tuber_seed", "flax_seed", "spores"];
 
 // De dónde sale lo que no tiene receta ni casilla propia.
 export const FROM_CREATURES = ["meat", "hide", "bone", "fur", "scales", "shell", "quills", "horn", "feathers", "trophy"];

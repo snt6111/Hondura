@@ -115,6 +115,7 @@ export function prepare(rules) {
     recipes, makers, chains,
     structures: rules.structures || {}, resources: rules.resources || {}, food: rules.food || {},
     crops: rules.farming?.crops || {}, home: rules.goals?.home || [],
+    keep: keepOf(rules),
   };
 }
 
@@ -351,12 +352,25 @@ function foodJob(K, o, cfg) {
   return gatherJob(res, res === "berries" ? 2 : 3, "comida de reserva");
 }
 
-// Llevar lo que sobra al cofre de la fortaleza (todo menos comida y herramientas).
+// Qué no se guarda en el cofre, según /api/rules: lo que hace efecto llevado encima o se usa desde el inventario (carry),
+// las armas, armaduras, cascos y escudos (combat) y las reliquias que ayudan llevadas. Antes era una lista de nombres
+// armada a mano, que dejaba guardar el kit, el amuleto, la vasija, las reliquias y las monedas aunque sirven encima.
+// Con un mundo viejo que no manda carry, sigue la lista de antes.
+const OLD_KEEP = /spear|axe|hammer|sword|sling|crossbow|bolt|shield|armor|helm|cap|coat|clothes|bandage|splint|salve|seed|spores/;
+function keepOf(rules) {
+  if (!rules.carry) return k => TOOLS.has(k) || OLD_KEEP.test(k);
+  const c = rules.combat || {};
+  const set = new Set([...TOOLS, ...rules.carry.items, ...Object.keys(c.weapons || {}), ...Object.keys(c.armors || {}), ...Object.keys(c.shields || {}), ...Object.keys(c.helmets || {})]);
+  const relic = rules.carry.relics?.length ? new RegExp(`^(${rules.carry.relics.join("|")})_de_`) : null;
+  return k => set.has(k) || !!relic?.test(k);
+}
+
+// Llevar lo que sobra al cofre de la fortaleza (todo menos comida y lo que sirve llevado encima).
 function haulJob(K, o, cfg) {
   const f = fortressOf(o);
   if (!f) return null;
   const inv = o.you.inventory || {};
-  const extra = Object.entries(inv).filter(([k, q]) => q > 0 && !K.food[k] && !TOOLS.has(k) && !/spear|axe|hammer|sword|sling|crossbow|bolt|shield|armor|helm|cap|coat|clothes|bandage|splint|salve|seed|spores/.test(k));
+  const extra = Object.entries(inv).filter(([k, q]) => q > 0 && !K.food[k] && !(K.keep || keepOf({}))(k));
   if (extra.reduce((n, [, q]) => n + q, 0) < cfg.haulAt) return null;
   const chest = (o.nearby_structures || []).filter(st => st.type === "chest" && cheb(st, f) <= 10).sort((p, q) => cheb(p, o.you) - cheb(q, o.you))[0];
   if (!chest) return cheb(o.you, f) > 7 ? job([{ action: "move_to", args: { x: f.x, y: f.y } }], "guardar: volver a la fortaleza", "guardar:ir") : null;

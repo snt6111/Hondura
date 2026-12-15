@@ -170,6 +170,13 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const haul = nextJob(K, { ...full, you: { ...full.you, inventory: { berries: 6, stone: 9, wood: 7 } } }, setPriorities(newCapatazState(), ["guardar"]) && Object.assign(newCapatazState(), { prio: ["guardar"] }), 1e9);
   assert.equal(haul.key, "guardar");
   assert.deepEqual(haul.args.steps.slice(1).map(st => st.args.item), ["stone", "wood"]);
+  // lo que sirve llevado encima no va al cofre: kit, amuleto, vasija, monedas, armas (el garrote antes se guardaba) y las reliquias que ayudan (regla de función)
+  const keepInv = { stone: 9, wood: 7, tools_kit: 1, bone_charm: 1, jar: 1, coin: 20, club: 1, martillo_de_Piedra: 1, copa_de_Piedra: 1 };
+  const kept = nextJob(K, { ...full, you: { ...full.you, inventory: keepInv } }, Object.assign(newCapatazState(), { prio: ["guardar"] }), 1e9);
+  assert.deepEqual(kept.args.steps.slice(1).map(st => st.args.item).sort(), ["copa_de_Piedra", "stone", "wood"], "guarda solo lo que no sirve encima");
+  // con un mundo viejo, sin carry en las reglas, sigue la lista de antes
+  const Kold = prepare({ ...rules(), carry: undefined });
+  assert.deepEqual(nextJob(Kold, { ...full, you: { ...full.you, inventory: { stone: 9, wood: 7, iron_spear: 1 } } }, Object.assign(newCapatazState(), { prio: ["guardar"] }), 1e9).args.steps.slice(1).map(st => st.args.item), ["stone", "wood"]);
   delete w.structures[w.key(ch.x, ch.y)];
 
   // metas propias: se validan, el capataz las trabaja antes que el encargo y se cumplen solas
