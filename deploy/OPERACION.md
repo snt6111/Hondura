@@ -205,6 +205,16 @@ El tope diario de los enanos solo se cambia con aprobación del dueño del juego
 
 Para ver el gasto real: en el registro de los enanos, cada decisión deja una línea `[uso]` y cada hora sale un `[presupuesto]` con el total del día. El total del mes se ve en la consola de Anthropic (Usage) y el de Fly en fly.io (Billing).
 
+## Cómo actúan los enanos
+
+Tres capas, de la más rápida a la más lenta:
+
+1. **Piloto automático** (`agents/piloto.js`): reflejos sin modelo. Huir, comer, dormir y juntar comida si no tiene.
+2. **Capataz** (`agents/capataz.js`): cada vez que el enano queda libre, recorre sus prioridades y arranca el primer trabajo posible como orden larga. Sabe armar solo los pasos de casi todos los encargos (juntar, fabricar, ir a la estación y construir), junta comida de reserva, lleva lo que sobra al cofre de la fortaleza y, si no queda otra cosa, trabaja de su oficio o explora. No llama al modelo.
+3. **Claude** (`agents/colonia.js`): piensa a su ritmo (el tope diario repartido en el día) o cuando pasa algo. Elige acciones para lo que pide criterio (fundar, pelear, curar, hablar, comerciar) y ordena las prioridades del capataz con la herramienta `prioridades`. Lo que eligió Claude se deja terminar; lo que hacía el capataz, Claude lo puede cambiar.
+
+En el registro, el trabajo del capataz sale como `(capataz: …)` y se cuenta en `[presupuesto]` como "piloto sin modelo".
+
 ## PR pendientes (al 15/12/2026)
 
 Varias van en fila: cada una se arma encima de la anterior, así que se aprueban en este orden. Cuando se aprueba la primera de una fila, GitHub pasa la siguiente a `main` sola.

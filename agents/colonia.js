@@ -12,7 +12,6 @@
 //                          Se reparte a lo largo del día y se guarda una reserva para urgencias (peligro, hambre sin comida).
 //   EAT_AT / SLEEP_AT      reflejos sin gastar llamadas: come solo con hambre >= EAT_AT (default 60) si tiene comida,
 //                          y duerme solo con energía <= SLEEP_AT (default 15) si no hay peligro cerca
-//   HABIT_RUNS             veces seguidas que una costumbre (un plan que ya salió bien) reemplaza una decisión por ritmo (default 2). Ver agents/costumbres.js
 //   NIGHT_SLEEP_AT         de noche, un enano sin nada que hacer se acuesta con energía <= esto (default 60). Ver agents/piloto.js
 //   REFLECT_EVERY          cada cuántas entradas nuevas del diario el enano reflexiona y actualiza sus lecciones (default 30, 0 = nunca)
 import Anthropic from "@anthropic-ai/sdk";
@@ -20,8 +19,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
 import { Vinculos } from "./social.js";
-import { pilot, newPilotState, fleeFailed, rememberOrder, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
-import { Costumbres } from "./costumbres.js";
+import { pilot, newPilotState, fleeFailed, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
+import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, WORKS } from "./capataz.js";
 
 const BASE = process.env.HONDURA_URL || "http://localhost:8080";
 const MODEL = process.env.HONDURA_MODEL || "claude-haiku-5-5";
@@ -33,7 +32,6 @@ const REFLECT_EVERY = Number(process.env.REFLECT_EVERY ?? 30);
 const EAT_AT = Number(process.env.EAT_AT || 60);
 const SLEEP_AT = Number(process.env.SLEEP_AT || 15);
 const PILOT = { ...PILOT_DEFAULTS, eatAt: EAT_AT, sleepAt: SLEEP_AT, nightSleepAt: Number(process.env.NIGHT_SLEEP_AT || PILOT_DEFAULTS.nightSleepAt) };
-const HABIT_RUNS = Number(process.env.HABIT_RUNS ?? 2); // veces seguidas que una costumbre reemplaza una decisión por ritmo (0 = nunca)
 const RESERVE = 0.15; // parte del tope diario que queda para urgencias
 const CHAT_PER_HOUR = Number(process.env.CHAT_PER_HOUR ?? 4); // respuestas rápidas por hora y por enano cuando alguien lo nombra
 // La red de seguridad del servidor (fallbacks) existe para Opus y Sonnet, no para Haiku.
@@ -66,10 +64,10 @@ function usageSummary(u) {
   const pilot = Object.entries(u.pilot || {}).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} ${n}`).join(", ");
   return `${u.calls} llamadas (${reasons}) · tokens: ${u.input} entrada sin caché, ${u.cacheRead} caché leída, ${u.cacheWrite5m + u.cacheWrite1h} caché escrita, ${u.output} salida${PRICES[MODEL] ? ` · ~${fmtUsd(u.usd)}` : ""}${pilot ? ` · piloto sin modelo: ${pilot}` : ""}`;
 }
-// Lo que el piloto automático hizo sin llamar al modelo, por tipo (comer, dormir, huir, juntar comida, seguir orden).
+// Lo que el piloto automático y el capataz hicieron sin llamar al modelo, por tipo (comer, dormir, huir, juntar comida, capataz).
 function countPilot(why) {
   rollDay();
-  const kind = why === "costumbre" ? "costumbre" : /^huir/.test(why) ? "huir" : /^seguir/.test(why) ? "seguir orden" : /comida/.test(why) ? "juntar comida" : why === "hambre" ? "comer" : "dormir";
+  const kind = why === "capataz" ? "capataz" : /^huir/.test(why) ? "huir" : /comida/.test(why) ? "juntar comida" : why === "hambre" ? "comer" : "dormir";
   usage.pilot ||= {};
   usage.pilot[kind] = (usage.pilot[kind] || 0) + 1;
   try { fs.writeFileSync(USAGE_FILE, JSON.stringify(usage)); } catch {}
@@ -189,12 +187,19 @@ const tools = rules.actions.map(a => ({
   name: a.name, description: a.description,
   input_schema: { type: "object", properties: a.params, required: Object.keys(a.params).filter(k => !a.optional?.includes(k)), additionalProperties: false },
 }));
+// Herramienta propia de la colonia (no va al mundo): ordenar las prioridades del capataz. Ver agents/capataz.js.
+tools.push({
+  name: "prioridades",
+  description: `Ordenar en qué trabaja tu capataz cuando terminás lo que estás haciendo y no estás decidiendo vos. Primero lo más importante. Opciones: ${WORKS.join(", ")}, o algo concreto como juntar:wood, fabricar:plank o construir:bed. No gasta tu turno: podés usarla sola, sin otra acción, y lo que estás haciendo sigue.`,
+  input_schema: { type: "object", properties: { orden: { type: "array", maxItems: 6, items: { type: "string" }, description: "por ejemplo [\"encargo\", \"comida\", \"construir:bed\", \"oficio\"]" } }, required: ["orden"], additionalProperties: false },
+});
+const K = prepare(rules);
 
 // Lo que es igual para todos los enanos va primero, con su propio punto de caché: así comparten una sola caché
 // y cualquiera que decida la mantiene viva para los demás. Lo propio de cada enano (nombre, personalidad, oficio) va después.
 const common = `Jugás como un habitante de Hondura (al final de estas instrucciones dice quién sos), en primera persona: decidís qué hace tu habitante para sobrevivir, prosperar y dejar una marca en el mundo junto a otros.
 En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si querés, además, say para hablar y note para actualizar tu libreta).
-Preferí acciones largas que te mantengan ocupado un rato: juntar varias unidades (gather con amount), dig_tunnel para cavar una galería de punta a punta, y plan para encadenar hasta 10 pasos (por ejemplo cavar, juntar, fabricar y construir) que el mundo hace solo. Cada decisión cuesta, así que pensá en órdenes largas. Si aparece una criatura peligrosa o un paso falla, la orden se corta y te toca decidir de nuevo. Tu libreta sirve para planes, lugares y acuerdos.
+Tenés un capataz que te hace trabajar mientras no estás decidiendo: cada vez que terminás algo, arma solo los pasos de tu encargo (juntar, fabricar, ir y construir), junta comida de reserva, lleva lo que te sobra al cofre de tu fortaleza y, si no queda nada, trabaja de tu oficio. Vos mandás: con la herramienta prioridades ordenás en qué trabaja, y con tus acciones hacés lo que él no sabe (fundar, pelear, curar, hablar, comerciar, elegir adónde ir). Si lo que está haciendo ya va bien, respondé solo con prioridades (o note) y no lo cortes. Para algo tuyo, preferí órdenes largas (plan, hasta 10 pasos, o gather con amount): cuando terminan, vuelve el capataz. Tu libreta sirve para planes, lugares y acuerdos.
 Comer y dormir son reflejos: tu cuerpo come solo cuando el hambre llega a ${EAT_AT} (si tenés comida) y duerme solo cuando la energía baja a ${SLEEP_AT}. No gastes turnos en eso: asegurate de tener comida de reserva y ocupate de tu oficio y tus metas.
 Tu encargo (you.goal) es tu próximo paso para mejorar en tu oficio: cumplirlo te da méritos, fama y estima entre los tuyos, y destraba el siguiente. Trabajar en tu oficio también da méritos, que podés canjear con train (una vez por día) para subir una habilidad. Tu rango (you.rank) muestra cuánto te valoran los demás.
 La fortaleza es la casa de tu gente (you.home): adentro dormís mejor, los que trabajan juntos rinden el doble, tus cofres están a salvo, tu heredero nace ahí y solo a una fortaleza le llegan caravanas y pueblos vecinos. Si no tenés, fundala o unite; si tenés, completá lo que le falta y hacela crecer.
@@ -290,8 +295,9 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
   let newsPending = false;
   // Estado del piloto (su última orden y cuántas veces la repitió). Va en la memoria del enano: sobrevive a reinicios.
   const ps = (mem.data.pilot ||= newPilotState());
-  // Costumbres: los planes que le salieron bien, con su encargo y su condición (ver agents/costumbres.js).
-  const habits = new Costumbres(mem.data.habits ||= [], rules.recipes);
+  // Capataz: sus prioridades (las ordena el modelo) y los trabajos que fallaron hace poco. Ver agents/capataz.js.
+  const cs = (mem.data.capataz ||= newCapatazState());
+  delete mem.data.habits; // las costumbres de versiones anteriores ya no se usan: el capataz las reemplaza
   // Memoria social: qué sabe de cada compañero y cómo se lleva con él (ver agents/social.js).
   const social = new Vinculos(mem.data.social ||= {}, d.name);
   const act = async (action, args) => {
@@ -313,12 +319,6 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
       console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`);
       return mem.data.lessons;
     }
-    // Terminó la orden que seguía: si salió bien queda como costumbre (o la refuerza); si salió mal, la cuenta en contra.
-    if (ps.pending && !o.you.doing) {
-      const how = habits.settle(ps.pending, o.last_result);
-      if (how) { console.log(`[${o.time.clock}] ${d.name} costumbre ${how}: ${ps.pending.sig} (${ps.pending.goal})`); ps.pending = null; mem.save(); }
-      else if (Date.now() - (ps.pending.at || 0) > 30 * 60_000) ps.pending = null; // nunca se supo cómo terminó
-    }
     mem.socialText = social.forPrompt(social.observe(o));
     // Los avisos tranquilos (QUIET) no despiertan: se ven igual en la próxima decisión y no conviene gastar una llamada solo por eso.
     // Lo que dicen los demás sin nombrarte tampoco: si no, cada say despierta a todos y contestan con otro say.
@@ -330,8 +330,8 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     if (said.length) toldMe = [...toldMe, ...said].slice(-6);
     while (chatTimes.length && Date.now() - chatTimes[0] > 60 * 60_000) chatTimes.shift();
     const chatNow = toldMe.length > 0 && !o.you.doing && chatTimes.length < CHAT_PER_HOUR;
-    // Piloto automático: comer, dormir, huir, juntar comida y seguir con la orden se hacen por reglas, sin gastar llamadas.
-    // También sigue andando cuando se acabó el tope del día (antes el enano se quedaba quieto hasta el día siguiente).
+    // Piloto automático: huir, comer, dormir y juntar comida se hacen por reglas, sin gastar llamadas.
+    // Cuando está libre y no le toca pensar, trabaja con su capataz (también cuando se acabó el tope del día).
     const p = pilot(o, ps, {
       food: rules.food, weapons: rules.combat?.weapons,
       canThink: budgetOk(false), canUrge: budgetOk(true), thinkDue: Date.now() - last >= paceMs(),
@@ -341,9 +341,22 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
       mem.decided(o.time.clock, p.act, p.args, { ok: !!r.ok, message: `(piloto: ${p.why}) ${r.message || r.error || ""}` });
       console.log(`[${o.time.clock}] ${d.name} (piloto: ${p.why}) ${p.act} ${JSON.stringify(p.args)} → ${r.message || r.error}`);
       countPilot(p.why);
-      if (r.ok && /^seguir/.test(p.why)) ps.pending = habits.started(o, p.act, p.args, { at: Date.now() });
       if (p.act === "move_to" && /^huir/.test(p.why)) { if (r.ok) ps.fleeFails = 0; else fleeFailed(ps, p.args); }
-      if (r.ok) { busy = true; continue; }
+      if (r.ok) { ps.source = "piloto"; busy = true; continue; }
+    }
+    // Libre y sin turno de pensar: el capataz le da el próximo trabajo (encargo, comida, guardar, oficio…).
+    // (un aviso o alguien que le habla tienen prioridad si queda tope para contestar)
+    if (p?.work && !((newsPending || chatNow) && budgetOk(true))) {
+      const j = nextJob(K, o, cs);
+      if (j) {
+        const r = await act(j.act, j.args);
+        mem.decided(o.time.clock, j.act, j.args, { ok: !!r.ok, message: `(capataz: ${j.why}) ${r.message || r.error || ""}` });
+        console.log(`[${o.time.clock}] ${d.name} (capataz: ${j.why}) → ${r.message || r.error}`);
+        countPilot("capataz");
+        if (r.ok) { ps.source = "capataz"; busy = true; mem.save(); continue; }
+        jobRefused(cs, j.key);
+      }
+      continue;
     }
     // por qué se llamaría al modelo (va al registro de gasto): peligro que se puede pelear, avisos, charla, hambre sin salida, salud, ritmo
     const reason = p?.think === "peligro" ? "peligro" : newsPending ? "aviso" : chatNow ? "charla" : p?.think || null;
@@ -356,29 +369,8 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     }
     if (urgent && Date.now() - last < MIN_GAP / 4) continue;
     if (!budgetOk(urgent)) { await sleep(60_000); continue; }
-    // Le toca decidir por ritmo y tiene una costumbre para este encargo y este piso: la repite sin llamar al modelo.
-    // Como mucho HABIT_RUNS veces seguidas; después vuelve a pensar, así no se queda en una rutina para siempre.
-    // (no en la primera decisión del día de juego: esa le pide al modelo el plan del día)
-    const gameDay = Number(/Día (\d+)/.exec(o.time.clock)?.[1] || 0);
-    if (reason === "ritmo" && !(gameDay && mem.data.planDay !== gameDay) && (ps.habitRuns || 0) < HABIT_RUNS) {
-      const h = habits.pick(o);
-      if (h) {
-        const r = await act(h.action, h.args);
-        mem.decided(o.time.clock, h.action, h.args, { ok: !!r.ok, message: `(costumbre, ${h.wins} veces bien) ${r.message || r.error || ""}` });
-        console.log(`[${o.time.clock}] ${d.name} (costumbre) ${h.action} ${JSON.stringify(h.args)} → ${r.message || r.error}`);
-        countPilot("costumbre");
-        if (r.ok) {
-          last = Date.now(); ps.habitRuns = (ps.habitRuns || 0) + 1;
-          ps.order = { action: h.action, args: h.args }; ps.ok = null; ps.repeats = 0;
-          ps.pending = habits.started(o, h.action, h.args, { at: last });
-          busy = true; continue;
-        }
-        habits.settle(habits.started(o, h.action, h.args), "No pudiste: la orden no arrancó.");
-      }
-    }
     newsPending = false;
     if (reason === "peligro") askedAbout(ps, p.about, o.you.health);
-    ps.habitRuns = 0;
     last = Date.now();
     if (reason === "charla") chatTimes.push(last);
     const told = toldMe.length ? `Te hablaron (contestá solo si hace falta, y con una acción si prometés algo):\n${toldMe.map(t => `- ${marcarAviso(t)}`).join("\n")}\n\n` : "";
@@ -386,6 +378,8 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     // plan del día: la primera decisión de cada día de juego pide anotar un plan (va en la misma llamada, no gasta otra)
     const day = Number(/Día (\d+)/.exec(o.time.clock)?.[1] || 0);
     const newDay = day && mem.data.planDay !== day;
+    // lo que hace el capataz, en una línea (si lo que está haciendo se lo dio él)
+    const foreman = `Tu capataz trabaja con estas prioridades: ${cs.prio.join(", ")}.${o.you.doing && ps.source === "capataz" ? ` Ahora te tiene haciendo: ${o.you.doing}.` : ""}\n`;
     let res;
     try {
       res = await client.beta.messages.create({
@@ -394,7 +388,7 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
         // 1 hora: cada enano decide más o menos cada 8,5 minutos, y una caché de 5 minutos se vencía entre una decisión y la otra.
         system: [{ type: "text", text: common, cache_control: { type: "ephemeral", ttl: "1h" } }, { type: "text", text: me }],
         tools,
-        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\n${told}${newDay ? "Empieza un día nuevo: además de tu acción, anotá con note tu plan del día en 2 o 3 pasos, pensando en tu encargo. " : ""}Elegí tu próxima acción.` }],
+        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\n${foreman}${told}${newDay ? "Empieza un día nuevo: además de tu acción, anotá con note tu plan del día en 2 o 3 pasos, pensando en tu encargo. " : ""}Elegí tu próxima acción.` }],
       });
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) { await sleep(30_000); continue; }
@@ -407,16 +401,18 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     if (res.stop_reason === "refusal") continue;
     for (const b of res.content) {
       if (b.type !== "tool_use") continue;
+      if (b.name === "prioridades") {
+        console.log(`[${o.time.clock}] ${d.name} prioridades del capataz → ${setPriorities(cs, b.input?.orden).join(", ")}`);
+        mem.save();
+        continue;
+      }
       let r = await act(b.name, b.input);
       if (r.retry_after_ms) { await sleep(r.retry_after_ms); r = await act(b.name, b.input); }
       console.log(`[${o.time.clock}] ${d.name} ${b.name} ${JSON.stringify(b.input)} → ${r.message}`);
       if (b.name === "note" && newDay) { mem.data.planDay = day; mem.save(); }
       if (b.name !== "note") mem.decided(o.time.clock, b.name, b.input, { ok: !!r.ok, message: r.message || r.error || "" });
       if (r.ok) {
-        rememberOrder(ps, b.name, b.input);
-        // una orden que se puede repetir queda a prueba: si sale bien, se vuelve costumbre
-        const pend = habits.started(o, b.name, b.input, { at: Date.now() });
-        if (pend) ps.pending = pend; else if (!ps.order) ps.pending = null;
+        if (!["say", "note"].includes(b.name)) ps.source = "modelo"; // lo que eligió el modelo se deja terminar
         social.acted(b.name, b.input, o.time.clock);
       }
     }
