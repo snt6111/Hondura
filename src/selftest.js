@@ -350,7 +350,8 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   calm(); assert.ok(w.act(D, "gather", { resource: "stone" }).ok);
   for (let i = 0; i < 10; i++) { calm(); w.step(); }
   assert.ok(D.inventory.stone >= 7 && levelOfY(D.y) === 1, D.lastResult);
-  assert.ok(!w.act(D, "gather", { resource: "wood" }).ok, "en las galerías no hay árboles");
+  const wr = w.act(D, "gather", { resource: "wood" }); // abajo la leña sale solo de los árboles de hongos
+  assert.ok(!wr.ok || D.task.tt === "fungus_tree", "en las galerías no hay árboles comunes"); D.task = null;
   assert.ok(!w.act(D, "found_fortress", { name: "Honda", type: "mina" }).ok, "las fortalezas se fundan arriba");
   assert.ok(w.observe(D).map.rows.length > 0);
   // volver a subir

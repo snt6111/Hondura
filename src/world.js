@@ -12,7 +12,7 @@ import { AI_WAIT_TICKS, MAX_QUEUE, CHRONICLE_EVERY_MS, SUMMARY_EVERY_MS, MAX_WOR
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash, GEN_VERSION } from "./terrain.js";
-import { REGION_NAMES, fertility, PASTURE, PASTURE_MIN, WELL_SOURCES, WELL_RANGE, DIRTY_WATER_FEVER } from "./terreno.js";
+import { REGION_NAMES, fertility, PASTURE, PASTURE_MIN, WELL_SOURCES, WELL_RANGE, DIRTY_WATER_FEVER, regionEffect, MAGMA_STATIONS, MAGMA_RANGE, MAGMA_HEAT, MAGMA_BURN } from "./terreno.js";
 import { marketAct, marketView, wearTool, wornTools } from "./market.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
@@ -106,7 +106,9 @@ export const RESOURCES = {
   herb: { tile: "herb", ticks: 2, regrow: { to: "alpine_grass", back: "herb", after: 300 } },
   dirty_water: { tile: "puddle", ticks: 2, extra: { marsh: null } },
   fish: { tile: "water", ticks: 6, toolBonus: "spear" },
+  peat: { tile: "marsh", ticks: 3, regrow: { to: "dirt", back: "marsh", after: 500 } },
 };
+RESOURCES.wood.extra = { fungus_tree: { to: "cave", after: 500 } }; // leña bajo tierra: el árbol de hongos vuelve a crecer
 // Otras casillas que también dan ese recurso, y en qué quedan después (vuelven a ser lo que eran a los "after" ticks).
 RESOURCES.water.extra = { snow: null }; // la nieve se derrite en la mano: agua limpia, y la nieve queda
 // de dónde sale un recurso: la casilla principal primero y después las demás
@@ -167,6 +169,7 @@ export const RECIPES = {
   salve: { in: { berries: 2, water: 1 }, out: { salve: 1 }, ticks: 3, station: "campfire" },
   herb_salve: { in: { herb: 2, water: 1 }, out: { salve: 2 }, ticks: 3, station: "campfire" },
   boil_water: { in: { dirty_water: 2 }, out: { water: 2 }, ticks: 2, station: "campfire" },
+  peat_charcoal: { in: { peat: 2 }, out: { charcoal: 1 }, ticks: 3, station: "kiln" },
   // materiales del mundo grande
   coke: { in: { coal: 1 }, out: { charcoal: 2 }, ticks: 2, station: "kiln" },
   silver: { in: { silver_ore: 2, charcoal: 1 }, out: { silver: 1 }, ticks: 6, station: "smelter" },
@@ -675,6 +678,7 @@ export class World {
     if (VOCATIONS[a.vocation]?.boost?.includes(kind)) r += 0.5;
     const f = this.inOwnTerritory(a);
     if (f && FORTRESS_TYPES[f.type]?.boost?.includes(kind)) r += 0.5;
+    if (levelOfY(a.y) === 0) r *= regionEffect(this.regionOf(a.x, a.y))?.work?.[kind] || 1; // el paisaje ayuda (ver terreno.js)
     const skill = skillOfTask(t, RECIPES);
     if (skill) r += skillLevel(a, skill) * SPEED_PER_LEVEL;
     return r * workFactor(a) * moodFactor(a.mood) * diseaseFactor(a);
@@ -1463,11 +1467,12 @@ export class World {
       case "craft": {
         const r = RECIPES[args.recipe];
         if (!r) return fail(`Receta desconocida. Opciones: ${Object.keys(RECIPES).join(", ")}.`);
-        const missing = lacks(inv, r.in);
+        const magma = this.magmaStation(agent, r);
+        const missing = lacks(inv, magma ? noCharcoal(r.in) : r.in);
         if (missing) return fail(`Te falta: ${missing}.`);
         if (r.station && !this.nearStructure(agent, r.station, 2)) return fail(`Necesitás estar a 2 casillas o menos de un ${r.station}.`);
-        agent.task = { type: "craft", recipe: args.recipe, work: r.ticks, label: `fabricar ${args.recipe}` };
-        return ok(`Empezás a fabricar ${args.recipe}.`);
+        agent.task = { type: "craft", recipe: args.recipe, work: r.ticks, magma: magma || undefined, label: `fabricar ${args.recipe}` };
+        return ok(`Empezás a fabricar ${args.recipe}.${magma && r.in.charcoal ? " El magma de al lado da el calor: no gastás carbón." : ""}`);
       }
       case "build": {
         const s = STRUCTURES[args.structure];
@@ -1745,7 +1750,7 @@ export class World {
       const crop = CROPS[p.crop];
       const [x, y] = k.split(",").map(Number);
       const f = this.fortressAt(x, y);
-      const rate = (crop.underground ? 1 : season.grow) * (f?.type === "huerta" ? 1.5 : 1) * fertility(this.tile(x, y));
+      const rate = (crop.underground ? 1 : season.grow) * (f?.type === "huerta" ? 1.5 : 1) * fertility(this.tile(x, y)) * (levelOfY(y) === 0 ? regionEffect(this.regionOf(x, y))?.grow || 1 : 1);
       p.progress = Math.min(1, p.progress + rate * 6 / (crop.days * TICKS_PER_DAY));
       if (p.progress >= 1) { const o = this.findAgent(p.planter); if (o?.alive) this.notify(o, `Tu cultivo de ${p.crop} en (${x},${y}) está listo para cosechar.`); }
     }
@@ -1897,6 +1902,33 @@ export class World {
     for (let k = 0; k < 3; k++) { const q = k ? this.randomNear(p, 2, rnd) : p; if (q) { this.spawnCreature(sp, q.x, q.y); n++; } }
     return n;
   }
+  // Nombre de la región donde está y qué da su paisaje ("Bosque de Gulen: leña ×1.3").
+  regionLine(a) {
+    const r = this.regionOf(a.x, a.y), e = levelOfY(a.y) === 0 && regionEffect(r);
+    return r ? (e ? `${r.name}: ${e.says}` : r.name) : undefined;
+  }
+  // ¿Hay alguna casilla de estos tipos a r o menos?
+  near(x, y, r, ...tiles) {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (tiles.includes(this.tile(x + dx, y + dy))) return true;
+    return false;
+  }
+  // ¿La estación de esta receta está pegada al magma? Entonces no hace falta carbón.
+  magmaStation(a, r) {
+    if (!MAGMA_STATIONS.includes(r.station) || levelOfY(a.y) !== DEPTHS) return false;
+    const st = this.nearest(a, (x, y) => this.structureAt(x, y)?.type === r.station, false, 3);
+    return !!st && dist(st, a) <= 2 && this.near(st.x, st.y, MAGMA_RANGE, "magma");
+  }
+  // Lo que pasa al terminar de cavar: la roca húmeda deja entrar el agua y el magma quema al que cava pegado.
+  afterDig(a, x, y, was) {
+    if (was === "wet_rock") { this.setTile(x, y, "puddle"); this.tstat("inundación", "roca húmeda"); return " El agua se filtró por la roca húmeda: quedó un charco."; }
+    if (this.near(x, y, 1, "magma") && Math.random() < MAGMA_BURN) {
+      this.setTile(x, y, "magma");
+      (a.wounds ||= []).push({ zone: "brazos", kind: "golpe", severity: 1, bleeding: false, treated: false, infected: false, tick: this.tick, left: HEAL_TICKS * 2 });
+      this.tstat("quemadura", "magma");
+      return " El magma de al lado entró al túnel y te quemaste los brazos.";
+    }
+    return "";
+  }
   // ¿Hay agua de algún tipo cerca para un pozo?
   wetNear(x, y, r = WELL_RANGE) {
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (WELL_SOURCES.includes(this.tile(x + dx, y + dy))) return true;
@@ -1907,7 +1939,7 @@ export class World {
     if (!c.home) return false;
     let n = 0;
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (PASTURE.includes(this.tile(c.home.x + dx, c.home.y + dy))) n++;
-    return n >= PASTURE_MIN;
+    return n >= (regionEffect(this.regionOf(c.home.x, c.home.y))?.pasture || PASTURE_MIN);
   }
   // Mediciones del terreno, para ver cada semana si los enanos aprovechan las diferencias:
   // dónde siembran, qué los enferma, dónde pescan, cuánto usan el pozo y el pasto.
@@ -1987,6 +2019,7 @@ export class World {
     if ((!lvl || up) && this.structureAt(x, y)?.type === "floor") t += (15 - t) / 2;
     let heat = 0;
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const s = this.structureAt(x + dx, y + dy); if (s && HEAT[s.type]) heat += HEAT[s.type]; }
+    if (levelOfY(y) === DEPTHS && this.near(x, y, MAGMA_RANGE, "magma")) heat += MAGMA_HEAT;
     return Math.round(t + Math.min(20, heat));
   }
   // Lo frío conserva: bajo 8 grados la comida se pudre a la mitad; sobre 25, un 30 % más.
@@ -2581,7 +2614,7 @@ export class World {
     if (!t) return;
     // primero caminar (con una pierna herida, un paso cada dos ticks)
     if (t.path && t.path.length) {
-      if (limps(a) && this.tick % 2) return;
+      if ((limps(a) || this.tile(a.x, a.y) === "marsh") && this.tick % 2) return; // con una pierna herida o en el barro, un paso cada dos ticks
       const [nx, ny] = t.path[0];
       if (!this.passable(nx, ny)) { a.task = null; a.lastResult = "El camino quedó bloqueado; te detuviste."; return; }
       if (this.occupied(nx, ny) && t.path.length > 1) {
@@ -2613,15 +2646,16 @@ export class World {
         for (const [seed, p] of WILD_SEEDS[t.resource] || []) if (Math.random() < p) { put(inv, { [seed]: 1 }); this.notify(a, `Encontraste ${seed}: se puede sembrar.`); }
         a.stats.gathered += n;
         // consumir la fuente
+        let flood = "";
         const extra = t.well || (was !== res.tile && res.extra && was in res.extra), alt = !t.well && extra && res.extra[was];
         if (t.resource === "fish") this.tstat("pesca", this.regionOf(t.tx, t.ty)?.kind || "otra");
         if (t.well) this.tstat("pozo", "agua");
         if (extra) { if (alt) { this.setTile(t.tx, t.ty, alt.to); this.regrow.push({ x: t.tx, y: t.ty, tile: was, at: this.tick + alt.after }); } }
-        else if (t.resource === "berries") { const h = this.inOwnTerritory(a)?.type === "huerta"; this.setTile(t.tx, t.ty, "bush_empty"); this.regrow.push({ x: t.tx, y: t.ty, tile: "bush", at: this.tick + (h ? 25 : 60) }); }
+        else if (t.resource === "berries") { const h = this.inOwnTerritory(a)?.type === "huerta" || regionEffect(this.regionOf(t.tx, t.ty))?.berries; this.setTile(t.tx, t.ty, "bush_empty"); this.regrow.push({ x: t.tx, y: t.ty, tile: "bush", at: this.tick + (h ? 25 : 60) }); }
         else if (t.resource === "wood") { this.setTile(t.tx, t.ty, isHigh(levelOfY(t.ty)) ? "alpine_grass" : "grass"); this.regrow.push({ x: t.tx, y: t.ty, tile: "tree", at: this.tick + 400 }); }
-        else if (res.dig) { this.digOut(t.tx, t.ty, a); a.stats.dug++; }
+        else if (res.dig) { this.digOut(t.tx, t.ty, a); a.stats.dug++; flood = this.afterDig(a, t.tx, t.ty, was); }
         else if (res.regrow) { this.setTile(t.tx, t.ty, res.regrow.to); this.regrow.push({ x: t.tx, y: t.ty, tile: res.regrow.back, at: this.tick + res.regrow.after }); }
-        a.task = null; a.lastResult = `Juntaste ${n} ${t.resource}${res.dig && !extra ? ` y dejaste un túnel en (${t.tx},${t.ty})` : ""}.`;
+        a.task = null; a.lastResult = `Juntaste ${n} ${t.resource}${res.dig && !extra ? ` y dejaste un túnel en (${t.tx},${t.ty})` : ""}.${flood}`;
         return;
       }
       case "harvest": {
@@ -2639,10 +2673,11 @@ export class World {
       }
       case "craft": {
         if ((t.work -= this.workRate(a, t)) > 0) return;
-        const r = RECIPES[t.recipe];
-        const missing = lacks(inv, r.in);
+        const r = RECIPES[t.recipe], need = t.magma ? noCharcoal(r.in) : r.in;
+        const missing = lacks(inv, need);
         if (missing) { a.task = null; a.lastResult = `No pudiste terminar: te falta ${missing}.`; return; }
-        take(inv, r.in); put(inv, r.out); a.stats.crafted++;
+        take(inv, need); put(inv, r.out); a.stats.crafted++;
+        if (t.magma && r.in.charcoal) this.tstat("magma", "sin carbón");
         const made = Object.keys(r.out)[0];
         let quality = 0;
         if (HAS_QUALITY.has(made)) {
@@ -2785,7 +2820,11 @@ export class World {
       }
       case "sleep": {
         a.energy = Math.min(100, a.energy + (t.bed ? (this.inOwnTerritory(a) ? HOME_BED_ENERGY : 2.5) : 1.2));
-        if (a.energy >= 100) { a.task = null; a.lastResult = "Te despertaste descansado."; this.moodFromSleep(a, t.bed); }
+        if (a.energy >= 100) {
+          a.task = null; a.lastResult = "Te despertaste descansado."; this.moodFromSleep(a, t.bed);
+          const fever = !t.bed && levelOfY(a.y) === 0 && regionEffect(this.regionOf(a.x, a.y))?.fever;
+          if (fever && Math.random() < fever) { this.infect(a, "fiebre", "dormir en el pantano sin cama"); this.tstat("fiebre", "pantano"); a.lastResult += " Pero el aire del pantano te dio fiebre."; }
+        }
         return;
       }
     }
@@ -2855,7 +2894,7 @@ export class World {
         inventory: agent.inventory, doing: doingOf(agent), notes: agent.notes,
         plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),
-        wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionOf(agent.x, agent.y)?.name,
+        wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionLine(agent),
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
         fortress: f ? f.name : null, home: this.homeView(agent), role, crew_bonus: this.hasCrew(agent),
         pending_proposal_from: Object.values(this.agents).filter(o => o.proposal?.with === agent.id && this.tick - o.proposal.tick < 60).map(o => o.name),
@@ -2955,6 +2994,7 @@ export const LEGEND = {
 };
 
 // ---------- utilidades ----------
+const noCharcoal = need => Object.fromEntries(Object.entries(need).filter(([k]) => k !== "charcoal"));
 const PN_A = ["Al", "Bru", "Cor", "Dén", "Esk", "Far", "Gul", "Hor", "Isk", "Jar", "Kel", "Lum", "Mor", "Nal", "Orn", "Pex", "Rud", "Sal", "Tor", "Ulm", "Vel", "Yar", "Zur"];
 const PN_B = ["ada", "ebra", "ino", "uga", "esta", "orra", "anda", "ella", "imo", "aris", "ombe", "ueca", "al", "en", "or"];
 function placeName(rnd) { const a = pickOf(rnd, PN_A), b = pickOf(rnd, PN_B); return /[aeiouáéíóú]$/.test(a) && /^[aeiou]/.test(b) ? a + b.slice(1) : a + b; }

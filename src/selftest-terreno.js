@@ -142,4 +142,55 @@ import { makeTerrain, Grid, GEN_VERSION } from "./terrain.js";
   assert.ok(!w.grazes(c), "corral sobre pedregal: no pastan");
 }
 
+// regiones, pantano, árbol de hongos, roca húmeda y magma
+{
+  const w = World.create(31), s = w.spawn;
+  const A = w.agents[w.join("Dora", "").id];
+  const clear = (x0, y0, x1, y1, t = "grass") => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { w.setTile(x, y, t); delete w.structures[w.key(x, y)]; } };
+  const finish = (a, n = 40) => { for (let i = 0; i < n && a.task; i++) { a.hunger = 0; a.energy = Math.max(a.energy, 50); w.step(); } };
+  // la región dice qué da, y el paisaje acelera ese trabajo
+  const r0 = w.regionOf(s.x, s.y);
+  const forest = w.regions.find(r => r.kind === "bosque") || r0;
+  forest.kind = "bosque";
+  A.x = forest.x0 + 5; A.y = forest.y0 + 5;
+  assert.match(w.observe(A).you.region, /leña ×1.3/, "la región dice para qué sirve");
+  assert.ok(w.workRate(A, { type: "gather", resource: "wood" }) > w.workRate(A, { type: "gather", resource: "berries" }) * 1.25, "en el bosque se junta leña más rápido");
+  // el barro del pantano frena: un paso cada dos ticks
+  A.x = s.x; A.y = s.y; clear(s.x - 6, s.y - 2, s.x + 6, s.y + 2, "marsh");
+  w.act(A, "move_to", { x: s.x + 6, y: s.y });
+  for (let i = 0; i < 6; i++) w.step();
+  assert.ok(A.x - s.x <= 4, `en el pantano camina lento (${A.x - s.x} pasos en 6 ticks)`);
+  // la turba del pantano se hace carbón en el horno
+  A.task = null; A.inventory = { peat: 2 }; w.structures[w.key(A.x, A.y + 1)] = { type: "kiln", by: "t", hp: 50 };
+  let r = w.act(A, "craft", { recipe: "peat_charcoal" }); assert.ok(r.ok, r.message); finish(A);
+  assert.equal(A.inventory.charcoal, 1, "la turba da carbón");
+  // dormir afuera en una región de pantano da fiebre
+  r0.kind = "pantano"; A.x = s.x; A.y = s.y; A.energy = 99.9; A.sick = null;
+  const rnd0 = Math.random; Math.random = () => 0.01;
+  w.act(A, "sleep", {}); w.advanceTask(A); Math.random = rnd0;
+  assert.equal(A.sick?.id, "fiebre", A.lastResult);
+  assert.equal(w.terrainStats.fiebre.pantano, 1);
+  A.sick = null;
+  // abajo: el árbol de hongos da leña y vuelve a crecer; la roca húmeda deja un charco; el magma ahorra carbón
+  const L1 = STRIDE, L3 = DEPTHS * STRIDE;
+  const B = w.agents[w.join("Enzo", "").id];
+  B.inventory = { pickaxe: 1 };
+  clear(10, L1 + 10, 20, L1 + 14, "cave"); w.setTile(15, L1 + 10, "fungus_tree"); w.setTile(16, L1 + 14, "wet_rock");
+  B.x = 15; B.y = L1 + 12;
+  r = w.act(B, "gather", { resource: "wood" }); assert.ok(r.ok, r.message); finish(B);
+  assert.equal(B.inventory.wood, 1, "el árbol de hongos da leña");
+  assert.ok(w.regrow.some(g => g.x === 15 && g.y === L1 + 10 && g.tile === "fungus_tree"), "y vuelve a crecer");
+  B.x = 16; B.y = L1 + 13;
+  r = w.act(B, "dig", { x: 16, y: L1 + 14 }); assert.ok(r.ok, r.message); finish(B);
+  assert.equal(w.tile(16, L1 + 14), "puddle", B.lastResult);
+  assert.match(B.lastResult, /roca húmeda/, "se dice por qué quedó un charco");
+  clear(10, L3 + 10, 20, L3 + 14, "cave"); w.setTile(12, L3 + 10, "magma");
+  B.x = 13; B.y = L3 + 12; w.structures[w.key(13, L3 + 11)] = { type: "forge", by: "t", hp: 50 };
+  assert.ok(w.tempAt(13, L3 + 12) >= w.tempAt(19, L3 + 14) + 10, "al lado del magma hace calor");
+  B.inventory = { ore: 2 };
+  r = w.act(B, "craft", { recipe: "ingot" }); assert.ok(r.ok, r.message); assert.match(r.message, /no gastás carbón/); finish(B);
+  assert.equal(B.inventory.ingot, 1, "con el magma al lado se funde sin carbón");
+  assert.equal(w.terrainStats.magma["sin carbón"], 1);
+}
+
 console.log("Terreno bien ✔");
