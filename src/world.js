@@ -234,6 +234,13 @@ const describeStep = st => `${st.action}${Object.keys(st.args || {}).length ? " 
 const doingOf = a => a.task?.label ? (a.plan ? `${a.task.label} (orden larga)` : a.task.label) : a.plan ? "seguir con su orden larga" : null;
 const FORT_RADIUS = 10;
 const MAX_CREATURES = 40; // despiertas a la vez (las dormidas en cavernas no cuentan)
+// Un recién llegado aparece donde no haya ninguna criatura que ataque a menos de esta distancia,
+// y un encargo no lo manda a un lugar con una criatura así de cerca.
+const SAFE_ARRIVAL_R = 15;
+// En la superficie andan sueltas solo las criaturas de peligro moderado. Las furiosas y las muy fuertes
+// viven dormidas en las cavernas ocultas de los pisos de abajo: hay que cavar hasta ellas para encontrarlas.
+const SURFACE_MAX_DANGER = 15;
+const tooStrongForSurface = s => !s.tame && !s.unique && (s.aggro >= 3 || s.danger > SURFACE_MAX_DANGER);
 // Tope de cuántos vecinos y estructuras ve cada enano por turno, así una fortaleza grande o una multitud no encarece cada decisión.
 const NEAR_AGENTS_MAX = 8;
 const NEAR_STRUCTURES_MAX = 25;
@@ -298,7 +305,7 @@ export class World {
     // algo de fauna de superficie desde el principio (sobre todo dócil)
     for (let i = 0; i < 6; i++) {
       const sp = w.speciesFor("superficie", rnd);
-      if (w.species[sp].aggro >= 2) continue;
+      if (w.species[sp].aggro >= 2 || tooStrongForSurface(w.species[sp])) continue;
       const p = w.randomNear(w.spawn, 30, rnd); if (p) w.spawnCreature(sp, p.x, p.y);
     }
     w.spawnHerd(w.spawn, rnd);
@@ -391,7 +398,7 @@ export class World {
       if (rnd() < 0.15 && this.awakeCreatures() < MAX_CREATURES) {
         const sp = this.speciesFor("superficie", rnd);
         const at = inChunk((x, y) => this.passable(x, y, true) && !this.occupied(x, y));
-        if (at && this.species[sp].aggro < 2) this.spawnCreature(sp, at.x, at.y);
+        if (at && this.species[sp].aggro < 2 && !tooStrongForSurface(this.species[sp])) this.spawnCreature(sp, at.x, at.y);
       }
     }
     // bajada natural al piso de abajo: en la superficie, una boca de cueva al pie de la montaña; abajo, en una cueva
@@ -405,6 +412,55 @@ export class World {
         this.structures[this.key(at.x, by)] = { type: "stairs_up", by: "la montaña", tick: this.tick, hp: 9999 };
       }
     }
+  }
+
+  // Una caverna oculta (sin abrir) en el piso minLevel o más abajo. Si no hay ninguna todavía, arma algunas zonas
+  // de esos pisos (cerca de "near" en x) hasta que aparezca una.
+  hiddenCavern(near, minLevel = 1, rnd = Math.random) {
+    const find = () => { const cs = this.caverns.filter(c => !c.revealed && c.level >= minLevel); return cs.length ? cs[Math.floor(rnd() * cs.length)] : null; };
+    let cav = find();
+    for (let i = 0; !cav && i < 16; i++) {
+      const lvl = minLevel + Math.floor(rnd() * (DEPTHS - minLevel + 1));
+      const x = Math.max(0, Math.min(W - 1, near.x + Math.floor(rnd() * 129) - 64));
+      this.grid.chunk(Math.floor(x / CHUNK), Math.floor((lvl * STRIDE + Math.floor(rnd() * H)) / CHUNK));
+      cav = find();
+    }
+    return cav;
+  }
+  // Una casilla libre de la caverna (o la del medio si están todas ocupadas).
+  cavernCell(cav, rnd = Math.random) {
+    const free = cav.cells.filter(([x, y]) => !this.creatureAt(x, y));
+    const [x, y] = free.length ? free[Math.floor(rnd() * free.length)] : cav.cells[Math.floor(cav.cells.length / 2)];
+    return { x, y };
+  }
+  // Las criaturas fuertes que andan sueltas por la superficie se van a dormir a una caverna oculta de abajo.
+  // Sirve para los mundos guardados de antes de esta regla. No toca a las que mandó un pueblo vecino ni a la bestia única.
+  hideStrongSurface(rnd = Math.random) {
+    let n = 0;
+    for (const c of Object.values(this.creatures)) {
+      if (c.asleep || c.cavern != null || c.owner || c.goal || c.lair || levelOfY(c.y) !== 0 || !tooStrongForSurface(this.speciesOf(c))) continue;
+      const cav = this.hiddenCavern(c, 1, rnd);
+      if (cav) Object.assign(c, this.cavernCell(cav, rnd), { asleep: true, cavern: cav.id, target: null });
+      else delete this.creatures[c.id];
+      n++;
+    }
+    if (n) this.emit("world", "Las criaturas más fieras se retiraron a las cavernas ocultas de abajo: ahora duermen donde cuesta llegar, y quien cave hasta ellas las va a despertar.");
+    return n;
+  }
+  // ¿Hay una criatura despierta, a la vista y que ataca, a r casillas o menos de p (en el mismo piso)?
+  hostileNear(p, r) {
+    return Object.values(this.creatures).some(c => !c.asleep && !c.owner && this.visible(c) && this.speciesOf(c).aggro >= 1 && levelOfY(c.y) === levelOfY(p.y) && dist(c, p) <= r);
+  }
+  // Dónde aparece un recién llegado: lo más cerca posible de home, pero lejos de las criaturas que atacan.
+  arrivalSpot(home) {
+    const free = (x, y) => this.passable(x, y) && !this.occupied(x, y);
+    const safe = this.nearest(home, (x, y) => free(x, y) && !this.hostileNear({ x, y }, SAFE_ARRIVAL_R), false);
+    if (safe) return safe;
+    for (let i = 0; i < 40; i++) {
+      const p = this.randomNear(home, 80, Math.random, 20);
+      if (p && free(p.x, p.y) && !this.hostileNear(p, SAFE_ARRIVAL_R)) return p;
+    }
+    return this.nearest(home, free, false);
   }
 
   awakeCreatures() { let n = 0; for (const c of Object.values(this.creatures)) if (!c.asleep) n++; return n; }
@@ -566,6 +622,12 @@ export class World {
   // Revisa si cumplió su encargo (y le da el siguiente) y si subió de rango en la estima de los demás.
   updateGoals(a) {
     a.goal ||= { i: 0, base: baseOf(a) };
+    // un encargo de ir a un lugar se suspende si ahí ronda una criatura que ataca
+    const sp = a.goal.special;
+    if (sp?.cond?.type === "visit" && this.hostileNear(sp.cond, SAFE_ARRIVAL_R - 5)) {
+      a.goal = { i: a.goal.i, base: baseOf(a) };
+      this.notify(a, `Se suspende tu encargo (${sp.text}): ahí cerca ronda una criatura peligrosa. No vayas por ahora; seguí con lo de tu oficio.`);
+    }
     const goal = currentGoal(a);
     if (goal) {
       const [have, need] = progressOf(a, goal, a.goal.base, levelOfY);
@@ -718,6 +780,7 @@ export class World {
     this.addRegions();
     this.ensureHistory();
     this.trades ||= []; this.nextTrade ||= 1;
+    this.hideStrongSurface();
     // especies de antes: se deduce la cubierta por la descripción y se suma lo que deja (escamas, pelaje, cuernos…)
     for (const sp of this.species) {
       if (sp.cover) continue;
@@ -839,7 +902,7 @@ export class World {
     }
     const parents = birth ? birth.parents.map(p => this.agents[p.id]).filter(Boolean) : [];
     const home = birth ? (parents.find(p => p.alive) || birth) : this.spawn;
-    const spot = this.nearest(home, (x, y) => this.passable(x, y) && !this.occupied(x, y), false);
+    const spot = this.arrivalSpot(home);
     if (!spot) throw new Error("No hay lugar libre para aparecer.");
     let vocation = opts.vocation;
     if (vocation && !VOCATIONS[vocation]) throw new Error(`Oficio desconocido. Opciones: ${Object.keys(VOCATIONS).join(", ")}.`);
@@ -868,8 +931,8 @@ export class World {
     if (opts.heirOf) {
       // primer encargo del heredero: ir a buscar lo que dejó su antecesor, si quedó algo
       const remains = Object.entries(this.structures).find(([k, st]) => st.type === "chest" && st.by === `restos de ${opts.heirOf.name}` && Object.values(this.chests[k] || {}).some(n => n > 0));
-      if (remains) {
-        const [x, y] = remains[0].split(",").map(Number);
+      const [x, y] = remains ? remains[0].split(",").map(Number) : [];
+      if (remains && !this.hostileNear({ x, y }, SAFE_ARRIVAL_R)) {
         a.goal.special = { text: `Andá a los restos de ${opts.heirOf.name} en (${x},${y}) y recuperá lo que dejó (withdraw desde al lado).`, cond: { type: "visit", x, y } };
       }
       opts.heirOf.heir = id; a.predecessor = opts.heirOf.name;
@@ -2244,13 +2307,15 @@ export class World {
     const walkers = Object.values(this.agents).filter(a => a.alive && levelOfY(a.y) === 0);
     const near = forts.length ? forts[Math.floor(rnd() * forts.length)] : walkers[Math.floor(rnd() * walkers.length)];
     if (!near) return null;
-    const p = this.randomNear({ x: near.x, y: near.y % STRIDE }, 45, rnd, 30);
-    if (!p) return null;
+    // duerme en una caverna oculta del piso más hondo: para encontrarla hay que bajar y cavar hasta ella
+    const cav = this.hiddenCavern({ x: near.x, y: near.y }, DEPTHS, rnd);
+    if (!cav) return null;
+    const p = this.cavernCell(cav, rnd);
     const s = makeSpecies(rnd, "bestia");
     this.species.push(s);
-    const c = this.spawnCreature(this.species.length - 1, p.x, p.y, { lair: { x: p.x, y: p.y } });
+    const c = this.spawnCreature(this.species.length - 1, p.x, p.y, { lair: { x: p.x, y: p.y }, asleep: true, cavern: cav.id });
     this.discover(c.sp);
-    this.emit("beast", `Se cuenta que ${s.title}, una bestia única, ronda por (${p.x},${p.y}). Quien la mate se lleva su trofeo y mucha fama.`);
+    this.emit("beast", `Se cuenta que ${s.title}, una bestia única, duerme en una caverna oculta del piso -${DEPTHS} (${DEPTH_NAMES[DEPTHS]}), cerca de (${p.x},${p.y}). Quien baje, cave hasta ella y la mate se lleva su trofeo y mucha fama.`);
     return c;
   }
   slewBeast(a, s) {
@@ -2309,7 +2374,7 @@ export class World {
     const forts = Object.values(this.fortresses);
     const pressure = 0.004 + forts.reduce((p, f) => p + this.prestige(f), 0) / 40000;
     if (Math.random() > pressure) return;
-    const hostile = this.species.map((s, i) => ({ s, i })).filter(o => o.s.habitat === "superficie" && o.s.aggro >= 1);
+    const hostile = this.species.map((s, i) => ({ s, i })).filter(o => o.s.habitat === "superficie" && o.s.aggro >= 1 && !tooStrongForSurface(o.s));
     if (!hostile.length) return;
     const walkers = Object.values(this.agents).filter(a => a.alive && levelOfY(a.y) === 0);
     const tf = forts.length ? forts[Math.floor(Math.random() * forts.length)] : walkers[Math.floor(Math.random() * walkers.length)];
@@ -2317,7 +2382,7 @@ export class World {
     this.sendRaid(tf, forts.length > 0, hostile);
   }
   // Una criatura (o una manada) de afuera que aparece a 25–35 casillas y, si goal, va hacia ese lugar.
-  sendRaid(tf, goal = true, hostile = this.species.map((s, i) => ({ s, i })).filter(o => o.s.habitat === "superficie" && o.s.aggro >= 1), pack = false) {
+  sendRaid(tf, goal = true, hostile = this.species.map((s, i) => ({ s, i })).filter(o => o.s.habitat === "superficie" && o.s.aggro >= 1 && !tooStrongForSurface(o.s)), pack = false) {
     if (!hostile.length) return 0;
     const { s, i } = hostile[Math.floor(Math.random() * hostile.length)];
     const p = this.randomNear({ x: tf.x, y: tf.y % STRIDE }, 35, Math.random, 25);
