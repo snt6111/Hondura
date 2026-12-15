@@ -18,6 +18,8 @@ Los enanos solo piensan cuando no están ocupados o cuando pasa algo urgente (un
 
 **Configuración elegida:** Claude Haiku 5.5, con un tope de 300 decisiones por día y la caché de 1 hora. Eso da unos USD 0,15 por día (unos USD 4,5 por mes): cada decisión cuesta unos USD 0,0005. La parte fija del prompt solo se vuelve a escribir en la caché (unos USD 0,003) al reiniciar o cuando pasa más de una hora sin que nadie decida. El ritmo reparte el tope a lo largo del día, así que la colonia usa casi todo.
 
+**Qué va en la parte fija:** la leyenda del mapa, las recetas (una línea por receta: lo que entra, lo que sale y la estación), para qué sirve cada objeto y cada estructura, y la guía (`AGENTS.md`). Las pruebas (`npm test`) fallan si recetas, objetos, estructuras y leyenda juntos pasan de 7.000 caracteres.
+
 ## Cómo aprenden
 
 Cada enano tiene **memoria propia**, que se guarda en el disco de la app y sobrevive a reinicios y actualizaciones:

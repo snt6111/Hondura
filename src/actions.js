@@ -5,6 +5,8 @@ import { VALUE, QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE } from "./mat
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from "./skills.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, CHAINS, trainCost, trainGain } from "./merits.js";
 import { HOME_STEPS } from "./hogar.js";
+import { ITEM_USE } from "./objetos.js";
+import { RELIC_EFFECTS } from "./terreno.js";
 
 const str = (description, extra = {}) => ({ type: "string", description, ...extra });
 const integer = description => ({ type: "integer", description });
@@ -105,6 +107,8 @@ export function rules() {
     // en las recetas que dan 1 objeto con su mismo nombre no se repite "out": así la parte fija del prompt de cada enano pesa menos
     actions: ACTIONS, resources: RESOURCES, recipes: Object.fromEntries(Object.entries(RECIPES).map(([k, r]) => [k, Object.keys(r.out).length === 1 && r.out[k] === 1 ? (({ out, ...rest }) => rest)(r) : r])), food: FOOD,
     structures: Object.fromEntries(Object.entries(STRUCTURES).filter(([, v]) => !v.natural)),
+    items: ITEM_USE, // para qué sirve lo que no es solo comida, arma, armadura ni ingrediente (src/objetos.js)
+    relics: Object.fromEntries(Object.entries(RELIC_EFFECTS).map(([k, v]) => [k, v.says])), // reliquias "<tipo>_de_<lugar>" (src/terreno.js)
     vocations: VOCATIONS,
     legend: LEGEND,
     farming: { crops: CROPS, seasons: SEASONS, days_per_season: 30 },
