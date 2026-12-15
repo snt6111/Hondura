@@ -424,8 +424,11 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
     assert.ok(n <= PERCEPTION_MAX, `lo que percibe ${a.name} pesa ${n} caracteres (tope ${PERCEPTION_MAX})`);
   }
   const r = rules();
-  const fixed = JSON.stringify(r.recipes).length + JSON.stringify(Object.fromEntries(Object.entries(r.structures).map(([k, s]) => [k, { cost: s.cost }]))).length + JSON.stringify(LEGEND).length;
+  const { structuresBrief } = await import("../agents/catalogo.js"); // lo mismo que los enanos ponen en su parte fija
+  const fixed = JSON.stringify(r.recipes).length + structuresBrief(r.structures).length + JSON.stringify(LEGEND).length;
   assert.ok(fixed <= FIXED_MAX, `la parte fija pesa ${fixed} caracteres (tope ${FIXED_MAX})`);
+  for (const [k, st] of Object.entries(STRUCTURES)) assert.ok(st.use, `${k} dice para qué sirve`);
+  assert.match(structuresBrief(r.structures), /door \(plank 2\): pasan habitantes, no criaturas/, "la puerta explica que frena a las criaturas");
 }
 
 // méritos, encargos y estima

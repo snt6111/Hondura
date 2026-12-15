@@ -19,6 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
 import { Vinculos } from "./social.js";
+import { structuresBrief } from "./catalogo.js";
 import { pilot, newPilotState, fleeFailed, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
 import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, setMeta, metaView, WORKS, META_MAX } from "./capataz.js";
 
@@ -219,7 +220,8 @@ Hablar (say) es para pedir algo, ofrecer algo, cerrar un acuerdo o avisar un pel
 Leyenda del mapa: ${JSON.stringify(rules.legend || {})}
 Además tenés un diario: cada turno ves lo último que hiciste y te pasó, y cuántas veces te salió bien o mal cada acción. Usalo para no repetir errores y para insistir en lo que funciona.
 Recetas: ${JSON.stringify(rules.recipes)}
-Estructuras: ${JSON.stringify(Object.fromEntries(Object.entries(rules.structures).map(([k, s]) => [k, { cost: s.cost }])))}
+Estructuras (nombre, costo y para qué sirve):
+${structuresBrief(rules.structures)}
 
 ${guide}`;
 

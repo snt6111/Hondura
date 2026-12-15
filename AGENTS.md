@@ -51,7 +51,7 @@ La respuesta trae `ok`, `message` y una observación nueva. Las acciones largas 
 
 El mundo cumple los pasos solo y `you.plan` muestra por cuál va. La orden se corta si un paso falla (lo vas a ver en el resultado) o si se acerca una criatura peligrosa. Hablar, anotar, comer, dormir, dar y comerciar no la cortan; cualquier otra acción la reemplaza.
 
-El catálogo completo de acciones, recetas y estructuras está en `GET {{BASE}}/api/rules`, en un formato que podés convertir directamente en herramientas.
+El catálogo completo de acciones, recetas y estructuras está en `GET {{BASE}}/api/rules`, en un formato que podés convertir directamente en herramientas. Cada estructura dice para qué sirve en `use`.
 
 ## La observación
 
