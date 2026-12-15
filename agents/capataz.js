@@ -24,8 +24,8 @@ export const CAPATAZ_DEFAULTS = {
 };
 
 // Prioridades que el modelo puede poner, en orden. Las genéricas y las que nombran algo concreto.
-export const WORKS = ["comida", "encargo", "guardar", "oficio", "explorar"];
-export const DEFAULT_PRIO = ["comida", "encargo", "guardar", "oficio"];
+export const WORKS = ["comida", "meta", "encargo", "guardar", "oficio", "explorar"];
+export const DEFAULT_PRIO = ["comida", "meta", "encargo", "guardar", "oficio"];
 const SPECIFIC = /^(juntar|fabricar|construir):([a-z_]+)$/;
 
 // Casillas donde se puede construir, según la leyenda: pasto, arena, tierra, túnel.
@@ -36,7 +36,54 @@ const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [-1, -1], [1, -1]];
 
 export function newCapatazState() {
-  return { prio: DEFAULT_PRIO.slice(), fails: {}, last: null, dir: 0 };
+  return { prio: DEFAULT_PRIO.slice(), fails: {}, last: null, dir: 0, meta: null, done: [], news: [] };
+}
+
+// ---------- metas propias ----------
+// El enano (el modelo, con la herramienta "meta") se propone algo suyo: construir, fabricar o juntar algo, tantas veces.
+// El capataz la trabaja sola, como un encargo más, hasta cumplirla. Al cumplirla queda anotada y el enano se propone otra
+// en su próxima decisión (no se llama al modelo solo por eso: no sube el gasto).
+export const META_MAX = 20;
+export function setMeta(K, s, input = {}) {
+  const hacer = String(input.hacer || "").trim().toLowerCase();
+  if (hacer === "ninguna") { s.meta = null; return "Dejaste tu meta."; }
+  const m = SPECIFIC.exec(hacer);
+  if (!m) return "No entendí la meta: hacer tiene que ser construir:<estructura>, fabricar:<objeto>, juntar:<recurso> o ninguna.";
+  const [, kind, what] = m;
+  if (kind === "construir" && !K.structures[what]) return `No existe la estructura ${what}.`;
+  if (kind === "fabricar" && !K.makers[what]) return `No hay receta que dé ${what}.`;
+  if (kind === "juntar" && !K.resources[what]) return `${what} no se junta: probá con fabricar.`;
+  const n = Math.max(1, Math.min(META_MAX, Math.round(Number(input.cantidad) || 1)));
+  const texto = String(input.texto || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120) || `${kind} ${n} ${what}`;
+  s.meta = { texto, kind, what, n, hechos: 0 };
+  return `Tu meta: ${texto} (${kind} ${n} ${what}). Tu capataz la va a trabajar solo.`;
+}
+
+// Cuánto lleva de su meta. Juntar se mide por lo que tiene encima; construir y fabricar, por los trabajos terminados.
+function metaProgress(o, meta) {
+  return meta.kind === "juntar" ? Math.min(meta.n, o.you.inventory?.[meta.what] || 0) : meta.hechos;
+}
+export function metaView(o, s) {
+  const m = s.meta;
+  const done = (s.done || []).slice(-2);
+  return m ? `Tu meta propia: ${m.texto} (${metaProgress(o, m)}/${m.n}).` : `No tenés meta propia${done.length ? ` (ya cumpliste: ${done.join("; ")})` : ""}: proponete una con meta.`;
+}
+function metaDone(s) {
+  s.done = [...(s.done || []), s.meta.texto].slice(-5);
+  (s.news ||= []).push(`¡Cumplí mi meta propia: ${s.meta.texto}!`);
+  s.meta = null;
+}
+function metaJob(K, o, s, cfg) {
+  const m = s.meta;
+  if (!m) return null;
+  if (metaProgress(o, m) >= m.n) { metaDone(s); return null; }
+  const why = `meta: ${m.texto}`;
+  let j = null;
+  if (m.kind === "juntar") j = gatherJob(m.what, m.n - metaProgress(o, m), why);
+  else if (m.kind === "fabricar") j = makeJob(K, o, m.what, 1, cfg, why);
+  else j = buildJob(K, o, m.what, !!o.my_fortress, cfg, why);
+  if (j) j.meta = j.key === `${m.kind}:${m.what}`; // este trabajo, si termina bien, suma uno a la meta
+  return j;
 }
 
 // Lo que pide el modelo con la herramienta "prioridades": se queda con lo que entiende, sin repetir, hasta 6.
@@ -342,17 +389,22 @@ export function nextJob(K, o, s, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
   for (const [k, until] of Object.entries(s.fails || {})) if (until <= now) delete s.fails[k];
   // el último trabajo terminó mal: queda de lado un rato
   if (s.last && failed(o.last_result)) { s.fails[s.last] = now + cfg.failMs; if (/^explorar|buscar ruinas|regiones/.test(s.last)) s.dir = (s.dir || 0) + 1; }
-  s.last = null;
-  for (const p of [...(s.prio || DEFAULT_PRIO), "oficio", "explorar"]) {
+  // terminó bien un trabajo de su meta: suma uno (y si llegó, la meta queda cumplida)
+  else if (s.lastMeta && s.meta && /Terminaste tu /.test(String(o.last_result || ""))) { s.meta.hechos++; if (metaProgress(o, s.meta) >= s.meta.n) metaDone(s); }
+  s.last = null; s.lastMeta = false;
+  const prio = [...(s.prio || DEFAULT_PRIO)];
+  if (s.meta && !prio.includes("meta")) prio.splice(prio[0] === "comida" ? 1 : 0, 0, "meta"); // prioridades guardadas antes de las metas
+  for (const p of [...prio, "oficio", "explorar"]) {
     let j = null;
     const m = SPECIFIC.exec(p);
     if (m) j = specificJob(K, o, m[1], m[2], cfg);
     else if (p === "comida") j = foodJob(K, o, cfg);
     else if (p === "encargo") j = goalJob(K, o, s, cfg);
+    else if (p === "meta") j = metaJob(K, o, s, cfg);
     else if (p === "guardar") j = haulJob(K, o, cfg);
     else if (p === "oficio") j = tradeJob(K, o, s, cfg);
     else if (p === "explorar") j = exploreJob(o, s);
-    if (j && !s.fails[j.key]) { s.last = j.key; return j; }
+    if (j && !s.fails[j.key]) { s.last = j.key; s.lastMeta = !!j.meta; return j; }
   }
   return null;
 }

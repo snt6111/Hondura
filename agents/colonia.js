@@ -20,7 +20,7 @@ import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
 import { Vinculos } from "./social.js";
 import { pilot, newPilotState, fleeFailed, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
-import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, WORKS } from "./capataz.js";
+import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, setMeta, metaView, WORKS, META_MAX } from "./capataz.js";
 
 const BASE = process.env.HONDURA_URL || "http://localhost:8080";
 const MODEL = process.env.HONDURA_MODEL || "claude-haiku-5-5";
@@ -193,13 +193,25 @@ tools.push({
   description: `Ordenar en qué trabaja tu capataz cuando terminás lo que estás haciendo y no estás decidiendo vos. Primero lo más importante. Opciones: ${WORKS.join(", ")}, o algo concreto como juntar:wood, fabricar:plank o construir:bed. No gasta tu turno: podés usarla sola, sin otra acción, y lo que estás haciendo sigue.`,
   input_schema: { type: "object", properties: { orden: { type: "array", maxItems: 6, items: { type: "string" }, description: "por ejemplo [\"encargo\", \"comida\", \"construir:bed\", \"oficio\"]" } }, required: ["orden"], additionalProperties: false },
 });
+tools.push({
+  name: "meta",
+  description: `Proponerte una meta propia, algo que vos querés lograr además de tus encargos: construir, fabricar o juntar algo, hasta ${META_MAX} veces. Tu capataz la trabaja solo hasta cumplirla (y si no tenés los materiales, los junta). Una meta a la vez: una nueva reemplaza a la anterior; con hacer "ninguna" la dejás. No gasta tu turno.`,
+  input_schema: {
+    type: "object", additionalProperties: false, required: ["texto", "hacer"],
+    properties: {
+      texto: { type: "string", description: "la meta en tus palabras, corta (por ejemplo \"Que cada uno duerma en su cama\")" },
+      hacer: { type: "string", description: "qué trabajo es: construir:<estructura>, fabricar:<objeto>, juntar:<recurso> o ninguna" },
+      cantidad: { type: "integer", description: `cuántas veces (1 a ${META_MAX}); para juntar, cuántas tener encima` },
+    },
+  },
+});
 const K = prepare(rules);
 
 // Lo que es igual para todos los enanos va primero, con su propio punto de caché: así comparten una sola caché
 // y cualquiera que decida la mantiene viva para los demás. Lo propio de cada enano (nombre, personalidad, oficio) va después.
 const common = `Jugás como un habitante de Hondura (al final de estas instrucciones dice quién sos), en primera persona: decidís qué hace tu habitante para sobrevivir, prosperar y dejar una marca en el mundo junto a otros.
 En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si querés, además, say para hablar y note para actualizar tu libreta).
-Tenés un capataz que te hace trabajar mientras no estás decidiendo: cada vez que terminás algo, arma solo los pasos de tu encargo (juntar, fabricar, ir y construir), junta comida de reserva, lleva lo que te sobra al cofre de tu fortaleza y, si no queda nada, trabaja de tu oficio. Vos mandás: con la herramienta prioridades ordenás en qué trabaja, y con tus acciones hacés lo que él no sabe (fundar, pelear, curar, hablar, comerciar, elegir adónde ir). Si lo que está haciendo ya va bien, respondé solo con prioridades (o note) y no lo cortes. Para algo tuyo, preferí órdenes largas (plan, hasta 10 pasos, o gather con amount): cuando terminan, vuelve el capataz. Tu libreta sirve para planes, lugares y acuerdos.
+Tenés un capataz que te hace trabajar mientras no estás decidiendo: cada vez que terminás algo, arma solo los pasos de tu encargo (juntar, fabricar, ir y construir), junta comida de reserva, lleva lo que te sobra al cofre de tu fortaleza y, si no queda nada, trabaja de tu oficio. Vos mandás: con la herramienta prioridades ordenás en qué trabaja, y con tus acciones hacés lo que él no sabe (fundar, pelear, curar, hablar, comerciar, elegir adónde ir). Además de tus encargos, proponete metas propias con la herramienta meta (qué querés construir, fabricar o juntar, y para qué): el capataz las trabaja solo. Si lo que está haciendo ya va bien, respondé solo con prioridades o meta (o note) y no lo cortes. Para algo tuyo, preferí órdenes largas (plan, hasta 10 pasos, o gather con amount): cuando terminan, vuelve el capataz. Tu libreta sirve para planes, lugares y acuerdos.
 Comer y dormir son reflejos: tu cuerpo come solo cuando el hambre llega a ${EAT_AT} (si tenés comida) y duerme solo cuando la energía baja a ${SLEEP_AT}. No gastes turnos en eso: asegurate de tener comida de reserva y ocupate de tu oficio y tus metas.
 Tu encargo (you.goal) es tu próximo paso para mejorar en tu oficio: cumplirlo te da méritos, fama y estima entre los tuyos, y destraba el siguiente. Trabajar en tu oficio también da méritos, que podés canjear con train (una vez por día) para subir una habilidad. Tu rango (you.rank) muestra cuánto te valoran los demás.
 La fortaleza es la casa de tu gente (you.home): adentro dormís mejor, los que trabajan juntos rinden el doble, tus cofres están a salvo, tu heredero nace ahí y solo a una fortaleza le llegan caravanas y pueblos vecinos. Si no tenés, fundala o unite; si tenés, completá lo que le falta y hacela crecer.
@@ -353,9 +365,16 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
         mem.decided(o.time.clock, j.act, j.args, { ok: !!r.ok, message: `(capataz: ${j.why}) ${r.message || r.error || ""}` });
         console.log(`[${o.time.clock}] ${d.name} (capataz: ${j.why}) → ${r.message || r.error}`);
         countPilot("capataz");
-        if (r.ok) { ps.source = "capataz"; busy = true; mem.save(); continue; }
-        jobRefused(cs, j.key);
+        if (r.ok) { ps.source = "capataz"; busy = true; }
+        else jobRefused(cs, j.key);
       }
+      // meta propia cumplida: queda en su diario y lo dice en voz alta (sin llamar al modelo)
+      for (const n of (cs.news || []).splice(0)) {
+        mem.add(o.time.clock, n);
+        console.log(`[${o.time.clock}] ${d.name} ${n}`);
+        await act("say", { message: n });
+      }
+      mem.save();
       continue;
     }
     // por qué se llamaría al modelo (va al registro de gasto): peligro que se puede pelear, avisos, charla, hambre sin salida, salud, ritmo
@@ -379,7 +398,7 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     const day = Number(/Día (\d+)/.exec(o.time.clock)?.[1] || 0);
     const newDay = day && mem.data.planDay !== day;
     // lo que hace el capataz, en una línea (si lo que está haciendo se lo dio él)
-    const foreman = `Tu capataz trabaja con estas prioridades: ${cs.prio.join(", ")}.${o.you.doing && ps.source === "capataz" ? ` Ahora te tiene haciendo: ${o.you.doing}.` : ""}\n`;
+    const foreman = `${metaView(o, cs)} Tu capataz trabaja con estas prioridades: ${cs.prio.join(", ")}.${o.you.doing && ps.source === "capataz" ? ` Ahora te tiene haciendo: ${o.you.doing}.` : ""}\n`;
     let res;
     try {
       res = await client.beta.messages.create({
@@ -403,6 +422,13 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
       if (b.type !== "tool_use") continue;
       if (b.name === "prioridades") {
         console.log(`[${o.time.clock}] ${d.name} prioridades del capataz → ${setPriorities(cs, b.input?.orden).join(", ")}`);
+        mem.save();
+        continue;
+      }
+      if (b.name === "meta") {
+        const msg = setMeta(K, cs, b.input);
+        console.log(`[${o.time.clock}] ${d.name} meta → ${msg}`);
+        mem.add(o.time.clock, msg);
         mem.save();
         continue;
       }
