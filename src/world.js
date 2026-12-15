@@ -11,7 +11,8 @@ import { EVENT_CHANCE, COLD_SNAP_DAYS, COLD_SNAP_DROP, REQUEST_EVERY, REQUEST_DA
 import { AI_WAIT_TICKS, MAX_QUEUE, CHRONICLE_EVERY_MS, SUMMARY_EVERY_MS, MAX_WORLD_CHRONICLE, MAX_MASTERWORKS, LEADER_EVERY_MS, ENVOY_COOLDOWN_DAYS, CRISIS_TICKS, CRISIS_REACTIONS, checkAnswer, ruleMasterworkName, clean } from "./narrator.js";
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
-import { Grid, CHUNK, noiseHash } from "./terrain.js";
+import { Grid, CHUNK, noiseHash, GEN_VERSION } from "./terrain.js";
+import { REGION_NAMES } from "./terreno.js";
 import { marketAct, marketView, wearTool, wornTools } from "./market.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
@@ -30,9 +31,6 @@ export const STRIDE = 288;
 export const DEPTHS = 3;
 export const TOTAL_H = STRIDE * DEPTHS + H;
 export const levelOfY = y => Math.floor(y / STRIDE);
-// Medidas del mapa anterior (96×60 por piso, pisos cada 80 filas): los mundos guardados con esa versión se pasan a este.
-const OLD_W = 96, OLD_H = 60, OLD_STRIDE = 80;
-const levelOfY_old = y => Math.floor(y / OLD_STRIDE);
 export const DEPTH_NAMES = ["superficie", "galerías", "cavernas hondas", "raíces de la montaña"];
 export const TICKS_PER_DAY = 144; // 1 tick = 10 minutos de juego
 
@@ -59,6 +57,14 @@ export const TILES = {
   gem_vein: { ch: "g", passable: false, yields: "rough_gem" },
   mushroom_patch: { ch: "h", passable: true, yields: "mushroom" },
   salt_flat: { ch: "a", passable: true, yields: "salt" },
+  // del generador nuevo (por altura y humedad): cada una tiene su para qué (ver terreno.js)
+  loam: { ch: ";", passable: true },
+  gravel: { ch: "'", passable: true, yields: "stone" },
+  marsh: { ch: "w", passable: true, yields: "peat" },
+  puddle: { ch: "q", passable: true, yields: "dirty_water" },
+  wet_rock: { ch: "r", passable: false, yields: "stone" },
+  magma: { ch: "!", passable: false },
+  fungus_tree: { ch: "j", passable: false, yields: "wood" },
 };
 
 export const RESOURCES = {
@@ -79,7 +85,7 @@ export const RESOURCES = {
   salt: { tile: "salt_flat", ticks: 3, regrow: { to: "sand", back: "salt_flat", after: 400 } },
 };
 RESOURCES.stone.dig = true;
-const DIGGABLE = { rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
+const DIGGABLE = { rock: "stone", wet_rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
 
 // Comida: cuánto baja el hambre.
 export const FOOD = { berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18, milk: 10, egg: 15, cheese: 40 };
@@ -270,9 +276,7 @@ export class World {
   constructor(state) {
     const { tiles, grid, ...rest } = state;
     Object.assign(this, rest);
-    // los mundos de antes guardaban todas las casillas en una tabla; se pasan al mapa por zonas en migrate()
     Object.defineProperty(this, "narratorOn", { value: false, writable: true, enumerable: false });
-    Object.defineProperty(this, "legacyTiles", { value: Array.isArray(tiles) ? tiles : null, writable: true, enumerable: false });
     const opts = { seed: this.seed || 1, w: W, h: H, stride: STRIDE, levels: DEPTHS + 1, palette: Object.keys(TILES), onNew: (cx, cy) => this.populateChunk(cx, cy) };
     Object.defineProperty(this, "grid", { value: grid && !Array.isArray(grid) ? Grid.fromJSON(grid, opts) : new Grid(opts), writable: true, enumerable: true });
     // las zonas que ya existían se vuelven a armar al cargar (salen iguales por la semilla), así el observador las sigue viendo
@@ -330,16 +334,15 @@ export class World {
     return ids[Math.floor(rnd() * ids.length)];
   }
 
-  // Regiones con nombre: bloques de 64×64 según el paisaje que domina. Los mundos viejos conservan las suyas
+  // Regiones con nombre: bloques de 64×64 según el paisaje que domina (y ese paisaje le da su efecto, ver terreno.js). Los mundos viejos conservan las suyas
   // (van primero en la lista, así que ganan donde se pisan).
   addRegions() {
     if (this.bigRegions) return;
     const rnd = mulberry32((this.seed || 1) + 313);
     const B = 64;
     for (let y0 = 0; y0 < H; y0 += B) for (let x0 = 0; x0 < W; x0 += B) {
-      const top = this.grid.terrain.biome(x0 + B / 2, y0 + B / 2);
-      const kind = { rock: "Cumbres", ore: "Cumbres", copper_ore: "Cumbres", tin_ore: "Cumbres", coal_seam: "Cumbres", tree: "Bosque", water: "Lagunas", sand: "Costas", salt_flat: "Salinas", bush: "Matorrales", flax: "Linares" }[top] || pickOf(rnd, ["Llanos", "Praderas", "Lomas"]);
-      this.regions.push({ id: this.regions.length, name: `${kind} de ${placeName(rnd)}`, x0, x1: x0 + B, y0, y1: y0 + B });
+      const kind = this.grid.terrain.biome(x0 + B / 2, y0 + B / 2);
+      this.regions.push({ id: this.regions.length, kind, name: `${REGION_NAMES[kind] || "Llanos"} de ${placeName(rnd)}`, x0, x1: x0 + B, y0, y1: y0 + B });
     }
     this.bigRegions = 1;
   }
@@ -365,7 +368,6 @@ export class World {
   // Lo que trae cada zona la primera vez que existe: cavernas ocultas con su tesoro y sus criaturas dormidas,
   // ruinas, bajadas naturales al piso de abajo y algo de fauna. Se hace una sola vez por zona y queda guardado.
   populateChunk(cx, cy) {
-    if (this.legacyTiles) return; // mientras se pasa un mundo viejo no se agrega nada
     const rnd = mulberry32((noiseHash(cx, cy, this.seed || 1) * 4294967296) >>> 0);
     const x0 = cx * CHUNK, y0 = cy * CHUNK, lvl = levelOfY(y0);
     const inChunk = (fn) => { for (let i = 0; i < 30; i++) { const x = x0 + 3 + Math.floor(rnd() * (CHUNK - 6)), y = y0 + 3 + Math.floor(rnd() * (CHUNK - 6)); if (y % STRIDE < H - 3 && fn(x, y)) return { x, y }; } return null; };
@@ -806,40 +808,13 @@ export class World {
     if (!fs.existsSync(file)) return null;
     const w = new World(JSON.parse(fs.readFileSync(file, "utf8")));
     w.migrate();
+    // el generador cambió desde que se guardó este mundo: las zonas que nadie visitó van a salir distintas
+    // y pueden no pegar con las vecinas ya guardadas. Lo prolijo es reiniciar el mapa.
+    if (w.grid.genChanged) console.warn(`[mapa] Este mundo se armó con el generador v${w.grid.genChanged} y ahora es v${GEN_VERSION}: lo que no se visitó sale distinto. Conviene reiniciar el mapa.`);
     return w;
   }
 
-  // Mundos guardados con el mapa anterior (96×60 por piso): todo pasa al mundo grande sin perder nada.
-  // La superficie queda en la esquina de arriba a la izquierda con las mismas coordenadas, y el mundo
-  // sigue hacia el este y el sur. Los pisos de abajo se corren, porque ahora cada piso es más alto.
-  fromLegacy() {
-    const old = this.legacyTiles;
-    const fixY = y => levelOfY_old(y) * STRIDE + (y % OLD_STRIDE);
-    const fixKeys = obj => Object.fromEntries(Object.entries(obj || {}).map(([k, v]) => { const [x, y] = k.split(",").map(Number); return [this.key(x, fixY(y)), v]; }));
-    const fixPos = o => { if (o && typeof o.y === "number") o.y = fixY(o.y); };
-    // las zonas que tapa el mapa viejo no reciben contenido nuevo: ya tienen el suyo
-    for (let lvl = 0; lvl <= DEPTHS; lvl++) for (let cy = 0; cy * CHUNK < OLD_H; cy++) for (let cx = 0; cx * CHUNK < OLD_W; cx++) this.grid.populated.add(`${cx},${(lvl * STRIDE) / CHUNK + cy}`);
-    for (let y = 0; y < Math.max(old.length, OLD_STRIDE * DEPTHS + OLD_H); y++) {
-      if (y % OLD_STRIDE >= OLD_H) continue;
-      const row = old[y] || Array(OLD_W).fill("rock"); // mundos muy viejos sin pisos de abajo: roca
-      for (let x = 0; x < OLD_W; x++) this.setTile(x, fixY(y), TILES[row[x]] ? row[x] : "rock");
-    }
-    this.structures = fixKeys(this.structures);
-    this.chests = fixKeys(this.chests);
-    for (const r of this.regrow || []) fixPos(r);
-    for (const c of this.caverns || []) c.cells = c.cells.map(([x, y]) => [x, fixY(y)]);
-    for (const a of Object.values(this.agents)) { fixPos(a); a.task = null; a.plan = null; }
-    for (const c of Object.values(this.creatures)) { fixPos(c); c.target = null; if (c.goal) fixPos(c.goal); }
-    for (const b of this.births || []) fixPos(b);
-    for (const f of Object.values(this.fortresses || {})) fixPos(f);
-    fixPos(this.spawn);
-    this.legacyTiles = null;
-    this.emit("world", "El mundo se agrandó: más allá de lo conocido, hacia el este y el sur, hay montañas, ríos, cuevas y vetas nuevas.");
-    for (const a of Object.values(this.agents)) if (a.alive) this.notify(a, "El mundo se agrandó: ahora cada piso mide 256×256. Hacia el este y el sur hay tierras nuevas, y en las montañas hay bocas de cueva que bajan.");
-  }
-
   migrate() {
-    if (this.legacyTiles) this.fromLegacy();
     this.ensureSpecies();
     this.ensureCivs();
     this.addRegions();
@@ -2848,6 +2823,7 @@ export const LEGEND = {
   y: "lino (fiber)", "~": "agua (water)", b: "arbusto con bayas (berries)", ",": "arbusto sin bayas",
   c: "veta de carbón de piedra (coal, requiere pickaxe)", s: "veta de plata (silver_ore, requiere pickaxe)", g: "veta de gemas (rough_gem, requiere pickaxe)",
   h: "hongos silvestres (mushroom)", a: "salina (salt)",
+  ";": "tierra negra", "'": "pedregal", w: "pantano", q: "charco", r: "roca húmeda", "!": "magma", j: "árbol de hongos",
   ...Object.fromEntries(Object.entries(STRUCTURES).map(([k, s]) => [s.ch, k])),
   " ": "roca maciza entre pisos (no se excava)", ">": "escalera que baja (use_stairs)", "<": "escalera que sube (use_stairs)",
 };
