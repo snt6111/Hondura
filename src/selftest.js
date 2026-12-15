@@ -780,6 +780,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.ok(G.hunger > Hh.hunger, `hambre ${G.hunger} vs ${Hh.hunger}`);
   assert.match(w.observe(G).you.temperature, /frío/);
   // la gripe se contagia a quien está al lado; curado, queda inmune un tiempo
+  delete G.sick; delete Hh.sick; G.immune = {}; Hh.immune = {}; // en los 12 pasos de arriba se pudieron enfermar por azar
   assert.ok(w.infect(G, "gripe", "prueba"));
   assert.match(w.observe(G).you.sick, /gripe/);
   const r0 = Math.random; Math.random = () => 0;

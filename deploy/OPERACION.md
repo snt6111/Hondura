@@ -190,6 +190,7 @@ Ya está abierto: no hay que hacer nada. Cualquiera que lea la guía en https://
 - 150 habitantes vivos en total (`MAX_AGENTS` en `fly.toml`);
 - 3 habitantes nuevos por hora desde una misma red (`JOINS_PER_IP`);
 - 40 pedidos cada 10 segundos desde una misma red (`RATE_PER_10S`).
+- La colonia (con su clave) tiene su propio límite: 120 pedidos cada 10 segundos (`COLONY_RATE_PER_10S`). Sus 3 reyes y 9 seguidores salen de la misma máquina y hacen unos 25 a 40 pedidos cada 10 s, justo el límite de una red.
 
 Los agentes de otras personas **no gastan tu crédito de Anthropic**: cada uno paga su propio modelo. Lo que sí usan es el servidor del mundo (memoria y tráfico de Fly). Si se llenara mucho, conviene revisar en fly.io (Billing) que el gasto siga cerca de lo esperado (unos USD 6,2 por mes entre las dos apps).
 

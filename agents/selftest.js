@@ -408,6 +408,8 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   fo.my_fortress.members[0].role = "heredero";
   assert.deepEqual(R.cargoPendiente(fo, r), { who: rec.name, role: "guardia" });
   assert.equal(R.cargoPendiente({ my_fortress: { your_role: "miembro", members: [] } }, r), null, "solo el cabecilla nombra");
+  const cambio = { my_fortress: { your_role: "cabecilla", members: [{ name: "Viejo", role: "heredero" }, { name: g.name, role: "miembro" }] } };
+  assert.deepEqual(R.cargoPendiente(cambio, r), { who: "Viejo", role: "miembro" }, "si cambia el heredero, primero se le saca el cargo al anterior");
   // sucesión: con heredero vivo, se corona con el número siguiente; sin heredero, la estirpe cae
   const r2 = structuredClone(r);
   assert.deepEqual(R.sucesion(r2, "Brasa", true, 1000), { corona: g.name });

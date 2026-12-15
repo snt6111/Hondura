@@ -28,6 +28,9 @@ const COLONY_EXTRA = Number(process.env.COLONY_EXTRA || 16); // 3 reyes y sus se
 // La colonia trae su propio pueblo (los seguidores de cada rey, ver agents/reino.js): con la clave no usa el cupo de
 // habitantes nuevos por red (JOINS_PER_IP), sino uno propio y más alto, para que un reino nuevo no tarde horas en llegar.
 const COLONY_JOINS_PER_HOUR = Number(process.env.COLONY_JOINS_PER_HOUR || 24); // alcanza para entrar dos veces la colonia entera en una hora (por ejemplo, con un mapa nuevo)
+// Pedidos de la colonia (con su clave): cuentan aparte del límite por red (RATE_PER_10S), porque los 3 reyes y sus 9 seguidores
+// salen todos de la misma máquina y juntos hacen unos 25 a 40 pedidos cada 10 s.
+const COLONY_RATE_PER_10S = Number(process.env.COLONY_RATE_PER_10S || 120);
 const COLONY_NAMES = new Set(String(process.env.COLONY_NAMES || "").split(",").map(n => n.trim().toLowerCase()).filter(Boolean));
 const digest = s => crypto.createHash("sha256").update(String(s)).digest();
 const isColony = req => !!COLONY_KEY && crypto.timingSafeEqual(digest(req.headers["x-colony-key"] || ""), digest(COLONY_KEY));
@@ -71,12 +74,12 @@ function ipOf(req) {
   return req.socket.remoteAddress;
 }
 
-function rateLimited(ip) {
+function rateLimited(ip, max = RATE_PER_10S) {
   const now = Date.now();
   const b = reqBucket.get(ip) || { n: 0, t: now };
   if (now - b.t > 10_000) { b.n = 0; b.t = now; }
   b.n++; reqBucket.set(ip, b);
-  return b.n > RATE_PER_10S;
+  return b.n > max;
 }
 
 // ---------- helpers HTTP ----------
@@ -124,7 +127,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") return send(res, 204, "");
   // Control de salud de Fly (cada 30 s): respuesta mínima, sin armar las reglas enteras (unos 36 KB) cada vez.
   if (req.method === "GET" && url.pathname === "/api/salud") return send(res, 200, { ok: true, tick: world.tick });
-  if (rateLimited(ip)) return send(res, 429, { error: "Demasiados pedidos. Esperá unos segundos." });
+  if (isColony(req) ? rateLimited("colonia", COLONY_RATE_PER_10S) : rateLimited(ip)) return send(res, 429, { error: "Demasiados pedidos. Esperá unos segundos." });
 
   try {
     // --- observador humano ---

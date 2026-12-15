@@ -267,7 +267,11 @@ export function cargoPendiente(o, reino) {
   const f = o.my_fortress;
   if (!f || f.your_role !== "cabecilla") return null;
   const role = name => f.members?.find(m => m.name === name)?.role;
-  if (reino.heredero && role(reino.heredero) && role(reino.heredero) !== "heredero") return { who: reino.heredero, role: "heredero" };
+  if (reino.heredero && role(reino.heredero) && role(reino.heredero) !== "heredero") {
+    // el cargo admite uno solo: si el rey cambió de heredero, primero se lo saca al anterior
+    const viejo = f.members.find(m => m.role === "heredero");
+    return viejo ? { who: viejo.name, role: "miembro" } : { who: reino.heredero, role: "heredero" };
+  }
   const guardias = (f.members || []).filter(m => m.role === "guardia").length;
   for (const s of reino.seguidores.filter(x => x.alive !== false)) {
     const r = role(s.name);
