@@ -134,7 +134,7 @@ import { makeTerrain, Grid, GEN_VERSION } from "./terrain.js";
   clear(s.x + 6, s.y - 2, s.x + 8, s.y + 2, "water");
   A.inventory = {}; r = w.act(A, "gather", { resource: "fish" }); assert.ok(r.ok, r.message);
   for (let i = 0; i < 20 && A.task; i++) { A.hunger = 0; A.energy = 100; w.step(); }
-  assert.equal(A.inventory.fish, 1, "pescó");
+  assert.equal(A.inventory.fish, 2, "pescó (dos peces por vez)");
   assert.ok(w.terrainStats.pesca, "se mide dónde se pesca");
   // pasto: un corral rodeado de pasto da el doble que uno en el pedregal
   const c = { home: { x: s.x, y: s.y } };
@@ -222,6 +222,37 @@ import { makeTerrain, Grid, GEN_VERSION } from "./terrain.js";
   delete A.inventory.campana_de_prueba;
   w.structures[w.key(A.x, A.y - 1)] = { type: "window", by: "t", hp: 25 };
   assert.equal(w.observe(A).map.rows.length, sight + 8, "al lado de una ventana se ve 4 casillas más");
+}
+
+// Lo que el enano lee del terreno y lo que hacen el piloto y el capataz con eso
+{
+  const { foodsOf, foodToGather } = await import("../agents/piloto.js");
+  const { freeSpot } = await import("../agents/capataz.js");
+  const { FOOD } = await import("./world.js");
+  assert.deepEqual(foodsOf({ dirty_water: 3, berries: 1 }, FOOD), ["berries"], "el agua de charco no se come sola");
+  assert.ok(!foodsOf({ dirty_water: 3 }, FOOD).includes("dirty_water"), "ni aunque no haya otra cosa");
+  const o = rows => ({ you: { x: 2, y: 2, level: "superficie" }, map: { top_left: { x: 0, y: 0 }, rows } });
+  assert.equal(foodToGather(o(["..~..", ".....", ".....", ".....", "....."])), "fish", "sin bayas ni hongos a la vista y con agua: pesca");
+  assert.equal(foodToGather(o(["..~.b", ".....", ".....", ".....", "....."])), "berries", "con bayas a la vista, bayas");
+  const spot = freeSpot(o([".....", ".....", ".....", ".....", "....;"]), { x: 2, y: 2 }, 6, [], false, true);
+  assert.deepEqual(spot, { x: 4, y: 4 }, "la huerta busca la tierra negra que se vea");
+  assert.notDeepEqual(freeSpot(o([".....", ".....", ".....", ".....", "....;"]), { x: 2, y: 2 }, 6, [], true, false), { x: 4, y: 4 }, "lo demás no");
+  // en la cumbre, con campana y al lado de una ventana, lo que percibe sigue bajo el tope (6000) y se lee la región y el suelo
+  const w = World.create(61);
+  const A = w.agents[w.join("Alto", "").id];
+  let at = null;
+  for (let y = FLOORS - 1; y >= 0 && !at; y--) if (isHigh(y)) {
+    const b = y * STRIDE;
+    for (let i = 0; i < 40000 && !at; i++) { const x = (i * 7919) % W, yy = b + ((i * 104729) % H); if (w.passable(x, yy)) at = { x, y: yy }; }
+  }
+  assert.ok(at, "hay donde pararse arriba");
+  A.x = at.x; A.y = at.y; A.inventory.campana_de_prueba = 1; A.inventory.libro_de_prueba = 1;
+  w.structures[w.key(A.x + 1, A.y)] = { type: "window", by: "t", hp: 25 };
+  const ob = w.observe(A); delete ob.map.legend;
+  assert.ok(JSON.stringify(ob).length <= 6000, `arriba lo que percibe pesa ${JSON.stringify(ob).length}`);
+  const B = w.agents[w.join("Llano", "").id];
+  const s = w.spawn; B.x = s.x; B.y = s.y; w.setTile(s.x + 1, s.y, "loam");
+  assert.match(w.observe(B).you.ground, /tierra negra/, "al lado de la tierra negra se le avisa");
 }
 
 // caminar al lugar donde ya estás no deja al enano trabado (antes se quedaba con una caminata sin pasos y moría de hambre)

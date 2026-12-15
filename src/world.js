@@ -12,7 +12,7 @@ import { AI_WAIT_TICKS, MAX_QUEUE, CHRONICLE_EVERY_MS, SUMMARY_EVERY_MS, MAX_WOR
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash, GEN_VERSION } from "./terrain.js";
-import { REGION_NAMES, fertility, PASTURE, PASTURE_MIN, WELL_SOURCES, WELL_RANGE, DIRTY_WATER_FEVER, regionEffect, MAGMA_STATIONS, MAGMA_RANGE, MAGMA_HEAT, MAGMA_BURN, RELIC_EFFECTS, relicKind, relicBonus, TOOLS_KIT_WORK, WINDOW_SIGHT, RUIN_SALVAGE } from "./terreno.js";
+import { REGION_NAMES, fertility, PASTURE, PASTURE_MIN, WELL_SOURCES, WELL_RANGE, DIRTY_WATER_FEVER, regionEffect, MAGMA_STATIONS, MAGMA_RANGE, MAGMA_HEAT, MAGMA_BURN, RELIC_EFFECTS, relicKind, relicBonus, TOOLS_KIT_WORK, WINDOW_SIGHT, RUIN_SALVAGE, GROUND_NOTES } from "./terreno.js";
 import { marketAct, marketView, wearTool, wornTools } from "./market.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
@@ -117,7 +117,7 @@ RESOURCES.stone.dig = true;
 const DIGGABLE = { rock: "stone", wet_rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
 
 // Comida: cuánto baja el hambre.
-export const FOOD = { fish: 18, dirty_water: 5, berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18, milk: 10, egg: 15, cheese: 40 };
+export const FOOD = { fish: 20, dirty_water: 5, berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18, milk: 10, egg: 15, cheese: 40 };
 export { CROPS, SEASONS };
 
 // Recetas de fabricación. "station" = estructura que hay que tener a 2 casillas o menos.
@@ -200,7 +200,6 @@ export { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES };
 // "blocksCreatures": las criaturas no pasan (las puertas dejan pasar solo a habitantes).
 // "wooden": las criaturas que comen madera las atacan. "value": prestigio para la fortaleza.
 export const STRUCTURES = {
-  well: { ch: "O", cost: { stone: 4, plank: 1 }, ticks: 6, passable: false, hp: 60, value: 2, use: "agua limpia sin ir al río; necesita agua, charco o pantano a 3" },
   campfire: { ch: "f", cost: { wood: 3 }, ticks: 4, passable: true, hp: 10, wooden: true, value: 1 },
   wall: { ch: "#", cost: { stone: 2 }, ticks: 3, passable: false, hp: 60, value: 1 },
   door: { ch: "+", cost: { plank: 2 }, ticks: 3, passable: true, blocksCreatures: true, hp: 30, wooden: true, value: 2 },
@@ -228,6 +227,8 @@ export const STRUCTURES = {
   tomb: { ch: "J", cost: { stone: 3 }, ticks: 5, passable: false, hp: 80, value: 4 },
   ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true },
 };
+// Pozo: agua limpia cerca de casa o bajo tierra, donde haya agua de algún tipo (ver terreno.js).
+STRUCTURES.well = { ch: "O", cost: { stone: 4, plank: 1 }, ticks: 6, passable: false, hp: 60, value: 2, use: "agua sin ir al río; necesita agua, charco o pantano a 3" };
 // Para qué sirven la ventana y las ruinas ahora que el terreno les da uso (pisa lo que diga más arriba).
 STRUCTURES.window.use = "el que está al lado ve 4 casillas más (mirador); no pasa nadie";
 STRUCTURES.ruin.use = "search: una reliquia; ya revisadas, search otra vez las desarma (piedra y tablas)";
@@ -1913,6 +1914,11 @@ export class World {
     const r = this.regionOf(a.x, a.y), e = levelOfY(a.y) === 0 && regionEffect(r);
     return r ? (e ? `${r.name}: ${e.says}` : r.name) : undefined;
   }
+  // Qué del terreno de alrededor (lo que pisa y las 8 casillas vecinas) cambia lo que le conviene hacer.
+  groundNote(a) {
+    for (const [tile, note] of GROUND_NOTES) if (this.near(a.x, a.y, 1, tile)) return note;
+    return undefined;
+  }
   // ¿Hay alguna casilla de estos tipos a r o menos?
   near(x, y, r, ...tiles) {
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (tiles.includes(this.tile(x + dx, y + dy))) return true;
@@ -2646,7 +2652,7 @@ export class World {
         const was = t.tt || res.tile; // de qué casilla se saca (puede ser otra que la principal)
         if (t.well ? this.structureAt(t.tx, t.ty)?.type !== "well" : this.tile(t.tx, t.ty) !== was) { a.task = null; a.lastResult = `El ${t.resource} de (${t.tx},${t.ty}) ya no está.`; return; }
         if ((t.work -= this.workRate(a, t)) > 0) return;
-        const n = t.resource === "berries" ? 3 : 1;
+        const n = t.resource === "berries" ? 3 : t.resource === "fish" ? 2 : 1;
         put(inv, { [t.resource]: n });
         wearTool(this, a, res.needs || (inv[res.toolBonus] ? res.toolBonus : null)); // las herramientas se gastan
         this.gainXp(a, skillOfTask(t, RECIPES), res.ticks / 2);
@@ -2913,7 +2919,7 @@ export class World {
         inventory: agent.inventory, doing: doingOf(agent), notes: agent.notes,
         plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),
-        wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionLine(agent),
+        wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionLine(agent), ground: this.groundNote(agent),
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
         fortress: f ? f.name : null, home: this.homeView(agent), role, crew_bonus: this.hasCrew(agent),
         pending_proposal_from: Object.values(this.agents).filter(o => o.proposal?.with === agent.id && this.tick - o.proposal.tick < 60).map(o => o.name),
@@ -2968,7 +2974,7 @@ export class World {
 
   snapshot() {
     return {
-      tick: this.tick, clock: this.clock(), night: this.isNight, w: W, h: H, stride: STRIDE, depths: DEPTHS, highs: HIGHS, chunk: CHUNK,
+      tick: this.tick, clock: this.clock(), night: this.isNight, w: W, h: H, stride: STRIDE, depths: DEPTHS, highs: HIGHS, chunk: CHUNK, terrain_stats: this.terrainStats || {},
       // solo las zonas que ya existen (lo explorado); el resto el observador lo ve como niebla
       chunks: this.grid.changedSince(0, CH_OF),
       structures: Object.entries(this.structures).map(([k, s]) => { const [x, y] = k.split(",").map(Number); return { x, y, type: s.type, by: s.by, name: s.name, searched: !!s.looted, ch: STRUCTURES[s.type].ch }; }),
@@ -3000,16 +3006,18 @@ export class World {
 
 const CH_OF = t => TILES[t].ch;
 
+// Leyenda del mapa: qué es cada letra y para qué sirve, corto porque va en la parte fija de cada enano.
 export const LEGEND = {
-  "@": "vos", d: "otro habitante", m: "criatura", o: "túnel o caverna (piso)", ".": "pasto", ":": "arena (sand y clay)", _: "tierra", T: "árbol (wood)", "^": "roca (stone)",
-  "*": "mineral de hierro (ore, requiere pickaxe)", "%": "mineral de cobre (copper_ore, requiere pickaxe)", "&": "mineral de estaño (tin_ore, requiere pickaxe)",
-  y: "lino (fiber)", "~": "agua (water)", b: "arbusto con bayas (berries)", ",": "arbusto sin bayas",
-  c: "veta de carbón de piedra (coal, requiere pickaxe)", s: "veta de plata (silver_ore, requiere pickaxe)", g: "veta de gemas (rough_gem, requiere pickaxe)",
-  h: "hongos silvestres (mushroom)", a: "salina (salt)",
-  ";": "tierra negra", "'": "pedregal", w: "pantano", q: "charco", r: "roca húmeda", "!": "magma", j: "árbol de hongos",
-  "-": "cielo (no se pisa)", u: "pasto de altura", e: "hierbas (herb)", n: "nieve (water)",
+  "@": "vos", d: "habitante", m: "criatura", o: "túnel o caverna", ".": "pasto (corrales)", _: "tierra",
+  ":": "arena: sand, clay; huerta ×0.5", ";": "tierra negra: huerta ×1.4", "'": "pedregal: stone sin pico; huerta ×0.7",
+  T: "árbol: wood", j: "árbol de hongos: wood", "^": "roca: stone", r: "roca húmeda: al cavar entra agua",
+  "*": "hierro: ore", "%": "cobre: copper_ore", "&": "estaño: tin_ore", c: "carbón: coal", s: "plata: silver_ore", g: "gemas: rough_gem",
+  y: "lino: fiber", "~": "agua: water, fish", b: "bayas: berries", ",": "arbusto sin bayas", h: "hongos: mushroom", a: "salina: salt",
+  w: "pantano: peat, dirty_water; se camina lento", q: "charco: dirty_water (fiebre; hervir)", "!": "magma: estación al lado sin carbón; quema",
+  "-": "cielo", u: "pasto de altura", e: "hierbas: herb", n: "nieve: water",
+  vetas: "* % & c s g se cavan con pickaxe",
   ...Object.fromEntries(Object.entries(STRUCTURES).map(([k, s]) => [s.ch, k])),
-  " ": "roca maciza entre pisos (no se excava)", ">": "escalera que baja (use_stairs)", "<": "escalera que sube (use_stairs)",
+  " ": "roca maciza", ">": "baja (use_stairs)", "<": "sube (use_stairs)",
 };
 
 // ---------- utilidades ----------

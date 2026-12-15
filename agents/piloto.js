@@ -9,7 +9,8 @@
 // Todo es una función pura de lo que el enano percibe (o) y de un poco de estado propio (s), así se puede probar sin red.
 
 // Casillas que se pueden pisar, según la leyenda del mapa (las estructuras no se cuentan: algunas no se pisan).
-const WALKABLE = new Set([".", ":", "_", "o", "y", "b", ",", "h", "a"]);
+// el pantano (w) no: en el barro se camina a la mitad y no sirve para escapar
+const WALKABLE = new Set([".", ":", "_", "o", "y", "b", ",", "h", "a", ";", "'", "q", "u", "e", "n"]);
 
 export const PILOT_DEFAULTS = {
   eatAt: 60,          // come solo con hambre >= esto (si tiene comida)
@@ -57,15 +58,18 @@ export function fleeTarget(o, c, avoid = []) {
 
 // Comida que conviene comer primero: lo que menos llena (bayas antes que guisos); agua y bebida solo si no hay otra cosa.
 export function foodsOf(inventory, food = {}) {
-  const owned = Object.keys(food).filter(f => inventory?.[f] > 0).sort((a, b) => food[a] - food[b]);
+  // el agua de charco no se toma sola: da fiebre seguido, hay que hervirla
+  const owned = Object.keys(food).filter(f => inventory?.[f] > 0 && f !== "dirty_water").sort((a, b) => food[a] - food[b]);
   const real = owned.filter(f => food[f] >= 15);
   return real.length ? real : owned;
 }
 
-// Qué comida salir a juntar: bayas en la superficie, hongos bajo tierra; si se ve la otra en el mapa, esa.
+// Qué comida salir a juntar: bayas en la superficie, hongos bajo tierra; si se ve la otra en el mapa, esa;
+// y si no se ve ninguna de las dos pero hay agua (~) a la vista, pescar.
 export function foodToGather(o) {
   const seen = (o.map?.rows || []).join("");
   const under = !/superficie/.test(o.you.level || "superficie");
+  if (!seen.includes("b") && !seen.includes("h") && seen.includes("~")) return "fish";
   if (under) return seen.includes("h") || !seen.includes("b") ? "mushroom" : "berries";
   return seen.includes("b") || !seen.includes("h") ? "berries" : "mushroom";
 }

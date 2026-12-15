@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { World } from "./world.js";
+import { World, TICKS_PER_DAY } from "./world.js";
 import { validate, rules } from "./actions.js";
 import { bloqueDeRed } from "./red.js";
 
@@ -215,6 +215,8 @@ function baseUrl(req) {
 setInterval(() => {
   world.step();
   if (world.tick % 20 === 0) world.save(DATA);
+  // una vez por día de juego: qué aprovecharon los enanos del terreno (para medir cada semana)
+  if (world.tick % TICKS_PER_DAY === 0 && world.terrainStats) console.log(`[terreno] día ${world.day}: ${JSON.stringify(world.terrainStats)}`);
   // Un solo cuadro por tick para todos; quien se conecta recibe primero el mundo completo.
   const { frame, since } = world.liveFrame(liveSince);
   liveSince = since;

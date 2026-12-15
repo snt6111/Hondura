@@ -29,7 +29,9 @@ export const DEFAULT_PRIO = ["comida", "meta", "encargo", "guardar", "oficio"];
 const SPECIFIC = /^(juntar|fabricar|construir):([a-z_]+)$/;
 
 // Casillas donde se puede construir, según la leyenda: pasto, arena, tierra, túnel.
-const BUILDABLE = new Set([".", ":", "_", "o"]);
+const BUILDABLE = new Set([".", ":", "_", "o", ";", "'", "u", "n"]);
+// Para una huerta, cuánto conviene cada suelo (menos es mejor): tierra negra primero; arena y pedregal, último.
+const SOIL = { ";": -4, ":": 3, "'": 2 };
 const TOOLS = new Set(["pickaxe", "axe", "bone_pickaxe"]);
 const FAIL = /se cortó|No pudiste|no podés|ya no está|te falta|Te falta|No hay |no hay |No encontrás|Necesitás|Tenés que/;
 const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
@@ -178,7 +180,7 @@ function stationsOf(o) {
 }
 
 // Una casilla libre para construir: cerca del centro de la fortaleza (si near es el centro) o cerca del enano.
-export function freeSpot(o, near, maxR = 99, avoid = [], tunnel = true) {
+export function freeSpot(o, near, maxR = 99, avoid = [], tunnel = true, soil = false) {
   const rows = o.map?.rows, tl = o.map?.top_left;
   if (!rows || !tl) return null;
   const taken = new Set([...(o.nearby_structures || []).map(s => `${s.x},${s.y}`), ...avoid]);
@@ -189,7 +191,7 @@ export function freeSpot(o, near, maxR = 99, avoid = [], tunnel = true) {
     const d = cheb(p, near);
     if (taken.has(`${p.x},${p.y}`) || d > maxR || (p.x === o.you.x && p.y === o.you.y)) continue;
     // no pegado al centro justo (ahí se para todo el mundo) y preferir casillas que no tapen el paso
-    const score = d + (d === 0 ? 3 : 0);
+    const score = d + (d === 0 ? 3 : 0) + (soil ? SOIL[rows[j][i]] || 0 : 0);
     if (score < bestD) { bestD = score; best = p; }
   }
   return best;
@@ -209,8 +211,8 @@ function buildJob(K, o, structure, home, cfg, why) {
   const plan = toPlan(steps, stations, cfg);
   if (plan.length >= cfg.maxSteps) return job(plan, `${why}: juntar lo necesario`, `${why}:materiales`);
   if (f && cheb(o.you, f) > 7 && !plan.length) return job([{ action: "move_to", args: { x: f.x, y: f.y } }], `${why}: ir a la fortaleza`, `${why}:ir`);
-  // las parcelas de superficie no van sobre un túnel
-  const spot = freeSpot(o, f || o.you, f ? cfg.buildRadius : 6, [], structure !== "plot");
+  // las parcelas de superficie no van sobre un túnel, y buscan el mejor suelo que se vea (tierra negra)
+  const spot = freeSpot(o, f || o.you, f ? cfg.buildRadius : 6, [], structure !== "plot", structure === "plot");
   if (!spot) return plan.length ? job(plan, `${why}: juntar lo necesario`, `${why}:materiales`) : f ? job([{ action: "move_to", args: { x: f.x, y: f.y } }], `${why}: ir a la fortaleza`, `${why}:ir`) : null;
   return job([...plan, { action: "build", args: { structure, x: spot.x, y: spot.y } }], why, `construir:${structure}`);
 }
@@ -228,7 +230,7 @@ function gatherJob(resource, n, why) {
 }
 
 // Salir a conocer: ir hasta el borde de lo que ve, hacia una dirección; si no hay camino, la próxima vez prueba otra.
-const WALK = new Set([".", ":", "_", "o", ",", "y", "h", "a"]);
+const WALK = new Set([".", ":", "_", "o", ",", "y", "h", "a", ";", "'", "u", "e", "n", "q"]);
 function exploreJob(o, s, why = "explorar") {
   const [dx, dy] = DIRS[(s.dir || 0) % DIRS.length];
   const rows = o.map?.rows, tl = o.map?.top_left;

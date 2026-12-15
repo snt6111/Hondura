@@ -61,3 +61,16 @@ export const TOOLS_KIT_WORK = 1.2;
 export const WINDOW_SIGHT = 4;
 // Ruinas ya revisadas: se pueden desarmar una vez para sacar piedra y tablas.
 export const RUIN_SALVAGE = { stone: 4, plank: 2 };
+
+// Lo que el enano lee en "you.ground" cuando pisa o tiene al lado algo del terreno que cambia lo que conviene
+// hacer. Una sola línea, la más importante primero, y nada cuando no hay nada que decir.
+export const GROUND_NOTES = [
+  ["magma", "magma al lado: forja, fundición u horno acá no gastan carbón; cavar pegado quema"],
+  ["puddle", "charco: su dirty_water da fiebre; hervila en el fogón (boil_water)"],
+  ["wet_rock", "roca húmeda: si la cavás entra agua y queda un charco"],
+  ["marsh", "pantano: se camina lento; da peat y dirty_water"],
+  ["loam", "tierra negra: una huerta acá rinde ×1.4"],
+  ["snow", "nieve: da water limpia"],
+  ["herb", "hierbas: herb_salve da 2 salve"],
+  ["fungus_tree", "árbol de hongos: wood bajo tierra, vuelve a crecer"],
+];
