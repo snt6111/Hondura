@@ -257,6 +257,7 @@ async function lineage(base) {
     const predecessorToken = prevSave && fs.existsSync(prevSave) ? JSON.parse(fs.readFileSync(prevSave, "utf8")).token : undefined;
     const d = { ...base, name: lin.name, heir: lin.gen > 1, predecessorToken };
     const lessons = await live(d, lin.legacy);
+    if (lessons === RECONNECT) { await sleep(10_000); continue; } // mismo enano, mundo nuevo: no es un heredero
     if (lessons === null) { lin.gen++; }                       // nombre tomado por otro agente: probar el siguiente
     else { lin.legacy = { from: lin.name, lessons }; lin.prev = lin.name; lin.gen++; await sleep(10_000); }
     lin.name = `${base.name} ${ROMAN[lin.gen] || lin.gen}`;
@@ -284,6 +285,7 @@ async function reflect(d, mem) {
   }
 }
 
+const RECONNECT = Symbol("reconectar");
 async function live(d, legacy) {
   const token = await connect(d);
   if (!token) return null;
@@ -321,7 +323,11 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     // ocupado: mirar cada 3 ticks alcanza y no satura el límite de pedidos del servidor
     await sleep(rules.tick_ms * (busy ? 3 : 1));
     const o = await api("/api/look", null, token);
-    if (!o.you) { console.error(`${d.name}: ${o.error}`); await sleep(30_000); continue; }
+    if (!o.you) {
+      // El mundo ya no conoce el token (se reinició el mapa): olvidarlo y volver a entrar con el mismo nombre y la misma memoria.
+      if (/Token inválido/.test(o.error || "")) { fs.rmSync(path.join(STATE, `${slug(d.name)}.json`), { force: true }); console.log(`${d.name}: el mundo no lo conoce (¿mapa nuevo?); vuelve a entrar.`); return RECONNECT; }
+      console.error(`${d.name}: ${o.error}`); await sleep(30_000); continue;
+    }
     if (heardLater.length) { o.heard = [...heardLater, ...(o.heard || [])]; heardLater = []; }
     mem.observe(o, text => chatter(text, d.name, true));
     if (!o.you.alive) {

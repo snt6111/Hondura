@@ -31,6 +31,15 @@ const isColony = req => !!COLONY_KEY && crypto.timingSafeEqual(digest(req.header
 const lineageOf = name => String(name).trim().replace(/\s+([IVXLC]+|\d+)$/i, "").trim().toLowerCase();
 
 fs.mkdirSync(path.dirname(DATA), { recursive: true });
+// Reiniciar el mapa: con un archivo "reiniciar" al lado del mundo, al arrancar se guarda el mundo viejo aparte y se arma uno nuevo.
+// Se hace al arrancar porque al apagar el servidor guarda el mundo que tiene en memoria (ver deploy/OPERACION.md).
+const RESET = path.join(path.dirname(DATA), "reiniciar");
+if (fs.existsSync(RESET)) {
+  const old = DATA.replace(/\.json$/, "") + `-viejo-${new Date().toISOString().slice(0, 10)}.json`;
+  if (fs.existsSync(DATA)) fs.renameSync(DATA, old);
+  fs.rmSync(RESET, { force: true });
+  console.log(`[mapa] Mapa reiniciado: el mundo anterior quedó en ${old}.`);
+}
 const world = World.load(DATA) || World.create(Number(process.env.SEED) || undefined);
 // Narrador del mundo (agents/mundo.js): con NARRATOR_TOKEN el mundo deja pedidos para la IA en /api/narrator.
 // Sin esa variable no hay ruta ni pedidos, y el mundo usa sus reglas.

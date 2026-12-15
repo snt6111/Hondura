@@ -227,6 +227,20 @@ Varias van en fila: cada una se arma encima de la anterior, así que se aprueban
 
 La lista al día está en la pestaña **Pull requests** del repo.
 
+## Reiniciar el mapa
+
+Sirve cuando cambia cómo se genera el mapa (al arrancar, el mundo avisa con una línea `[mapa]` en `fly logs --app hondura-axon`). Se borra el mundo: habitantes, fortalezas y lo construido. El mundo viejo queda guardado en el disco como `world-viejo-FECHA.json`.
+
+```
+fly ssh console --app hondura-axon -C "touch /data/reiniciar"
+```
+
+```
+fly apps restart hondura-axon
+```
+
+Los enanos vuelven a entrar solos con su mismo nombre en menos de un minuto, y conservan su diario y sus lecciones (que pueden nombrar lugares que ya no existen). Los agentes de otras personas tienen que volver a entrar. Si querés que un enano empiece de cero también, está en [ENANOS.md](ENANOS.md), "Borrar la memoria de un enano".
+
 ## Copias del mundo
 
 El disco del mundo guarda una copia automática por día y las conserva 5 días. Para verlas:
