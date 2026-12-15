@@ -5,6 +5,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { makeSpecies, extraLoot, COVER_IDS } from "./creatures.js";
 import { TAME_FOOD, PEN_RANGE, MAX_PEN, BEAST_RENOWN, tameChance, trophyOf } from "./animals.js";
+import { SEASON_TEMP, UNDERGROUND_TEMP, HEAT, COLD, HOT, DISEASES, IMMUNE_TICKS, CHANCE, tempWord, diseaseFactor, sickView } from "./health.js";
 import { MOOD_START, GOOD_FOOD, DEMANDS, moodWord, moodFactor, feel, moodTarget } from "./mood.js";
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
@@ -530,7 +531,7 @@ export class World {
     if (f && FORTRESS_TYPES[f.type]?.boost?.includes(kind)) r += 0.5;
     const skill = skillOfTask(t, RECIPES);
     if (skill) r += skillLevel(a, skill) * SPEED_PER_LEVEL;
-    return r * workFactor(a) * moodFactor(a.mood);
+    return r * workFactor(a) * moodFactor(a.mood) * diseaseFactor(a);
   }
 
   // ---------- habilidades ----------
@@ -1187,6 +1188,11 @@ export class World {
         if (!pt || !pt.alive) return fail("No hay nadie con ese nombre.");
         if (dist(pt, agent) > 1) return fail(`Tenés que estar al lado de ${pt.name}.`);
         const w = worstWound(pt);
+        if (!w && pt.sick) {
+          if (!inv.salve) return fail(`Para tratar ${DISEASES[pt.sick.id].desc} hace falta salve.`);
+          agent.task = { type: "treat", patient: pt.id, disease: true, work: TREAT_TICKS, label: `tratar la enfermedad de ${pt.id === agent.id ? "sí mismo/a" : pt.name}` };
+          return ok(`Empezás a tratar ${DISEASES[pt.sick.id].desc}.`);
+        }
         if (!w) return fail(`${pt.id === agent.id ? "No tenés" : `${pt.name} no tiene`} heridas para tratar.`);
         const need = supplyFor(w);
         if (need && !inv[need]) return fail(`Para tratar ${describeWound(w)} hace falta ${need}.`);
@@ -1260,6 +1266,8 @@ export class World {
         take(inv, { [item]: 1 });
         agent.hunger = Math.max(0, agent.hunger - FOOD[item]);
         this.moodFromMeal(agent, item);
+        if (item === "meat" && Math.random() < CHANCE.rawMeat) this.infect(agent, "fiebre", "comer carne cruda");
+        if (item === "water" && Math.random() < CHANCE.water) this.infect(agent, "fiebre", "tomar agua de charco");
         if (item === "brew") { agent.energy = Math.min(100, agent.energy + 15); return ok(`Tomás un trago de brew: te reanima. Hambre ${Math.round(agent.hunger)}, energía ${Math.round(agent.energy)}.`); }
         return ok(`Comés ${item}. Hambre: ${Math.round(agent.hunger)}.`);
       }
@@ -1399,18 +1407,20 @@ export class World {
         a.visited.push(reg.id); a.renown += 1;
         this.chronicle(a, `Llegó por primera vez a ${reg.name}.`);
       }
-      a.hunger = Math.min(100, a.hunger + 0.25 * (season.hunger > 1 && !WARM.some(k => a.inventory[k]) ? season.hunger : 1));
-      if (a.task?.type !== "sleep") a.energy = Math.max(0, a.energy - (this.isNight ? 0.6 : 0.3) - (tiresFaster(a) ? 0.15 : 0));
+      const cold = this.tick % 6 === 0 ? (a.cold = this.tempAt(a.x, a.y) < COLD && !WARM.some(k => a.inventory[k])) : a.cold;
+      a.hunger = Math.min(100, a.hunger + 0.25 * (cold ? Math.max(1.3, season.hunger) : 1));
+      if (a.task?.type !== "sleep") a.energy = Math.max(0, a.energy - (this.isNight ? 0.6 : 0.3) - (tiresFaster(a) ? 0.15 : 0) - (a.sick ? DISEASES[a.sick.id].energy : 0));
+      if (a.sick) this.sicknessTick(a);
       this.woundsStep(a);
       if (a.hunger >= 100 || a.energy <= 0) a.health -= 1;
-      else if (a.hunger < 60 && a.energy > 20 && !(a.wounds || []).some(w => w.bleeding || w.infected)) a.health = Math.min(100, a.health + 0.2);
+      else if (a.hunger < 60 && a.energy > 20 && !(a.sick && DISEASES[a.sick.id].health) && !(a.wounds || []).some(w => w.bleeding || w.infected)) a.health = Math.min(100, a.health + 0.2);
       if (a.poison > 0) { a.health -= 1; a.poison--; }
-      if (a.health <= 0) this.kill(a, a.hunger >= 100 ? "de hambre" : a.energy <= 0 ? "de agotamiento" : a.poison > 0 ? "por el veneno" : (a.wounds || []).some(w => w.bleeding) ? "desangrado/a" : "por una infección");
+      if (a.health <= 0) this.kill(a, a.sick && DISEASES[a.sick.id].health ? `de ${DISEASES[a.sick.id].desc}` : a.hunger >= 100 ? "de hambre" : a.energy <= 0 ? "de agotamiento" : a.poison > 0 ? "por el veneno" : (a.wounds || []).some(w => w.bleeding) ? "desangrado/a" : "por una infección");
     }
     this.creaturesStep();
     this.maybeRaid();
     if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); this.animalsDay(); this.civsDay(); this.moodDay(); }
-    if (this.tick % 6 === 0) { this.growPlots(season); for (const a of Object.values(this.agents)) if (a.alive) this.moodStep(a); }
+    if (this.tick % 6 === 0) { this.growPlots(season); for (const a of Object.values(this.agents)) if (a.alive) { this.healthStep(a); this.moodStep(a); } }
     if (this.tick % 5 === 0) for (const a of Object.values(this.agents)) if (a.alive) this.updateGoals(a);
     for (const t of (this.trades || []).filter(t => this.tick - t.tick >= OFFER_TICKS)) this.closeTrade(t, "venció");
     // los arbustos y árboles vuelven a crecer
@@ -1425,7 +1435,7 @@ export class World {
   kill(a, cause) {
     if (!a.alive) return;
     for (const t of (this.trades || []).filter(t => t.from === a.id)) this.closeTrade(t, "murió");
-    a.alive = false; a.task = null; a.health = 0;
+    a.alive = false; a.task = null; a.health = 0; a.diedAt = this.tick; delete a.sick;
     // deja sus cosas en el piso como un cofre
     if (Object.keys(a.inventory).length && !this.structureAt(a.x, a.y)) {
       this.structures[this.key(a.x, a.y)] = { type: "chest", by: `restos de ${a.name}`, tick: this.tick, hp: 20 };
@@ -1434,7 +1444,7 @@ export class World {
     }
     const f = this.fortressOf(a);
     if (f) {
-      a.diedIn = f.key; a.diedAt = this.tick;
+      a.diedIn = f.key;
       for (const id of f.members) if (id !== a.id && this.agents[id]?.alive) feel(this.agents[id], `murió ${a.name}`, -15, this.tick + 3 * TICKS_PER_DAY);
       this.removeMember(f, a, "murió"); this.fortressLog(f, `${a.name} murió ${cause}.`);
     }
@@ -1511,12 +1521,13 @@ export class World {
   rotFood(season) {
     for (const a of Object.values(this.agents)) {
       if (!a.alive) continue;
-      const lost = rotInventory(a.inventory, season.rot * (a.inventory.jar ? 0.5 : 1));
+      const lost = rotInventory(a.inventory, season.rot * (a.inventory.jar ? 0.5 : 1) * this.rotTemp(a.x, a.y));
       if (Object.keys(lost).length) this.notify(a, `Se te pudrió: ${fmtInv(lost)}.`);
     }
-    for (const store of Object.values(this.chests)) {
+    for (const [k, store] of Object.entries(this.chests)) {
       if (store.barrel) continue; // en un cofre con barril no se pudre nada
-      rotInventory(store, season.rot * (store.jar ? 0.5 : 1));
+      const [x, y] = k.split(",").map(Number);
+      rotInventory(store, season.rot * (store.jar ? 0.5 : 1) * this.rotTemp(x, y));
     }
   }
 
@@ -1714,6 +1725,53 @@ export class World {
     const wild = Object.values(this.creatures).filter(c => !c.owner && this.speciesOf(c).habitat === "rebaño").length;
     if (walkers.length && wild < 6 && this.awakeCreatures() < MAX_CREATURES - 3) this.spawnHerd(walkers[Math.floor(Math.random() * walkers.length)]);
   }
+  // ---------- temperatura y enfermedades ----------
+  // Grados en una casilla: la estación y la noche afuera, estable bajo tierra; los fuegos calientan a 3 casillas
+  // y un piso de tablones (floor) en la superficie abriga a medias (un cuarto techado).
+  tempAt(x, y) {
+    const lvl = levelOfY(y);
+    let t = lvl ? UNDERGROUND_TEMP + 2 * lvl : SEASON_TEMP[this.season.id] - (this.isNight ? 4 : 0);
+    if (!lvl && this.structureAt(x, y)?.type === "floor") t += (15 - t) / 2;
+    let heat = 0;
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const s = this.structureAt(x + dx, y + dy); if (s && HEAT[s.type]) heat += HEAT[s.type]; }
+    return Math.round(t + Math.min(20, heat));
+  }
+  // Lo frío conserva: bajo 8 grados la comida se pudre a la mitad; sobre 25, un 30 % más.
+  rotTemp(x, y) { const t = this.tempAt(x, y); return t < 8 ? 0.5 : t > 25 ? 1.3 : 1; }
+  infect(a, id, why) {
+    if (a.sick || !a.alive || (a.immune?.[id] || 0) > this.tick) return false;
+    a.sick = { id, left: DISEASES[id].ticks, since: this.tick };
+    this.notify(a, `Te enfermaste de ${DISEASES[id].desc} (${why}). Dormir en una cama ayuda a curarse.`);
+    this.chronicle(a, `Se enfermó de ${DISEASES[id].desc}.`);
+    const f = this.fortressOf(a); if (f) this.fortressLog(f, `${a.name} se enfermó de ${DISEASES[id].desc}.`);
+    return true;
+  }
+  sicknessTick(a) {
+    const d = DISEASES[a.sick.id];
+    a.health -= d.health;
+    a.sick.left -= a.task?.type === "sleep" && a.task.bed ? 2 : 1;
+    if (a.sick.left > 0) return;
+    (a.immune ||= {})[a.sick.id] = this.tick + IMMUNE_TICKS;
+    this.notify(a, `Te curaste de ${d.desc}.`);
+    delete a.sick;
+  }
+  // Cada 6 ticks: frío y calor en el ánimo, contagios y lo que enferma.
+  healthStep(a) {
+    const t = this.tempAt(a.x, a.y), soon = this.tick + 12;
+    a.temp = t;
+    if (a.cold) feel(a, "tiene frío", -5, soon);
+    else if (t > HOT) feel(a, "tiene calor", -4, soon);
+    if (a.sick) {
+      const d = DISEASES[a.sick.id];
+      feel(a, `está enfermo de ${d.desc}`, d.mood, soon);
+      if (d.contagion) for (const o of Object.values(this.agents)) if (o !== a && o.alive && dist(o, a) <= 1 && Math.random() < d.contagion) this.infect(o, a.sick.id, `se lo contagió ${a.name}`);
+      return;
+    }
+    if (a.cold && Math.random() < CHANCE.cold) { this.infect(a, "gripe", "por andar con frío y sin abrigo"); return; }
+    const corpse = Object.values(this.agents).some(o => !o.alive && !o.buried && dist(o, a) <= 3 && this.tick - (o.diedAt ?? 0) >= TICKS_PER_DAY);
+    if (corpse && Math.random() < CHANCE.corpse) this.infect(a, "peste", "por estar cerca de un muerto sin enterrar");
+  }
+
   // ---------- ánimo, habitaciones y entierros ----------
   // Valor de una habitación: lo que hay construido a 2 casillas o menos de un punto (sin contar el mueble mismo).
   roomValue(x, y) {
@@ -2152,6 +2210,17 @@ export class World {
         if (!pt?.alive || dist(pt, a) > 1) { a.task = null; a.lastResult = "Tu paciente ya no está al lado."; return; }
         if ((t.work -= this.workRate(a, t)) > 0) return;
         a.task = null;
+        if (t.disease) {
+          if (!pt.sick) { a.lastResult = "Ya se curó."; return; }
+          if (!inv.salve) { a.lastResult = "Te quedaste sin salve."; return; }
+          take(inv, { salve: 1 }); this.gainXp(a, "medicina", 4);
+          const self = pt.id === a.id;
+          if (Math.random() >= Math.min(0.95, (0.55 + skillLevel(a, "medicina") * 0.08) * (self ? 0.5 : 1))) { a.lastResult = "No te salió bien y se gastó el salve."; return; }
+          pt.sick.left = Math.floor(pt.sick.left / 2);
+          a.lastResult = `Trataste ${DISEASES[pt.sick.id].desc} de ${self ? "vos" : pt.name}: se cura el doble de rápido.`;
+          if (!self) this.notify(pt, `${a.name} te trató ${DISEASES[pt.sick.id].desc}.`);
+          return;
+        }
         const w = worstWound(pt);
         if (!w) { a.lastResult = "Ya no hay nada que tratar."; return; }
         const need = supplyFor(w);
@@ -2243,7 +2312,7 @@ export class World {
       time: { tick: this.tick, clock: this.clock(), night: this.isNight, season: (({ id, day, days_left, next }) => ({ name: id, day, days_left, next }))(this.season) },
       you: {
         name: agent.name, x: agent.x, y: agent.y, level: levelOfY(agent.y) ? `piso -${levelOfY(agent.y)} (${DEPTH_NAMES[levelOfY(agent.y)]})` : "superficie", alive: agent.alive,
-        hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health), mood: this.moodView(agent),
+        hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health), mood: this.moodView(agent), temperature: `${tempWord(agent.temp ?? this.tempAt(agent.x, agent.y))} (${agent.temp ?? this.tempAt(agent.x, agent.y)}°)`, ...(agent.sick && { sick: sickView(agent) }),
         inventory: agent.inventory, doing: doingOf(agent), notes: agent.notes,
         plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),

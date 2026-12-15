@@ -728,6 +728,57 @@ assert.equal(C.stats.relics, 1, C.lastResult);
   fm.members = fm.members.filter(id => id !== M.id); M.fortress = null; delete fm.roles[N.id];
 }
 
+// temperatura por lugar y enfermedades con contagio
+{
+  const { DISEASES } = await import("./health.js");
+  const tx = s.x - 20, ty = s.y - 10, tick0 = w.tick;
+  for (let y = ty - 4; y <= ty + 4; y++) for (let x = tx - 4; x <= tx + 8; x++) { w.setTile(x, y, "grass"); delete w.structures[w.key(x, y)]; }
+  w.tick = 3 * 30 * 144 + 144 * 2 + 50; // invierno, de día
+  assert.equal(w.season.id, "invierno");
+  assert.ok(w.tempAt(tx, ty) < 5, "afuera en invierno hace frío");
+  assert.ok(w.tempAt(tx, ty + STRIDE) >= 12, "bajo tierra no");
+  w.structures[w.key(tx + 1, ty)] = { type: "campfire", by: "t", hp: 10 };
+  assert.ok(w.tempAt(tx, ty) >= 5, "el fogón calienta");
+  delete w.structures[w.key(tx + 1, ty)];
+  w.structures[w.key(tx, ty)] = { type: "floor", by: "t", hp: 10 };
+  assert.ok(w.tempAt(tx, ty) > w.tempAt(tx + 2, ty), "un piso abriga");
+  delete w.structures[w.key(tx, ty)];
+  assert.equal(w.rotTemp(tx, ty), 0.5, "lo frío se conserva");
+  // con frío y sin abrigo da más hambre; con abrigo, no
+  const G = w.agents[w.join("Gala", "").id], Hh = w.agents[w.join("Hugo", "").id];
+  place(G, tx, ty); place(Hh, tx + 1, ty);
+  G.inventory = {}; Hh.inventory = { fur_coat: 1 };
+  G.hunger = Hh.hunger = 0; G.task = Hh.task = null;
+  for (let i = 0; i < 12; i++) w.step();
+  assert.ok(G.hunger > Hh.hunger, `hambre ${G.hunger} vs ${Hh.hunger}`);
+  assert.match(w.observe(G).you.temperature, /frío/);
+  // la gripe se contagia a quien está al lado; curado, queda inmune un tiempo
+  assert.ok(w.infect(G, "gripe", "prueba"));
+  assert.match(w.observe(G).you.sick, /gripe/);
+  const r0 = Math.random; Math.random = () => 0;
+  w.healthStep(G);
+  Math.random = r0;
+  assert.equal(Hh.sick?.id, "gripe", "se contagió");
+  const sickRate = w.workRate(G, { type: "build", structure: "wall" }); const gs = G.sick; delete G.sick;
+  assert.ok(sickRate < w.workRate(G, { type: "build", structure: "wall" }), "enfermo trabaja más lento"); G.sick = gs;
+  Hh.inventory.salve = 1; const left0 = G.sick.left;
+  const rS = Math.random; Math.random = () => 0;
+  assert.ok(w.act(Hh, "treat", { who: "Gala" }).ok); for (let i = 0; i < 20 && Hh.task; i++) w.advanceTask(Hh);
+  Math.random = rS;
+  assert.ok(G.sick.left <= left0 / 2, Hh.lastResult);
+  G.sick.left = 1; w.sicknessTick(G);
+  assert.ok(!G.sick && !w.infect(G, "gripe", "prueba"), "curado e inmune");
+  // la peste sale de los muertos sin enterrar
+  const Z = w.agents[w.join("Zoe", "").id]; place(Z, tx + 3, ty + 2); w.kill(Z, "de prueba"); Z.diedAt = w.tick - 200;
+  delete Hh.sick; Hh.cold = false; place(Hh, tx + 4, ty + 2);
+  Math.random = () => 0; w.healthStep(Hh); Math.random = r0;
+  assert.equal(Hh.sick?.id, "peste");
+  Hh.health = 0.01; Hh.hunger = 0; Hh.energy = 100; Hh.poison = 0; Hh.wounds = [];
+  w.step(); assert.ok(!Hh.alive && Hh.history.some(h => /peste/.test(h.text)), "se puede morir de peste");
+  Z.buried = Hh.buried = { x: 0, y: 0 };
+  delete G.sick; w.tick = tick0;
+}
+
 // historia
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);
