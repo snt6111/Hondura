@@ -426,4 +426,23 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.ok(R.faltaSeguidor(r, 5000 + R.REPONER_HORAS * 3600_000), "pasado el tiempo, sí");
 }
 
+// lo que ve el observador: el reino y el cargo de cada uno (rey, heredero, seguidor, disperso)
+{
+  const rnd = (() => { let x = 7; return () => (x = (x * 16807) % 2147483647) / 2147483647; })();
+  const r = R.nuevoReino({ name: "Tolmo", about: "callado", vocation: "herrero" });
+  for (let i = 0; i < 3; i++) r.seguidores.push(R.seguidorNuevo(r, new Set(), rnd));
+  const [a, b] = r.seguidores;
+  assert.deepEqual(R.cargoDe(r, "tolmo"), { name: "Tolmo", cargo: "rey", papel: null }, "el rey, sin importar mayúsculas");
+  assert.equal(R.cargoDe(r, a.name).cargo, "seguidor");
+  assert.equal(R.cargoDe(r, a.name).papel, a.papel, "el seguidor lleva su papel");
+  assert.ok(R.nombrarHeredero(r, b.name).ok);
+  assert.equal(R.cargoDe(r, b.name).cargo, "heredero");
+  R.sucesion(r, "Tolmo", true);
+  assert.equal(R.cargoDe(r, b.name).cargo, "rey", "el heredero coronado pasa a rey");
+  assert.equal(R.cargoDe(r, "Tolmo"), null, "el rey muerto ya no es del reino");
+  R.sucesion(r, b.name, false);
+  assert.equal(R.cargoDe(r, a.name).cargo, "disperso", "sin heredero, el pueblo queda disperso");
+  assert.equal(R.cargoDe(r, "Nadie"), null);
+}
+
 console.log("Enanos: piloto, capataz y memoria social bien ✔");

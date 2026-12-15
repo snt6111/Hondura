@@ -267,6 +267,8 @@ export const ROLES = {
 };
 const VALUABLES = new Set(["scale_armor", "steel", "bronze", "steel_spear", "steel_hammer", "steel_axe", "steel_armor", "ingot", "trophy", "iron_armor", "iron_spear", "battle_axe", "war_hammer", "crossbow", "iron_shield", "iron_helm", "silver", "gem", "jewel"]);
 export const MAX_MEMBERS = 8;
+// Cargos dentro de un reino de la colonia (los pone agents/reino.js; el observador los muestra con su color y su corona).
+export const REINO_CARGOS = ["rey", "heredero", "seguidor", "disperso"];
 
 const MAX_LOG = 400;
 const MAX_OFFERS = 3;
@@ -1097,7 +1099,25 @@ export class World {
       this.emit("join", `${name} (${vocation}) llegó al mundo.`, { agent: id });
     }
     a.visited.push(this.regionOf(a.x, a.y)?.id);
+    if (opts.reino) this.setReino(a, opts.reino.name, opts.reino.cargo, opts.reino.papel);
     return { id, token, vocation, born: !!birth };
+  }
+
+  // Reino de un habitante de la colonia (ver agents/reino.js): rey, heredero, seguidor o disperso (su estirpe cayó).
+  // Lo manda la app de los enanos; sirve para que el observador distinga a cada pueblo. El enano no lo percibe.
+  // Devuelve {ok, message}; si alguien se corona, queda en la crónica del mundo (evento "crown").
+  setReino(a, reino, cargo, papel = null) {
+    const name = textoLimpio(reino || "", 24);
+    if (!name) { a.reino = null; return { ok: true, message: `${a.name} ya no es de ningún reino.` }; }
+    if (!REINO_CARGOS.includes(cargo)) return fail(`Cargo desconocido: ${cargo}. Opciones: ${REINO_CARGOS.join(", ")}.`);
+    if (!a.alive) return fail(`${a.name} está muerto: su lugar en el reino lo toma otro.`);
+    const antes = a.reino;
+    a.reino = { name, cargo, papel: papel ? textoLimpio(papel, 16) : null };
+    if (cargo === "rey" && (antes?.cargo !== "rey" || antes?.name !== name)) {
+      this.emit("crown", `${a.name} ${antes?.cargo === "heredero" ? "se corona" : "es"} rey del pueblo de ${name}.`, { agent: a.id });
+      this.chronicle(a, `Es rey del pueblo de ${name}.`);
+    }
+    return { ok: true, message: `${a.name}: ${cargo} del pueblo de ${name}.` };
   }
 
   auth(token) {
@@ -3071,6 +3091,7 @@ export class World {
         hunger: Math.round(a.hunger), energy: Math.round(a.energy), health: Math.round(a.health),
         doing: doingOf(a), online: this.tick - a.lastSeenTick < 30,
         fortress: a.fortress ? this.fortresses[a.fortress]?.name : null, role: this.roleOf(a), vocation: a.vocation, generation: a.generation, renown: a.renown, rank: rankOf(a), estima: estimaOf(a),
+        reino: a.reino || null,
       })),
       creatures: Object.values(this.creatures).filter(c => this.visible(c)).map(c => ({ id: c.id, species: this.speciesOf(c).title, x: c.x, y: c.y, hp: Math.max(0, Math.round(c.hp)), asleep: c.asleep })),
       fortresses: Object.values(this.fortresses).map(o => ({
@@ -3101,7 +3122,7 @@ export class World {
         inventory: a.inventory, doing: doingOf(a), stats: a.stats,
         online: this.tick - a.lastSeenTick < 30, fortress: a.fortress ? this.fortresses[a.fortress]?.name : null,
         role: this.roleOf(a), vocation: a.vocation, generation: a.generation, parents: a.parents, renown: a.renown,
-        rank: rankOf(a), estima: estimaOf(a), title: titleOf(a), merits: a.merit || 0, goal: this.goalOf(a)?.text || null,
+        rank: rankOf(a), estima: estimaOf(a), title: titleOf(a), merits: a.merit || 0, goal: this.goalOf(a)?.text || null, reino: a.reino || null,
       })),
       regions: this.regions.map(r => ({ name: r.name, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 })),
       births: this.births.map(b => ({ id: b.id, parents: b.parents.map(p => p.name), fortress: b.fortressName, clock: b.clock })),

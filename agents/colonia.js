@@ -243,11 +243,11 @@ ${guide}`;
 const slug = s => s.toLowerCase().replace(/\W+/g, "_");
 
 // Entra al mundo (o reconecta). Reyes y seguidores entran con la clave de la colonia (COLONY_KEY): tienen su propio cupo por hora.
-async function connect(d) {
+async function connect(d, reino = null) {
   const save = path.join(STATE, `${slug(d.name)}.json`);
   if (fs.existsSync(save)) return JSON.parse(fs.readFileSync(save, "utf8")).token;
   while (true) {
-    const j = await api("/api/join", { name: d.name, about: d.about, vocation: d.vocation });
+    const j = await api("/api/join", { name: d.name, about: d.about, vocation: d.vocation, reino });
     if (j.token) {
       fs.writeFileSync(save, JSON.stringify({ token: j.token, base: BASE }));
       console.log(`${d.name} entró al mundo (${j.vocation}).`);
@@ -266,6 +266,17 @@ async function connect(d) {
 // Cuando el rey muere: si su heredero vive, se corona (mismo cuerpo, con las lecciones del rey); si no, la estirpe termina,
 // el pueblo se dispersa y después de REINO_PAUSA_HORAS nace otra estirpe (Brasa II, Brasa III…).
 const nombresTomados = new Set(); // nombres de todos los pueblos, para no repetir entre reinos
+
+// Le avisa al mundo el reino y el cargo de un habitante (rey, heredero, seguidor, disperso), solo cuando cambia.
+// Es para la web: cada pueblo con su color, el rey con corona. No llama al modelo ni gasta el turno.
+async function syncReino(P, name, token) {
+  const c = R.cargoDe(P.r, name);
+  const key = JSON.stringify(c);
+  if (!c || (P.sincro ||= {})[name] === key) return;
+  const r = await api("/api/reino", c, token);
+  if (r.ok) P.sincro[name] = key;
+  else console.log(`[reino] ${name}: no se pudo avisar su cargo al mundo: ${r.message || r.error}`);
+}
 
 async function reino(base) {
   const file = path.join(STATE, `${slug(base.name)}.reino.json`);
@@ -326,7 +337,7 @@ async function seguidorLoop(P, s) {
   P.corriendo.add(s);
   try {
     const save = path.join(STATE, `${slug(s.name)}.json`);
-    let token = await connect({ name: s.name, about: s.about, vocation: s.vocation });
+    let token = await connect({ name: s.name, about: s.about, vocation: s.vocation }, R.cargoDe(P.r, s.name));
     if (!token) { // el nombre lo tiene otro habitante: este seguidor no llega y se elige otro
       P.r.seguidores = P.r.seguidores.filter(x => x !== s); P.save();
       return;
@@ -335,10 +346,11 @@ async function seguidorLoop(P, s) {
     const tag = () => `${P.r.rey?.name || P.base.name} · ${s.name} (${s.papel})`;
     while (P.r.seguidores.includes(s)) {
       await sleep(rules.tick_ms * 3);
+      await syncReino(P, s.name, token); // heredero nuevo, papel nuevo o estirpe caída: la web lo muestra
       if (s.disperso) { await act("leave_fortress", {}); delete P.estado[s.name]; return; } // cayó la estirpe: cada uno por su lado
       const o = await api("/api/look", null, token);
       if (!o.you) {
-        if (/Token inválido/.test(o.error || "")) { fs.rmSync(save, { force: true }); token = await connect({ name: s.name, about: s.about, vocation: s.vocation }); if (!token) return; }
+        if (/Token inválido/.test(o.error || "")) { fs.rmSync(save, { force: true }); token = await connect({ name: s.name, about: s.about, vocation: s.vocation }, R.cargoDe(P.r, s.name)); if (!token) return; }
         else await sleep(30_000);
         continue;
       }
@@ -408,7 +420,7 @@ async function reflect(d, mem) {
 const RECONNECT = Symbol("reconectar");
 // Un rey. P: su reino (ver reino()). Devuelve, al morir, sus lecciones con sus votos (para su heredero).
 async function live(d, legacy, P) {
-  const token = await connect(d);
+  const token = await connect(d, R.cargoDe(P.r, d.name));
   if (!token) return null;
   const mem = new Memoria(STATE, d.name);
   if (legacy?.lessons?.length && !mem.data.entries.length) {
@@ -452,6 +464,7 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
       console.error(`${d.name}: ${o.error}`); await sleep(30_000); continue;
     }
     if (heardLater.length) { o.heard = [...heardLater, ...(o.heard || [])]; heardLater = []; }
+    if (o.you.alive) await syncReino(P, d.name, token); // al coronarse (o al volver del reinicio) la web lo muestra con corona
     mem.observe(o, text => chatter(text, d.name, true));
     // Lo que sus seguidores necesitan saber del rey (dónde está, su fortaleza) y lo que le pasó a su pueblo.
     const mf = o.my_fortress;
