@@ -5,6 +5,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { makeSpecies, extraLoot, COVER_IDS } from "./creatures.js";
 import { TAME_FOOD, PEN_RANGE, MAX_PEN, BEAST_RENOWN, tameChance, trophyOf } from "./animals.js";
+import { MOOD_START, GOOD_FOOD, DEMANDS, moodWord, moodFactor, feel, moodTarget } from "./mood.js";
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash } from "./terrain.js";
@@ -177,6 +178,9 @@ export const STRUCTURES = {
   stairs_up: { ch: "<", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true },
   plot: { ch: "p", cost: {}, ticks: 3, passable: true, hp: 10, value: 0 },
   pen: { ch: "Y", cost: { plank: 3 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3 },
+  table: { ch: "t", cost: { plank: 2 }, ticks: 3, passable: true, hp: 15, wooden: true, value: 3 },
+  altar: { ch: "A", cost: { stone: 4 }, ticks: 8, passable: false, hp: 60, value: 8 },
+  tomb: { ch: "J", cost: { stone: 3 }, ticks: 5, passable: false, hp: 80, value: 4 },
   ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true },
 };
 
@@ -526,7 +530,7 @@ export class World {
     if (f && FORTRESS_TYPES[f.type]?.boost?.includes(kind)) r += 0.5;
     const skill = skillOfTask(t, RECIPES);
     if (skill) r += skillLevel(a, skill) * SPEED_PER_LEVEL;
-    return r * workFactor(a);
+    return r * workFactor(a) * moodFactor(a.mood);
   }
 
   // ---------- habilidades ----------
@@ -1255,6 +1259,7 @@ export class World {
         if (!inv[item]) return fail(`No tenés ${item}.`);
         take(inv, { [item]: 1 });
         agent.hunger = Math.max(0, agent.hunger - FOOD[item]);
+        this.moodFromMeal(agent, item);
         if (item === "brew") { agent.energy = Math.min(100, agent.energy + 15); return ok(`Tomás un trago de brew: te reanima. Hambre ${Math.round(agent.hunger)}, energía ${Math.round(agent.energy)}.`); }
         return ok(`Comés ${item}. Hambre: ${Math.round(agent.hunger)}.`);
       }
@@ -1404,8 +1409,8 @@ export class World {
     }
     this.creaturesStep();
     this.maybeRaid();
-    if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); this.animalsDay(); this.civsDay(); }
-    if (this.tick % 6 === 0) this.growPlots(season);
+    if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); this.animalsDay(); this.civsDay(); this.moodDay(); }
+    if (this.tick % 6 === 0) { this.growPlots(season); for (const a of Object.values(this.agents)) if (a.alive) this.moodStep(a); }
     if (this.tick % 5 === 0) for (const a of Object.values(this.agents)) if (a.alive) this.updateGoals(a);
     for (const t of (this.trades || []).filter(t => this.tick - t.tick >= OFFER_TICKS)) this.closeTrade(t, "venció");
     // los arbustos y árboles vuelven a crecer
@@ -1428,7 +1433,11 @@ export class World {
       if (a.quality && Object.keys(a.quality).length) { (this.chestQuality ||= {})[this.key(a.x, a.y)] = a.quality; a.quality = {}; }
     }
     const f = this.fortressOf(a);
-    if (f) { this.removeMember(f, a, "murió"); this.fortressLog(f, `${a.name} murió ${cause}.`); }
+    if (f) {
+      a.diedIn = f.key; a.diedAt = this.tick;
+      for (const id of f.members) if (id !== a.id && this.agents[id]?.alive) feel(this.agents[id], `murió ${a.name}`, -15, this.tick + 3 * TICKS_PER_DAY);
+      this.removeMember(f, a, "murió"); this.fortressLog(f, `${a.name} murió ${cause}.`);
+    }
     this.chronicle(a, `Murió ${cause} en ${this.regionOf(a.x, a.y)?.name}.`);
     this.emit("death", `${a.name} murió ${cause}.`, { agent: a.id });
     for (const o of Object.values(this.agents)) if (o.alive && dist(o, a) <= HEAR_RADIUS) this.notify(o, `Viste morir a ${a.name} ${cause}.`);
@@ -1705,6 +1714,93 @@ export class World {
     const wild = Object.values(this.creatures).filter(c => !c.owner && this.speciesOf(c).habitat === "rebaño").length;
     if (walkers.length && wild < 6 && this.awakeCreatures() < MAX_CREATURES - 3) this.spawnHerd(walkers[Math.floor(Math.random() * walkers.length)]);
   }
+  // ---------- ánimo, habitaciones y entierros ----------
+  // Valor de una habitación: lo que hay construido a 2 casillas o menos de un punto (sin contar el mueble mismo).
+  roomValue(x, y) {
+    let v = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const s = (dx || dy) && this.structureAt(x + dx, y + dy);
+      if (s && !STRUCTURES[s.type].natural && s.type !== "plot" && !s.by?.startsWith("restos")) v += STRUCTURES[s.type].value;
+    }
+    return v;
+  }
+  // La mejor habitación de un mueble en el territorio (-1 si no hay ninguno).
+  bestRoom(f, type) {
+    let best = -1;
+    for (const [k, s] of Object.entries(this.structures)) {
+      if (s.type !== type || s.by?.startsWith("restos")) continue;
+      const [x, y] = k.split(",").map(Number);
+      if (colDist(f, { x, y }) <= FORT_RADIUS) best = Math.max(best, this.roomValue(x, y));
+    }
+    return best;
+  }
+  hasArmor(a) { return Object.keys(a.inventory).some(k => ARMORS[k] || HELMETS[k]); }
+  // Una línea corta: "contento (78): comió bien, durmió en un dormitorio lindo".
+  moodView(a) {
+    const m = a.mood ?? MOOD_START, why = moodTarget(a, this.tick).why.slice(0, 3).map(([t]) => t);
+    return `${moodWord(m)} (${Math.round(m)})${why.length ? ": " + why.join(", ") : ""}`;
+  }
+  moodFromMeal(a, item) {
+    const day = this.tick + TICKS_PER_DAY;
+    const table = this.nearStructure(a, "table", 2);
+    const room = table ? this.roomValue(table.x, table.y) : 0;
+    if (item === "brew") feel(a, table ? "tomó en la taberna" : "tomó brew", table ? 6 + Math.min(6, Math.floor(room / 4)) : 4, day);
+    else if (GOOD_FOOD.includes(item)) feel(a, "comió bien", 5, day);
+    if (table && item !== "brew") feel(a, "comió en el comedor", 3 + Math.min(8, Math.floor(room / 4)), day);
+  }
+  moodFromSleep(a, inBed) {
+    const day = this.tick + TICKS_PER_DAY;
+    if (!inBed) { feel(a, "durmió en el suelo", -5, day); return; }
+    const bed = this.nearStructure(a, "bed", 0);
+    const room = bed ? this.roomValue(bed.x, bed.y) : 0;
+    feel(a, room >= 8 ? "durmió en un dormitorio lindo" : "durmió en una cama", 3 + Math.min(10, Math.floor(room / 3)), day);
+  }
+  // Cada 6 ticks: el ánimo se acerca a lo que pide lo que vive; rezar junto a un altar levanta.
+  moodStep(a) {
+    a.mood ??= MOOD_START;
+    const altar = this.nearStructure(a, "altar", 2);
+    if (altar && !(a.feelings || []).some(x => x.t === "rezó en el templo" && x.until > this.tick)) feel(a, "rezó en el templo", 4 + Math.min(8, Math.floor(this.roomValue(altar.x, altar.y) / 4)), this.tick + 2 * TICKS_PER_DAY);
+    a.feelings = (a.feelings || []).filter(x => x.until > this.tick);
+    const { target } = moodTarget(a, this.tick);
+    const before = moodWord(a.mood);
+    a.mood += (target - a.mood) * 0.1;
+    const now = moodWord(a.mood);
+    if (now !== before && (now === "en crisis" || before === "en crisis")) {
+      this.notify(a, now === "en crisis" ? "Estás en crisis: todo te cuesta mucho más. Comer bien, dormir en una cama y estar cerca de los tuyos ayuda." : "Saliste de la crisis.");
+      if (now === "en crisis") this.emit("crisis", `${a.name} está en crisis.`, { agent: a.id });
+    }
+  }
+  // Una vez por día: lo que exige cada cargo y los muertos sin enterrar.
+  moodDay() {
+    const day = this.tick + TICKS_PER_DAY + 6;
+    for (const f of Object.values(this.fortresses)) {
+      const members = f.members.map(id => this.agents[id]).filter(a => a?.alive);
+      for (const a of members) {
+        const role = this.roleOf(a), dem = DEMANDS[role];
+        if (!dem) continue;
+        if (dem.check(this, f, a)) feel(a, `su cargo de ${role} está bien atendido`, 5, day);
+        else feel(a, `como ${role} exige ${dem.text}`, -10, day);
+      }
+      const unburied = Object.values(this.agents).filter(d => !d.alive && !d.buried && d.diedIn === f.key && this.tick - (d.diedAt || 0) >= TICKS_PER_DAY);
+      if (unburied.length) for (const a of members) feel(a, "hay compañeros sin enterrar", -Math.min(15, 5 * unburied.length), day);
+    }
+  }
+  // Al terminar una lápida (tomb): entierra al muerto sin enterrar más cercano a 20 casillas o menos.
+  bury(by, x, y) {
+    const d = Object.values(this.agents).filter(o => !o.alive && !o.buried && levelOfY(o.y) === levelOfY(y) && dist(o, { x, y }) <= 20).sort((p, q) => dist(p, { x, y }) - dist(q, { x, y }))[0];
+    if (!d) { by.lastResult = `Terminaste una lápida en (${x},${y}), pero no hay ningún muerto sin enterrar cerca.`; return; }
+    d.buried = { x, y };
+    this.structures[this.key(x, y)].name = `Aquí yace ${d.name}`;
+    by.lastResult = `Enterraste a ${d.name} en (${x},${y}).`;
+    this.chronicle(by, `Enterró a ${d.name}.`);
+    const f = d.diedIn && this.fortresses[d.diedIn];
+    if (f) {
+      this.fortressLog(f, `${by.name} enterró a ${d.name}.`);
+      for (const id of f.members) if (this.agents[id]?.alive) feel(this.agents[id], `enterraron a ${d.name}`, 5, this.tick + 2 * TICKS_PER_DAY);
+    }
+    this.emit("burial", `${by.name} enterró a ${d.name} en (${x},${y}).`, { agent: by.id });
+  }
+
   // ---------- pueblos vecinos (por reglas) ----------
   ensureCivs() {
     if (!this.civs?.length) this.civs = makeCivs(mulberry32((this.seed || 1) + 9));
@@ -1821,7 +1917,7 @@ export class World {
     return c;
   }
   slewBeast(a, s) {
-    a.renown += BEAST_RENOWN;
+    a.renown += BEAST_RENOWN; feel(a, "mató a la bestia", 10, this.tick + 3 * TICKS_PER_DAY);
     this.chronicle(a, `Mató a ${s.title}, la bestia única, y se quedó con su trofeo (${trophyOf(s)}).`);
     const f = this.fortressOf(a);
     if (f) this.fortressLog(f, `${a.name} mató a ${s.title}, la bestia única.`);
@@ -1960,7 +2056,7 @@ export class World {
           quality = rollQuality(skillLevel(a, skillOfTask(t, RECIPES)));
           if (quality > (a.quality?.[made] || 0)) (a.quality ||= {})[made] = quality;
           if (quality === 3) {
-            a.renown += 3; a.stats.masterworks = (a.stats.masterworks || 0) + 1;
+            a.renown += 3; a.stats.masterworks = (a.stats.masterworks || 0) + 1; feel(a, "hizo una obra maestra", 10, this.tick + 3 * TICKS_PER_DAY);
             this.chronicle(a, `Hizo una obra maestra: ${made}.`);
             this.emit("masterwork", `${a.name} hizo una obra maestra: ${made}.`, { agent: a.id });
             const f = this.fortressOf(a); if (f) this.fortressLog(f, `${a.name} hizo una obra maestra: ${made}.`);
@@ -1999,6 +2095,7 @@ export class World {
         }
         this.emit("build", `${a.name} construyó ${t.structure} en (${t.tx},${t.ty}).`, { agent: a.id });
         a.task = null; a.lastResult = `Construiste ${t.structure} en (${t.tx},${t.ty}).`;
+        if (t.structure === "tomb") this.bury(a, t.tx, t.ty);
         return;
       }
       case "search": {
@@ -2081,7 +2178,7 @@ export class World {
       }
       case "sleep": {
         a.energy = Math.min(100, a.energy + (t.bed ? 2.5 : 1.2));
-        if (a.energy >= 100) { a.task = null; a.lastResult = "Te despertaste descansado."; }
+        if (a.energy >= 100) { a.task = null; a.lastResult = "Te despertaste descansado."; this.moodFromSleep(a, t.bed); }
         return;
       }
     }
@@ -2106,7 +2203,7 @@ export class World {
       rows.push(row);
     }
     const nearbyAgents = Object.values(this.agents)
-      .filter(o => o.id !== agent.id && dist(o, agent) <= radius)
+      .filter(o => o.id !== agent.id && !o.buried && dist(o, agent) <= radius)
       .sort((p, q) => dist(p, agent) - dist(q, agent)).slice(0, NEAR_AGENTS_MAX) // en una multitud, solo los más cercanos: lo que recibe cada enano no crece con la población
       .map(o => ({ name: o.name, x: o.x, y: o.y, alive: o.alive, best_skill: bestSkill(o), title: titleOf(o), rank: rankOf(o), ...(o.wounds?.length ? { wounds: o.wounds.map(describeWound) } : {}), doing: doingOf(o) || (o.alive ? "nada" : "yace muerto") }));
     const nearbyStructures = Object.entries(this.structures)
@@ -2146,7 +2243,7 @@ export class World {
       time: { tick: this.tick, clock: this.clock(), night: this.isNight, season: (({ id, day, days_left, next }) => ({ name: id, day, days_left, next }))(this.season) },
       you: {
         name: agent.name, x: agent.x, y: agent.y, level: levelOfY(agent.y) ? `piso -${levelOfY(agent.y)} (${DEPTH_NAMES[levelOfY(agent.y)]})` : "superficie", alive: agent.alive,
-        hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health),
+        hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health), mood: this.moodView(agent),
         inventory: agent.inventory, doing: doingOf(agent), notes: agent.notes,
         plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),
