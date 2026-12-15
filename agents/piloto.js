@@ -36,12 +36,16 @@ export function armed(inventory, weapons = {}) {
   return Object.keys(inventory || {}).some(k => inventory[k] > 0 && (weapons[k]?.dmg || 0) >= 6);
 }
 
-// Adónde huir: la casilla pisable que se ve en el mapa y queda más lejos de la criatura (y no tan lejos de donde está).
+// Adónde huir. Primero, el refugio que da el mundo (o.danger.refuge): la casilla más cercana adonde esa criatura
+// no llega ni queda al lado (detrás de una puerta, en un túnel, cruzando agua). Si no hay, la casilla pisable
+// que se ve en el mapa y queda más lejos de la criatura (y no tan lejos de donde está).
 // avoid: casillas ("x,y") a las que ya intentó huir y no había camino.
 export function fleeTarget(o, c, avoid = []) {
+  const skip = new Set(avoid);
+  const r = o.danger?.refuge;
+  if (r && r.steps > 0 && o.danger.creature === c.id && !skip.has(`${r.x},${r.y}`)) return { x: r.x, y: r.y };
   const rows = o.map?.rows, tl = o.map?.top_left;
   if (!rows || !tl) return null;
-  const skip = new Set(avoid);
   let best = null, bestScore = -Infinity;
   for (let j = 0; j < rows.length; j++) {
     for (let i = 0; i < rows[j].length; i++) {
@@ -109,6 +113,8 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
     if ((weak || !ctx.canUrge) && (!fleeingFails || !ctx.canUrge)) {
       // ya está huyendo hace poco: dejarlo caminar en vez de recalcular cada vuelta
       if (!idle && now - s.fleeAt < 20_000) return null;
+      // ya está en un refugio (la criatura no llega ni queda al lado): quedarse quieto
+      if (o.danger?.creature === threat.id && o.danger.refuge?.steps === 0) return null;
       const to = fleeTarget(o, threat, s.fleeBad || []);
       if (to) { s.fleeAt = now; if (s.fleeHealth0 == null) s.fleeHealth0 = you.health; return { act: "move_to", args: to, why: `huir de ${threat.species || "una criatura"}` }; }
     }

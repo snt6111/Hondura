@@ -77,6 +77,14 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.notDeepEqual(fleeTarget(fo, fc, fs1.fleeBad), t1, "no vuelve a la casilla sin camino");
   fleeFailed(fs1, fleeTarget(fo, fc, fs1.fleeBad));
   assert.equal(fs1.fleeFails, 2);
+  // con refugio a la vista, huye ahí y no a la casilla más lejana; si ese refugio no tuvo camino, vuelve a lo de antes
+  const fr = { ...fo, danger: { creature: "c9", refuge: { x: 2, y: 0, steps: 1 } } };
+  assert.deepEqual(fleeTarget(fr, { ...fc, id: "c9" }), { x: 2, y: 0 }, "huye al refugio");
+  assert.notDeepEqual(fleeTarget(fr, { ...fc, id: "c9" }, ["2,0"]), { x: 2, y: 0 }, "si no hubo camino, busca otra casilla");
+  // ya está a salvo: no se mueve
+  const safe = { you: { x: 5, y: 5, health: 30, inventory: {}, doing: null }, map: { top_left: { x: 0, y: 0 }, rows: Array(11).fill(".".repeat(11)) }, time: {},
+    nearby_creatures: [{ id: "c3", x: 7, y: 5, danger: 30, species: "Bicho" }], danger: { creature: "c3", refuge: { x: 5, y: 5, steps: 0 } } };
+  assert.equal(pilot(safe, newPilotState(), { canUrge: true, canThink: true }), null, "en el refugio se queda quieto");
   // huir mientras lo siguen lastimando: con 15 de salud menos, pregunta al modelo
   const th = { you: { x: 5, y: 5, health: 40, inventory: {}, doing: null }, map: { top_left: { x: 0, y: 0 }, rows: Array(11).fill(".".repeat(11)) }, time: {},
     nearby_creatures: [{ id: "c1", x: 6, y: 5, danger: 30, hostile: true, species: "Bicho" }] };
