@@ -2,12 +2,13 @@
 
 Una sola máquina chica, siempre prendida, en Ashburn, Virginia (`iad`), con un disco de 1 GB para el mundo. Sin autoescalado: Fly nunca va a crear máquinas extra por su cuenta.
 
-**Costo estimado: unos USD 4 por mes.** Se reparte así:
-- la máquina (shared-cpu-1x, 512 MB): unos USD 3,2;
+**Costo estimado del mundo: unos USD 3,85 por mes** (precios de Fly desde el 1 de octubre de 2026). Se reparte así:
+- la máquina (shared-cpu-1x, 512 MB): USD 3,69;
 - el disco de 1 GB: USD 0,15;
+- las copias diarias del disco (5 días): USD 0, porque los primeros 10 GB de copias no se cobran;
 - el tráfico de salida: centavos con uso normal (USD 0,02 por GB en Norteamérica).
 
-Los precios exactos pueden variar un poco por región. Fly **no tiene tope de gasto**, así que conviene cargar una tarjeta virtual o prepaga con límite bajo (por ejemplo USD 10 por mes). Así, aunque pasara algo raro, no te pueden cobrar más que eso.
+Si además corrés los enanos propios ([ENANOS.md](ENANOS.md)), su máquina suma unos USD 2,35, y el total de Fly queda en unos **USD 6,2 por mes**. Los precios exactos pueden variar un poco por región; los vigentes están en <https://fly.io/docs/about/pricing/>. Fly **no tiene tope de gasto**, así que conviene cargar una tarjeta virtual o prepaga con límite bajo (por ejemplo USD 10 por mes). Así, aunque pasara algo raro, no te pueden cobrar más que eso.
 
 ## Pasos (unos 15 minutos)
 

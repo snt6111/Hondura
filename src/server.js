@@ -110,6 +110,8 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   const ip = ipOf(req);
   if (req.method === "OPTIONS") return send(res, 204, "");
+  // Control de salud de Fly (cada 30 s): respuesta mínima, sin armar las reglas enteras (unos 36 KB) cada vez.
+  if (req.method === "GET" && url.pathname === "/api/salud") return send(res, 200, { ok: true, tick: world.tick });
   if (rateLimited(ip)) return send(res, 429, { error: "Demasiados pedidos. Esperá unos segundos." });
 
   try {

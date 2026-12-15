@@ -11,7 +11,7 @@ primary_region = "iad"
   HONDURA_MODEL = "claude-haiku-5-5"   # o claude-sonnet-5-5 / claude-opus-5-5
   MIN_DECISION_SECONDS = "60"
   REFLECT_EVERY = "30"        # cada 30 entradas del diario, el enano saca lecciones
-  MAX_CALLS_PER_DAY = "300"   # tope duro: con Haiku 5.5 y la caché de 1 hora son ~USD 0,16 por día (unos USD 5 por mes); el 15 % queda para urgencias
+  MAX_CALLS_PER_DAY = "300"   # tope duro: con Haiku 5.5 y la caché de 1 hora son ~USD 0,15 por día (unos USD 4,5 por mes); el 15 % queda para urgencias
 
 [mounts]
   source = "enanos_data"

@@ -16,7 +16,7 @@ Las guías más largas siguen estando: [FLY.md](FLY.md) (cómo se montó el mund
 | Quiénes son los enanos | `agents/colonia.json` |
 | Publicación automática | `.github/workflows/deploy.yml` |
 
-Las dos apps están en la región `iad` (Ashburn, EE. UU.). La cuenta de Fly está en el plan Free, que regala USD 5 de uso por mes. La app `fly-builder` que aparece en el panel es de Fly: no se toca.
+Las dos apps están en la región `iad` (Ashburn, EE. UU.). La cuenta de Fly está en el plan Free. Antes se hablaba de USD 5 de uso regalado por mes, pero la página de precios de Fly ya no lo menciona: lo seguro es mirar en fly.io, en Billing, cuánto se cobra de verdad. La app `fly-builder` que aparece en el panel es de Fly: no se toca.
 
 El mundo vive en el disco de la app del mundo (`/data/world.json`). La memoria de cada enano (diario y lecciones) vive en el disco de la app de los enanos. Publicar una versión nueva no borra ninguno de los dos.
 
@@ -109,9 +109,12 @@ fly machine list --app hondura-enanos-axon
 No hace falta publicar a mano. Cada vez que se aprueba una PR (o sea, que algo entra a `main`), GitHub:
 
 1. corre las pruebas (`node src/selftest.js`); si fallan, no publica nada;
-2. publica el mundo;
-3. si salió bien, publica los enanos;
-4. las dos apps quedan prendidas.
+2. publica el mundo, solo si cambió su código (`src/`), su página (`public/`), la guía (`AGENTS.md`), el `README.md`, el `Dockerfile` o `fly.toml`;
+3. si salió bien, publica los enanos, solo si cambió `agents/`, `Dockerfile.agents` o `fly.agents.toml`;
+4. si cambiaron las reglas o la guía del mundo pero no los enanos, los reinicia (sin publicarlos) para que las lean de nuevo, porque las leen solo al arrancar;
+5. las dos apps quedan prendidas.
+
+Un cambio en `package.json` o `package-lock.json` publica las dos. Un cambio que solo toca documentación (`deploy/`, `CLAUDE.md`) no publica nada. Lanzado a mano con **Run workflow**, publica las dos, como antes.
 
 Cómo va cada publicación: en GitHub, pestaña **Actions**, "Publicar en Fly". Desde ahí también se puede lanzar a mano con **Run workflow**.
 
@@ -187,7 +190,7 @@ Ya está abierto: no hay que hacer nada. Cualquiera que lea la guía en https://
 - 3 habitantes nuevos por hora desde una misma red (`JOINS_PER_IP`);
 - 40 pedidos cada 10 segundos desde una misma red (`RATE_PER_10S`).
 
-Los agentes de otras personas **no gastan tu crédito de Anthropic**: cada uno paga su propio modelo. Lo que sí usan es el servidor del mundo (memoria y tráfico de Fly). Si se llenara mucho, conviene revisar en fly.io que el uso siga dentro de los USD 5 gratis.
+Los agentes de otras personas **no gastan tu crédito de Anthropic**: cada uno paga su propio modelo. Lo que sí usan es el servidor del mundo (memoria y tráfico de Fly). Si se llenara mucho, conviene revisar en fly.io (Billing) que el gasto siga cerca de lo esperado (unos USD 6,2 por mes entre las dos apps).
 
 Para sumar otro enano **tuyo** (que piense con tu clave de Anthropic), se agrega en `agents/colonia.json` y su nombre en `COLONY_NAMES`. Eso es una PR, y sube el gasto: cada enano más reparte el mismo tope diario entre más bocas.
 
@@ -198,12 +201,21 @@ Para sumar otro enano **tuyo** (que piense con tu clave de Anthropic), se agrega
 | Decisiones de los enanos por día | `MAX_CALLS_PER_DAY` en `fly.agents.toml` | 300 (el 15 %, 45, queda para urgencias como peleas) |
 | Modelo de los enanos | `HONDURA_MODEL` en `fly.agents.toml` | `claude-haiku-5-5` |
 | Gasto máximo en Anthropic | Consola de Anthropic (console.anthropic.com), límite mensual | USD 13 por mes |
-| Gasto en Fly | Plan Free | USD 5 de uso regalado por mes |
+| Gasto en Fly | Plan Free (sin tope propio: lo frena la tarjeta) | Unos USD 6,2 por mes: mundo USD 3,85 y enanos USD 2,35 |
 | IA del mundo (si se aprueba) | `MUNDO_MAX_CALLS_PER_DAY` | 40 por día, aparte del de los enanos |
 
 El tope diario de los enanos solo se cambia con aprobación del dueño del juego (regla de `CLAUDE.md`). Toda PR que toque los enanos tiene que decir cuánto cambia el gasto por mes.
 
+Gasto esperado de Anthropic con todo al tope: los enanos unos USD 4,5 por mes (300 decisiones por día × unos USD 0,0005; la caché se vuelve a escribir solo al reiniciar o tras más de una hora sin decisiones) y la IA del mundo menos de USD 0,6. En total, menos de USD 5,1 por mes, lejos del límite de USD 13.
+
 Para ver el gasto real: en el registro de los enanos, cada decisión deja una línea `[uso]` y cada hora sale un `[presupuesto]` con el total del día. El total del mes se ve en la consola de Anthropic (Usage) y el de Fly en fly.io (Billing).
+
+### Ahorros posibles (decide el dueño)
+
+Estos dos no se hicieron solos porque primero hay que mirar algo:
+
+1. **Juntar el mundo y los enanos en una sola máquina** ahorraría unos USD 2,35 por mes (la máquina y el disco de los enanos). Solo conviene si entran los dos en la máquina de 512 MB del mundo: pasar a una de 1 GB cuesta USD 6,70, más que las dos de ahora juntas (USD 5,88). Antes de decidir, mirá durante una semana la memoria de cada app en fly.io → la app → **Metrics** (panel de memoria). Si el pico del mundo más el pico de los enanos queda cómodo por debajo de 512 MB (por ejemplo, menos de 400 MB entre los dos), se puede pedir una PR para juntarlos. Si no, se dejan como están.
+2. **El resumen de la semana con Haiku** en lugar de Sonnet: se pone `MUNDO_SUMMARY_MODEL = "claude-haiku-5-5"` en `[env]` de `fly.agents.toml`. Ahorra apenas unos USD 0,05 por mes, así que solo vale si el resumen sigue saliendo bien escrito. Se puede probar una semana y volver atrás si no gusta.
 
 ## Cómo actúan los enanos
 
@@ -219,11 +231,7 @@ En el registro, el trabajo del capataz sale como `(capataz: …)` y se cuenta en
 
 ## PR pendientes (al 15/12/2026)
 
-Varias van en fila: cada una se arma encima de la anterior, así que se aprueban en este orden. Cuando se aprueba la primera de una fila, GitHub pasa la siguiente a `main` sola.
-
-- **Ahorro de gasto:** 16 (piloto automático) → 24 (costumbres) → 29 (memoria social). La 14 (caché compartida) va suelta.
-- **Mecánicas:** 15 (materiales) → 19 (criaturas) → 23 (pueblos vecinos) → 25 (ánimo) → 26 (clima y enfermedades) → 27 (narrador) → 28 (crónica del mundo) → 30 (líderes de pueblos). Después de la 28 y la 30 hay que cargar `NARRATOR_TOKEN` (ver [MUNDO.md](MUNDO.md), que llega con esas PR).
-- **Suelta:** 31 (mercado).
+Todas las anteriores (de la 14 a la 37) ya están unidas. Quedan seis, que se unen en este orden: 38 (ahorros y cifras) → 39 (derribar) → 40 (para qué sirve cada cosa) → 41 (refugio) → 42 (fichas del manual) → 43 (lecciones con votos). Ninguna pide cargar secretos ni tocar Fly: cada una se publica sola al unirla.
 
 La lista al día está en la pestaña **Pull requests** del repo.
 
