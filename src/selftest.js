@@ -933,6 +933,54 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   f.caravan = car0; f.tribute = trib0; f.relations = rel0; delete w.aiClock;
 }
 
+// bestias: los recién llegados aparecen a salvo, los encargos no mandan a zona de bestias
+// y las criaturas fuertes viven dormidas en las cavernas ocultas de abajo
+{
+  const { makeSpecies } = await import("./creatures.js");
+  const g = World.create(77);
+  let q = 11; const r = () => (q = (q * 9301 + 49297) % 233280) / 233280;
+  const base = makeSpecies(r, "superficie");
+  g.species.push({ ...base, title: "Furia de Prueba", aggro: 3, danger: 23, traits: [...base.traits.slice(0, -1), "furiosa"], unique: false, tame: false });
+  const fierce = g.species.length - 1;
+  g.species.push({ ...base, title: "Mordedor de Prueba", aggro: 2, danger: 10, traits: [...base.traits.slice(0, -1), "hambrienta"], unique: false, tame: false });
+  const mild = g.species.length - 1;
+  for (const c of Object.values(g.creatures)) delete g.creatures[c.id];
+  const sp0 = g.spawn;
+  // una criatura que ataca justo en el claro: el que llega aparece lejos de ella
+  const near = g.randomNear(sp0, 2);
+  const m = g.spawnCreature(mild, near.x, near.y);
+  const A = g.agents[g.join("Recién", "", { vocation: "excavador" }).id];
+  assert.ok(Math.max(Math.abs(A.x - m.x), Math.abs(A.y - m.y)) > 15, `aparece a salvo: (${A.x},${A.y}) y la criatura en (${m.x},${m.y})`);
+  // el heredero no recibe el encargo de ir a unos restos con una criatura al lado
+  const R = g.nearest(m, (x, y) => g.passable(x, y) && !g.structureAt(x, y) && !g.occupied(x, y), false);
+  A.x = R.x; A.y = R.y; A.inventory = { stone: 3 };
+  g.kill(A, "de prueba");
+  const B = g.agents[g.join("Recién II", "", { heirOf: A }).id];
+  assert.ok(!/restos de Recién/.test(g.observe(B).you.goal?.text || ""), "sin encargo en zona de bestias");
+  assert.ok(g.hostileNear(m, 1) && !g.hostileNear({ x: m.x, y: m.y + STRIDE }, 15), "solo cuenta el mismo piso");
+  // un encargo de ir a un lugar se suspende si aparece una criatura cerca
+  B.goal.special = { text: "Andá a ver algo.", cond: { type: "visit", x: m.x + 2, y: m.y } };
+  g.updateGoals(B);
+  assert.ok(!B.goal.special && B.inbox.some(n => /Se suspende tu encargo/.test(n.text)), "encargo suspendido");
+  // las fuertes no llegan de afuera: un ataque solo trae criaturas de peligro moderado
+  const tf = { x: sp0.x, y: sp0.y };
+  for (let i = 0; i < 30; i++) g.sendRaid(tf, false);
+  assert.ok(!Object.values(g.creatures).some(c => c.sp === fierce), "ninguna furiosa llega de afuera");
+  // una furiosa que ya andaba por la superficie se va a dormir a una caverna oculta de abajo
+  const p2 = g.randomNear(sp0, 40, Math.random, 25);
+  const f1 = g.spawnCreature(fierce, p2.x, p2.y);
+  assert.equal(g.hideStrongSurface(r) >= 1, true);
+  assert.ok(g.creatures[f1.id], "no desaparece: se esconde");
+  assert.ok(f1.asleep && f1.cavern != null && levelOfY(f1.y) >= 1 && !g.caverns[f1.cavern].revealed, "duerme en una caverna oculta de abajo");
+  assert.ok(g.caverns[f1.cavern].cells.some(([x, y]) => x === f1.x && y === f1.y));
+  assert.ok(g.creatures[m.id] && !g.creatures[m.id].asleep, "las de peligro moderado siguen en la superficie");
+  // la bestia única duerme en el piso más hondo
+  g.tick = 10 * 144;
+  const bc = g.maybeBeast(r);
+  assert.ok(bc && bc.asleep && bc.cavern != null && levelOfY(bc.y) === DEPTHS, "la bestia está en lo más hondo");
+  assert.ok(g.log.some(e => e.type === "beast" && /piso -3/.test(e.text)));
+}
+
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);
 console.log("Crónica de Piedrahonda:"); for (const e of f.chronicle) console.log("  ", e.clock, e.text);
