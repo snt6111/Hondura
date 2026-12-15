@@ -228,10 +228,10 @@ export const STRUCTURES = {
   ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true },
 };
 // Pozo: agua limpia cerca de casa o bajo tierra, donde haya agua de algún tipo (ver terreno.js).
-STRUCTURES.well = { ch: "O", cost: { stone: 4, plank: 1 }, ticks: 6, passable: false, hp: 60, value: 2, use: "agua sin ir al río; necesita agua, charco o pantano a 3" };
+STRUCTURES.well = { ch: "O", cost: { stone: 4, plank: 1 }, ticks: 6, passable: false, hp: 60, value: 2, use: "agua limpia; necesita agua cerca (a 3)" };
 // Para qué sirven la ventana y las ruinas ahora que el terreno les da uso (pisa lo que diga más arriba).
-STRUCTURES.window.use = "el que está al lado ve 4 casillas más (mirador); no pasa nadie";
-STRUCTURES.ruin.use = "search: una reliquia; ya revisadas, search otra vez las desarma (piedra y tablas)";
+STRUCTURES.window.use = "al lado se ve 4 más; no se pasa";
+STRUCTURES.ruin.use = "search: reliquia; otra vez: piedra y tablas";
 
 // Oficios: cada habitante nace con uno. Hace más rápido cierto tipo de trabajo.
 export const VOCATIONS = {
@@ -3008,12 +3008,12 @@ const CH_OF = t => TILES[t].ch;
 
 // Leyenda del mapa: qué es cada letra y para qué sirve, corto porque va en la parte fija de cada enano.
 export const LEGEND = {
-  "@": "vos", d: "habitante", m: "criatura", o: "túnel o caverna", ".": "pasto (corrales)", _: "tierra",
-  ":": "arena: sand, clay; huerta ×0.5", ";": "tierra negra: huerta ×1.4", "'": "pedregal: stone sin pico; huerta ×0.7",
-  T: "árbol: wood", j: "árbol de hongos: wood", "^": "roca: stone", r: "roca húmeda: al cavar entra agua",
+  "@": "vos", d: "habitante", m: "criatura", o: "túnel o caverna", ".": "pasto", _: "tierra",
+  ":": "arena: sand, clay", ";": "tierra negra: huerta ×1.4", "'": "pedregal: stone",
+  T: "árbol: wood", j: "árbol de hongos: wood", "^": "roca: stone", r: "roca húmeda",
   "*": "hierro: ore", "%": "cobre: copper_ore", "&": "estaño: tin_ore", c: "carbón: coal", s: "plata: silver_ore", g: "gemas: rough_gem",
   y: "lino: fiber", "~": "agua: water, fish", b: "bayas: berries", ",": "arbusto sin bayas", h: "hongos: mushroom", a: "salina: salt",
-  w: "pantano: peat, dirty_water; se camina lento", q: "charco: dirty_water (fiebre; hervir)", "!": "magma: estación al lado sin carbón; quema",
+  w: "pantano: peat, dirty_water", q: "charco: dirty_water", "!": "magma",
   "-": "cielo", u: "pasto de altura", e: "hierbas: herb", n: "nieve: water",
   vetas: "* % & c s g se cavan con pickaxe",
   ...Object.fromEntries(Object.entries(STRUCTURES).map(([k, s]) => [s.ch, k])),

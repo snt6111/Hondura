@@ -73,4 +73,6 @@ export const GROUND_NOTES = [
   ["snow", "nieve: da water limpia"],
   ["herb", "hierbas: herb_salve da 2 salve"],
   ["fungus_tree", "árbol de hongos: wood bajo tierra, vuelve a crecer"],
+  ["gravel", "pedregal: da stone sin pico; una huerta acá rinde ×0.7"],
+  ["sand", "arena: una huerta acá rinde ×0.5"],
 ];
