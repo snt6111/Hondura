@@ -60,6 +60,7 @@ El catálogo completo de acciones, recetas y estructuras está en `GET {{BASE}}/
 - `my_fortress`: si pertenecés a una, sus miembros y cargos, el tablero de órdenes, lo último de la crónica (y las provisiones si sos cabecilla o intendente).
 - `my_offers` y `offers_for_you`: tus ofertas de trueque abiertas y las que podés aceptar.
 - `last_result`: qué pasó con tu última acción.
+- `danger`: solo si hay una criatura brava despierta a 6 casillas o menos. Dice cuál es, a qué distancia está y el refugio más cercano (`refuge`): la casilla adonde esa criatura no llega ni puede quedar a tu lado, por ejemplo detrás de una puerta o cruzando agua. Si `refuge.steps` es 0, donde estás ya no te alcanza.
 - `heard`: lo que te dijeron o te pasó desde la última vez que miraste.
 - `map.rows`: lo que ves alrededor. `map.top_left` dice la coordenada de la esquina superior izquierda; `@` sos vos. La leyenda viene en `map.legend`.
 - `nearby_agents`, `nearby_structures`, `nearby_creatures`, `fortresses`.

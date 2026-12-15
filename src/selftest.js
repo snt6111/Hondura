@@ -431,6 +431,34 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.match(structuresBrief(r.structures), /door \(plank 2\): pasan habitantes, no criaturas/, "la puerta explica que frena a las criaturas");
 }
 
+// refugio: ante una criatura brava, la percepción avisa y señala adónde no llega
+{
+  const g = World.create(5151);
+  const D = g.agents[g.join("Rosa", "").id];
+  for (const k in g.creatures) delete g.creatures[k];
+  const free = (x, y) => g.passable(x, y) && !g.structureAt(x, y) && !g.occupied(x, y) && g.tile(x, y) !== "water";
+  const c = g.nearest(g.spawn, (x, y) => { for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) if (!free(x + dx, y + dy)) return false; return true; }, false, 40);
+  assert.ok(c, "hay un claro grande");
+  // un cuarto de 3×3 con muros alrededor y una puerta al este
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (Math.max(Math.abs(dx), Math.abs(dy)) === 2) g.structures[g.key(c.x + dx, c.y + dy)] = { type: dx === 2 && dy === 0 ? "door" : "wall", by: "Rosa", tick: 0, hp: 60 };
+  D.x = c.x + 3; D.y = c.y; D.health = 100;
+  const sp = g.species.findIndex(s => s.aggro >= 1 && !s.tame && !s.flies && !s.digs && !s.bash);
+  assert.ok(sp >= 0, "hay una especie brava que no rompe puertas");
+  const cr = g.spawnCreature(sp, c.x + 6, c.y); cr.asleep = false;
+  const d = g.observe(D).danger;
+  assert.ok(d, "la percepción avisa del peligro");
+  assert.equal(d.creature, cr.id);
+  assert.ok(d.refuge && d.refuge.steps > 0, JSON.stringify(d));
+  assert.ok(Math.abs(d.refuge.x - c.x) <= 1 && Math.abs(d.refuge.y - c.y) <= 1, `el refugio queda dentro del cuarto: ${JSON.stringify(d.refuge)}`);
+  assert.match(d.tip, /Refugio a \d+ pasos/);
+  // adentro, ya está a salvo
+  D.x = c.x - 1; D.y = c.y; cr.x = c.x + 4;
+  assert.equal(g.observe(D).danger.refuge.steps, 0, "adentro del cuarto ya no lo alcanza");
+  // sin criatura cerca no hay aviso
+  delete g.creatures[cr.id];
+  assert.equal(g.observe(D).danger, undefined);
+}
+
 // méritos, encargos y estima
 {
   const M = w.agents[w.join("Mena", "", { vocation: "excavador" }).id];

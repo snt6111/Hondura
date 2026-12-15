@@ -1842,6 +1842,50 @@ export class World {
 
   visible(c) { return c.cavern == null || this.caverns[c.cavern].revealed; }
 
+  // Refugio ante una criatura: la casilla más cercana (caminando, hasta maxSteps pasos) adonde esa criatura no llega
+  // ni puede quedar al lado. Usa las mismas reglas de paso que el mundo: una puerta frena a las criaturas,
+  // un muro a todos, el agua a las que no nadan ni vuelan, la roca a las que no cavan.
+  // Devuelve { x, y, steps } (steps 0: donde está ya no lo alcanza) o null si no hay ninguno a mano.
+  refugeFrom(agent, c, maxSteps = 12) {
+    const s = this.speciesOf(c), R = maxSteps + 12, DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const near = (x, y) => Math.abs(x - agent.x) <= R && Math.abs(y - agent.y) <= R;
+    const reach = new Set([this.key(c.x, c.y)]), q = [[c.x, c.y]];
+    while (q.length) {
+      const [x, y] = q.shift();
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx, ny = y + dy, k = this.key(nx, ny);
+        if (reach.has(k) || !near(nx, ny) || !this.passable(nx, ny, s)) continue;
+        reach.add(k); q.push([nx, ny]);
+      }
+    }
+    const exposed = (x, y) => DIRS.some(([dx, dy]) => reach.has(this.key(x + dx, y + dy))) || reach.has(this.key(x, y));
+    if (!exposed(agent.x, agent.y)) return { x: agent.x, y: agent.y, steps: 0 };
+    const seen = new Set([this.key(agent.x, agent.y)]), q2 = [[agent.x, agent.y, 0]];
+    while (q2.length) {
+      const [x, y, d] = q2.shift();
+      if (d && !exposed(x, y) && !this.occupied(x, y)) return { x, y, steps: d };
+      if (d >= maxSteps) continue;
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx, ny = y + dy, k = this.key(nx, ny);
+        if (seen.has(k) || !this.passable(nx, ny)) continue;
+        seen.add(k); q2.push([nx, ny, d + 1]);
+      }
+    }
+    return null;
+  }
+  // Aviso de peligro para la percepción: la criatura brava más cercana (a 6 casillas o menos) y el refugio más cercano.
+  dangerView(agent) {
+    const c = Object.values(this.creatures)
+      .filter(c => this.visible(c) && !c.asleep && !c.owner && !this.speciesOf(c).tame && this.speciesOf(c).aggro >= 1 && dist(c, agent) <= 6)
+      .sort((p, q) => dist(p, agent) - dist(q, agent))[0];
+    if (!c) return null;
+    const s = this.speciesOf(c), r = this.refugeFrom(agent, c);
+    const tip = !r ? "No hay refugio a mano: alejate, metete en la roca cavando o peleá acompañado."
+      : r.steps === 0 ? `Donde estás, ${s.title} no te alcanza.`
+      : `Refugio a ${r.steps} pasos, en (${r.x},${r.y}): ahí ${s.title} no llega${s.bash ? ", aunque rompe barreras: no te quedes mucho" : ""}.`;
+    return { creature: c.id, species: s.title, distance: dist(c, agent), refuge: r, tip };
+  }
+
   // ---------- rebaños, animales domésticos y bestias únicas ----------
   // Un rebaño manso (3 animales) a cierta distancia de un punto de la superficie.
   spawnHerd(near, rnd = Math.random) {
@@ -2826,6 +2870,7 @@ export class World {
       offers_for_you: this.tradesFor(agent),
       market: marketView(this, agent), worn_tools: wornTools(agent),
       last_result: agent.lastResult,
+      ...(() => { const d = this.dangerView(agent); return d ? { danger: d } : {}; })(),
       heard: inbox,
       map: { top_left: { x: agent.x - radius, y: agent.y - radius }, rows, legend: LEGEND },
       nearby_agents: nearbyAgents,
