@@ -7,6 +7,7 @@ import path from "node:path";
 import "../agents/selftest.js"; // pruebas de los enanos (piloto automático y lo que venga), sin red ni modelo
 import { weaponOf, shieldOf, edge, weaponHint } from "./combat.js";
 import "./selftest-mercado.js"; // pruebas del mercado (libro de órdenes, impuestos y desgaste)
+import "./selftest-terreno.js"; // pruebas del terreno (generador, zonas altas y para qué sirve cada casilla)
 
 const w = World.create(123);
 const A = w.agents[w.join("Ama", "", { vocation: "constructor" }).id];
@@ -349,7 +350,8 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   calm(); assert.ok(w.act(D, "gather", { resource: "stone" }).ok);
   for (let i = 0; i < 10; i++) { calm(); w.step(); }
   assert.ok(D.inventory.stone >= 7 && levelOfY(D.y) === 1, D.lastResult);
-  assert.ok(!w.act(D, "gather", { resource: "wood" }).ok, "en las galerías no hay árboles");
+  const wr = w.act(D, "gather", { resource: "wood" }); // abajo la leña sale solo de los árboles de hongos
+  assert.ok(!wr.ok || D.task.tt === "fungus_tree", "en las galerías no hay árboles comunes"); D.task = null;
   assert.ok(!w.act(D, "found_fortress", { name: "Honda", type: "mina" }).ok, "las fortalezas se fundan arriba");
   assert.ok(w.observe(D).map.rows.length > 0);
   // volver a subir
@@ -394,22 +396,6 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   rr = g3.act(M, "craft", { recipe: "coke" }); assert.ok(rr.ok, rr.message);
   for (let i = 0; i < 10; i++) { M.hunger = 0; M.energy = 100; g3.step(); }
   assert.equal(M.inventory.charcoal, 2, "el carbón de piedra da carbón");
-  // un mundo guardado con el mapa viejo (96×60, pisos cada 80 filas) pasa al grande sin perder nada
-  const oldTiles = Array.from({ length: 300 }, (_, y) => Array.from({ length: 96 }, (_, x) => y % 80 >= 60 ? "bedrock" : y < 80 ? (x === 5 ? "tree" : "grass") : "rock"));
-  oldTiles[85][10] = "tunnel";
-  const legacy = { seed: 9, tick: 500, tiles: oldTiles, structures: { "10,5": { type: "stairs", by: "Ana", hp: 9999 }, "10,85": { type: "stairs_up", by: "Ana", hp: 9999 } }, chests: { "11,85": { ore: 2 } },
-    agents: {}, log: [], nextEventId: 1, regrow: [{ x: 5, y: 3, tile: "tree", at: 900 }], spawn: { x: 48, y: 30 }, caverns: [{ id: 0, cells: [[20, 170]], revealed: false, level: 2, treasure: {} }],
-    species: [], creatures: { c1: { id: "c1", sp: 0, x: 30, y: 250, hp: 5 } }, nextCreature: 2, fortresses: {}, discovered: [], regions: [{ id: 0, name: "Llanos de Prueba", x0: 0, x1: 96, y0: 0, y1: 60 }], births: [], nextBirth: 1, materials: 1 };
-  const lw = new World(JSON.parse(JSON.stringify(legacy))); lw.migrate();
-  assert.equal(lw.tile(5, 10), "tree", "la superficie queda igual y en el mismo lugar");
-  assert.equal(lw.tile(10, STRIDE + 5), "tunnel", "lo excavado abajo se corre al piso nuevo");
-  assert.equal(lw.structureAt(10, STRIDE + 5)?.type, "stairs_up"); assert.equal(lw.structureAt(10, 5)?.type, "stairs");
-  assert.deepEqual(lw.chests[lw.key(11, STRIDE + 5)], { ore: 2 });
-  assert.deepEqual(lw.caverns[0].cells[0], [20, 2 * STRIDE + 10]);
-  assert.equal(lw.creatures.c1.y, 3 * STRIDE + 10);
-  assert.equal(lw.regionOf(10, 10).name, "Llanos de Prueba", "las regiones de antes se conservan");
-  assert.ok(lw.regionOf(200, 200), "y hay regiones nuevas en lo nuevo");
-  assert.ok(lw.species.length >= 16, "hay especies para las cavernas nuevas");
 }
 
 // Tope de lo que recibe cada enano por decisión: si un cambio lo pasa, las pruebas fallan y no se publica.
@@ -646,7 +632,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   w.animalsDay();
   Math.random = rnd0;
   const chest = w.chests[w.key(tx + 3, ty + 1)] || {};
-  assert.equal(chest[hs.product], 2, `los dos dieron ${hs.product} al cofre del corral`);
+  assert.equal(chest[hs.product], w.grazes(a1) ? 4 : 2, `los dos dieron ${hs.product} al cofre del corral (el doble si el corral está sobre pasto)`);
   const pups = Object.values(w.creatures).filter(c => c.owner === T.id && c.id !== a1.id && c.id !== a2.id);
   assert.equal(pups.length, 1, "nació una cría"); assert.ok(Object.keys(w.creatures).length >= before + 1);
   for (let i = 0; i < 30; i++) w.tameStep(a1, hs);

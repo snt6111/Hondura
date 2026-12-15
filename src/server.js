@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { World } from "./world.js";
+import { World, TICKS_PER_DAY } from "./world.js";
 import { validate, rules } from "./actions.js";
 import { bloqueDeRed } from "./red.js";
 
@@ -31,6 +31,15 @@ const isColony = req => !!COLONY_KEY && crypto.timingSafeEqual(digest(req.header
 const lineageOf = name => String(name).trim().replace(/\s+([IVXLC]+|\d+)$/i, "").trim().toLowerCase();
 
 fs.mkdirSync(path.dirname(DATA), { recursive: true });
+// Reiniciar el mapa: con un archivo "reiniciar" al lado del mundo, al arrancar se guarda el mundo viejo aparte y se arma uno nuevo.
+// Se hace al arrancar porque al apagar el servidor guarda el mundo que tiene en memoria (ver deploy/OPERACION.md).
+const RESET = path.join(path.dirname(DATA), "reiniciar");
+if (fs.existsSync(RESET)) {
+  const old = DATA.replace(/\.json$/, "") + `-viejo-${new Date().toISOString().slice(0, 10)}.json`;
+  if (fs.existsSync(DATA)) fs.renameSync(DATA, old);
+  fs.rmSync(RESET, { force: true });
+  console.log(`[mapa] Mapa reiniciado: el mundo anterior quedó en ${old}.`);
+}
 const world = World.load(DATA) || World.create(Number(process.env.SEED) || undefined);
 // Narrador del mundo (agents/mundo.js): con NARRATOR_TOKEN el mundo deja pedidos para la IA en /api/narrator.
 // Sin esa variable no hay ruta ni pedidos, y el mundo usa sus reglas.
@@ -217,6 +226,8 @@ function baseUrl(req) {
 setInterval(() => {
   world.step();
   if (world.tick % 20 === 0) world.save(DATA);
+  // una vez por día de juego: qué aprovecharon los enanos del terreno (para medir cada semana)
+  if (world.tick % TICKS_PER_DAY === 0 && world.terrainStats) console.log(`[terreno] día ${world.day}: ${JSON.stringify(world.terrainStats)}`);
   // Un solo cuadro por tick para todos; quien se conecta recibe primero el mundo completo.
   const { frame, since } = world.liveFrame(liveSince);
   liveSince = since;

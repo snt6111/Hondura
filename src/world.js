@@ -11,7 +11,8 @@ import { EVENT_CHANCE, COLD_SNAP_DAYS, COLD_SNAP_DROP, REQUEST_EVERY, REQUEST_DA
 import { AI_WAIT_TICKS, MAX_QUEUE, CHRONICLE_EVERY_MS, SUMMARY_EVERY_MS, MAX_WORLD_CHRONICLE, MAX_MASTERWORKS, LEADER_EVERY_MS, ENVOY_COOLDOWN_DAYS, CRISIS_TICKS, CRISIS_REACTIONS, checkAnswer, ruleMasterworkName, clean } from "./narrator.js";
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
-import { Grid, CHUNK, noiseHash } from "./terrain.js";
+import { Grid, CHUNK, noiseHash, GEN_VERSION } from "./terrain.js";
+import { REGION_NAMES, fertility, PASTURE, PASTURE_MIN, WELL_SOURCES, WELL_RANGE, DIRTY_WATER_FEVER, regionEffect, MAGMA_STATIONS, MAGMA_RANGE, MAGMA_HEAT, MAGMA_BURN, RELIC_EFFECTS, relicKind, relicBonus, TOOLS_KIT_WORK, WINDOW_SIGHT, RUIN_SALVAGE, GROUND_NOTES } from "./terreno.js";
 import { marketAct, marketView, wearTool, wornTools } from "./market.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
@@ -28,12 +29,24 @@ export const H = 256; // alto de cada piso
 // El piso 0 (superficie) va de y=0 a 255; el piso -1 de y=288 a 543; el -2 de 576 a 831; el -3 de 864 a 1119.
 export const STRIDE = 288;
 export const DEPTHS = 3;
-export const TOTAL_H = STRIDE * DEPTHS + H;
+// Pisos de altura: la montaña por encima de la superficie. En la grilla van después de los hondos (piso 4 =
+// ladera, piso 5 = cumbre), así el piso 0 sigue siendo la superficie y nada de lo de abajo se corre.
+export const HIGHS = 2;
+export const FLOORS = DEPTHS + 1 + HIGHS;
+export const TOTAL_H = STRIDE * (FLOORS - 1) + H;
 export const levelOfY = y => Math.floor(y / STRIDE);
-// Medidas del mapa anterior (96×60 por piso, pisos cada 80 filas): los mundos guardados con esa versión se pasan a este.
-const OLD_W = 96, OLD_H = 60, OLD_STRIDE = 80;
-const levelOfY_old = y => Math.floor(y / OLD_STRIDE);
-export const DEPTH_NAMES = ["superficie", "galerías", "cavernas hondas", "raíces de la montaña"];
+export const isHigh = lvl => lvl > DEPTHS;
+export const depthOfY = y => { const l = levelOfY(y); return isHigh(l) ? 0 : l; }; // qué tan hondo (las alturas cuentan como 0)
+export const DEPTH_NAMES = ["superficie", "galerías", "cavernas hondas", "raíces de la montaña", "ladera", "cumbre"];
+export const floorName = lvl => !lvl ? "superficie" : isHigh(lvl) ? `${DEPTH_NAMES[lvl]} de la montaña, sobre la superficie (+${lvl - DEPTHS})` : `piso -${lvl} (${DEPTH_NAMES[lvl]})`;
+// A qué fila lleva una escalera: hacia arriba la superficie sube a la ladera y la ladera a la cumbre;
+// hacia abajo, al revés, y bajo tierra cada piso baja al siguiente. null = no hay más para ese lado.
+export function stairTarget(y, up) {
+  const lvl = levelOfY(y), ly = y % STRIDE;
+  const to = up ? (lvl === 0 ? DEPTHS + 1 : isHigh(lvl) ? (lvl < DEPTHS + HIGHS ? lvl + 1 : null) : lvl - 1)
+    : (lvl === DEPTHS + 1 ? 0 : isHigh(lvl) ? lvl - 1 : lvl < DEPTHS ? lvl + 1 : null);
+  return to == null ? null : to * STRIDE + ly;
+}
 export const TICKS_PER_DAY = 144; // 1 tick = 10 minutos de juego
 
 // Terreno. "passable" = se puede caminar encima.
@@ -59,6 +72,19 @@ export const TILES = {
   gem_vein: { ch: "g", passable: false, yields: "rough_gem" },
   mushroom_patch: { ch: "h", passable: true, yields: "mushroom" },
   salt_flat: { ch: "a", passable: true, yields: "salt" },
+  // del generador nuevo (por altura y humedad): cada una tiene su para qué (ver terreno.js)
+  loam: { ch: ";", passable: true },
+  gravel: { ch: "'", passable: true, yields: "stone" },
+  marsh: { ch: "w", passable: true, yields: "peat" },
+  puddle: { ch: "q", passable: true, yields: "dirty_water" },
+  wet_rock: { ch: "r", passable: false, yields: "stone" },
+  magma: { ch: "!", passable: false },
+  fungus_tree: { ch: "j", passable: false, yields: "wood" },
+  // zonas altas
+  sky: { ch: "-", passable: false },
+  alpine_grass: { ch: "u", passable: true },
+  herb: { ch: "e", passable: true, yields: "herb" },
+  snow: { ch: "n", passable: true, yields: "water" },
 };
 
 export const RESOURCES = {
@@ -77,12 +103,21 @@ export const RESOURCES = {
   rough_gem: { tile: "gem_vein", ticks: 10, needs: "pickaxe", dig: true },
   mushroom: { tile: "mushroom_patch", ticks: 2, regrow: { to: "cave", back: "mushroom_patch", after: 250 } },
   salt: { tile: "salt_flat", ticks: 3, regrow: { to: "sand", back: "salt_flat", after: 400 } },
+  herb: { tile: "herb", ticks: 2, regrow: { to: "alpine_grass", back: "herb", after: 300 } },
+  dirty_water: { tile: "puddle", ticks: 2, extra: { marsh: null } },
+  fish: { tile: "water", ticks: 6, toolBonus: "spear" },
+  peat: { tile: "marsh", ticks: 3, regrow: { to: "dirt", back: "marsh", after: 500 } },
 };
+RESOURCES.wood.extra = { fungus_tree: { to: "cave", after: 500 } }; // leña bajo tierra: el árbol de hongos vuelve a crecer
+// Otras casillas que también dan ese recurso, y en qué quedan después (vuelven a ser lo que eran a los "after" ticks).
+RESOURCES.water.extra = { snow: null }; // la nieve se derrite en la mano: agua limpia, y la nieve queda
+// de dónde sale un recurso: la casilla principal primero y después las demás
+export const sourceTiles = res => [res.tile, ...Object.keys(res.extra || {})];
 RESOURCES.stone.dig = true;
-const DIGGABLE = { rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
+const DIGGABLE = { rock: "stone", wet_rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
 
 // Comida: cuánto baja el hambre.
-export const FOOD = { berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18, milk: 10, egg: 15, cheese: 40 };
+export const FOOD = { fish: 20, dirty_water: 5, berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18, milk: 10, egg: 15, cheese: 40 };
 export { CROPS, SEASONS };
 
 // Recetas de fabricación. "station" = estructura que hay que tener a 2 casillas o menos.
@@ -132,6 +167,9 @@ export const RECIPES = {
   cloth_bandage: { in: { cloth: 1 }, out: { bandage: 3 }, ticks: 2, station: "loom" },
   splint: { in: { plank: 1 }, out: { splint: 1 }, ticks: 2 },
   salve: { in: { berries: 2, water: 1 }, out: { salve: 1 }, ticks: 3, station: "campfire" },
+  herb_salve: { in: { herb: 2, water: 1 }, out: { salve: 2 }, ticks: 3, station: "campfire" },
+  boil_water: { in: { dirty_water: 2 }, out: { water: 2 }, ticks: 2, station: "campfire" },
+  peat_charcoal: { in: { peat: 2 }, out: { charcoal: 1 }, ticks: 3, station: "kiln" },
   // materiales del mundo grande
   coke: { in: { coal: 1 }, out: { charcoal: 2 }, ticks: 2, station: "kiln" },
   silver: { in: { silver_ore: 2, charcoal: 1 }, out: { silver: 1 }, ticks: 6, station: "smelter" },
@@ -190,6 +228,11 @@ export const STRUCTURES = {
   tomb: { ch: "J", cost: { stone: 3 }, ticks: 5, passable: false, hp: 80, value: 4, use: "entierra a un muerto" },
   ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true , use: "tiene una reliquia (search)" },
 };
+// Pozo: agua limpia cerca de casa o bajo tierra, donde haya agua de algún tipo (ver terreno.js).
+STRUCTURES.well = { ch: "O", cost: { stone: 4, plank: 1 }, ticks: 6, passable: false, hp: 60, value: 2, use: "agua limpia; necesita agua cerca (a 3)" };
+// Para qué sirven la ventana y las ruinas ahora que el terreno les da uso (pisa lo que diga más arriba).
+STRUCTURES.window.use = "al lado se ve 4 más; no se pasa";
+STRUCTURES.ruin.use = "search: reliquia; otra vez: piedra y tablas";
 
 // Oficios: cada habitante nace con uno. Hace más rápido cierto tipo de trabajo.
 export const VOCATIONS = {
@@ -227,6 +270,7 @@ const MAX_LOG = 400;
 const MAX_OFFERS = 3;
 const OFFER_TICKS = 144; // las ofertas vencen al día
 const HEAR_RADIUS = 8;
+const HIGH_SIGHT = 3; // casillas de más que se ven desde la ladera o la cumbre
 export const MAX_TUNNEL = 30;      // casillas de una galería (dig_tunnel)
 const PLAN_DANGER_RADIUS = 4;      // una criatura despierta y no dócil así de cerca corta la orden larga
 // Acciones que no cortan una orden larga: hablar, anotar, comer, dormir y otras que no mueven al habitante.
@@ -235,6 +279,8 @@ const describeStep = st => `${st.action}${Object.keys(st.args || {}).length ? " 
 // Lo que está haciendo un habitante, contando la orden larga si está entre un paso y el siguiente.
 const doingOf = a => a.task?.label ? (a.plan ? `${a.task.label} (orden larga)` : a.task.label) : a.plan ? "seguir con su orden larga" : null;
 const FORT_RADIUS = 10;
+// pisos por los que anda cada tipo de criatura cuando usa una escalera (0 superficie, 1-3 abajo, 4 ladera, 5 cumbre)
+const CREATURE_FLOORS = { superficie: [0, DEPTHS + 1], rebaño: [0, DEPTHS + 1], cumbre: [0, DEPTHS + 1, DEPTHS + 2], caverna: [1, 2], profundidad: [2, 3] };
 const MAX_CREATURES = 40; // despiertas a la vez (las dormidas en cavernas no cuentan)
 // Un recién llegado aparece donde no haya ninguna criatura que ataque a menos de esta distancia,
 // y un encargo no lo manda a un lugar con una criatura así de cerca.
@@ -271,10 +317,8 @@ export class World {
   constructor(state) {
     const { tiles, grid, ...rest } = state;
     Object.assign(this, rest);
-    // los mundos de antes guardaban todas las casillas en una tabla; se pasan al mapa por zonas en migrate()
     Object.defineProperty(this, "narratorOn", { value: false, writable: true, enumerable: false });
-    Object.defineProperty(this, "legacyTiles", { value: Array.isArray(tiles) ? tiles : null, writable: true, enumerable: false });
-    const opts = { seed: this.seed || 1, w: W, h: H, stride: STRIDE, levels: DEPTHS + 1, palette: Object.keys(TILES), onNew: (cx, cy) => this.populateChunk(cx, cy) };
+    const opts = { seed: this.seed || 1, w: W, h: H, stride: STRIDE, levels: FLOORS, depths: DEPTHS, palette: Object.keys(TILES), onNew: (cx, cy) => this.populateChunk(cx, cy) };
     Object.defineProperty(this, "grid", { value: grid && !Array.isArray(grid) ? Grid.fromJSON(grid, opts) : new Grid(opts), writable: true, enumerable: true });
     // las zonas que ya existían se vuelven a armar al cargar (salen iguales por la semilla), así el observador las sigue viendo
     for (const k of this.grid.populated) { const [cx, cy] = k.split(",").map(Number); this.grid.chunk(cx, cy); }
@@ -322,7 +366,7 @@ export class World {
   // Especies de cada ambiente: se crean unas pocas y se reparten entre todas las cavernas,
   // así el bestiario no crece sin fin a medida que se explora.
   ensureSpecies(rnd = mulberry32((this.seed || 1) + 5)) {
-    for (const [habitat, n] of [["superficie", 6], ["caverna", 5], ["profundidad", 5], ["rebaño", 2]]) {
+    for (const [habitat, n] of [["superficie", 6], ["caverna", 5], ["profundidad", 5], ["rebaño", 2], ["cumbre", 3]]) {
       while (this.species.filter(s => s.habitat === habitat).length < n) this.species.push(makeSpecies(rnd, habitat));
     }
   }
@@ -331,16 +375,15 @@ export class World {
     return ids[Math.floor(rnd() * ids.length)];
   }
 
-  // Regiones con nombre: bloques de 64×64 según el paisaje que domina. Los mundos viejos conservan las suyas
+  // Regiones con nombre: bloques de 64×64 según el paisaje que domina (y ese paisaje le da su efecto, ver terreno.js). Los mundos viejos conservan las suyas
   // (van primero en la lista, así que ganan donde se pisan).
   addRegions() {
     if (this.bigRegions) return;
     const rnd = mulberry32((this.seed || 1) + 313);
     const B = 64;
     for (let y0 = 0; y0 < H; y0 += B) for (let x0 = 0; x0 < W; x0 += B) {
-      const top = this.grid.terrain.biome(x0 + B / 2, y0 + B / 2);
-      const kind = { rock: "Cumbres", ore: "Cumbres", copper_ore: "Cumbres", tin_ore: "Cumbres", coal_seam: "Cumbres", tree: "Bosque", water: "Lagunas", sand: "Costas", salt_flat: "Salinas", bush: "Matorrales", flax: "Linares" }[top] || pickOf(rnd, ["Llanos", "Praderas", "Lomas"]);
-      this.regions.push({ id: this.regions.length, name: `${kind} de ${placeName(rnd)}`, x0, x1: x0 + B, y0, y1: y0 + B });
+      const kind = this.grid.terrain.biome(x0 + B / 2, y0 + B / 2);
+      this.regions.push({ id: this.regions.length, kind, name: `${REGION_NAMES[kind] || "Llanos"} de ${placeName(rnd)}`, x0, x1: x0 + B, y0, y1: y0 + B });
     }
     this.bigRegions = 1;
   }
@@ -366,11 +409,11 @@ export class World {
   // Lo que trae cada zona la primera vez que existe: cavernas ocultas con su tesoro y sus criaturas dormidas,
   // ruinas, bajadas naturales al piso de abajo y algo de fauna. Se hace una sola vez por zona y queda guardado.
   populateChunk(cx, cy) {
-    if (this.legacyTiles) return; // mientras se pasa un mundo viejo no se agrega nada
     const rnd = mulberry32((noiseHash(cx, cy, this.seed || 1) * 4294967296) >>> 0);
     const x0 = cx * CHUNK, y0 = cy * CHUNK, lvl = levelOfY(y0);
     const inChunk = (fn) => { for (let i = 0; i < 30; i++) { const x = x0 + 3 + Math.floor(rnd() * (CHUNK - 6)), y = y0 + 3 + Math.floor(rnd() * (CHUNK - 6)); if (y % STRIDE < H - 3 && fn(x, y)) return { x, y }; } return null; };
     const solid = (x, y) => DIGGABLE[this.tile(x, y)];
+    if (isHigh(lvl)) return this.populateHigh(lvl, rnd, inChunk);
     // caverna oculta: un hueco dentro de la roca que nadie ve hasta que alguien excava hasta ahí
     if (rnd() < (lvl ? 0.25 + 0.1 * lvl : 0.25)) {
       const rx = 3 + lvl, ry = 2 + lvl;
@@ -403,6 +446,13 @@ export class World {
         if (at && this.species[sp].aggro < 2 && !tooStrongForSurface(this.species[sp])) this.spawnCreature(sp, at.x, at.y);
       }
     }
+    // senda que sube a la ladera, al pie de la montaña
+    if (lvl === 0 && rnd() < 0.45) {
+      const T = this.grid.terrain;
+      const at = inChunk((x, y) => this.passable(x, y) && T.height(x, y) > 0.585 && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.tile(x + dx, y + dy) === "rock")
+        && !this.structureAt(x, y) && (!this.spawn || dist({ x, y }, this.spawn) >= 6));
+      if (at) this.senda(at.x, at.y);
+    }
     // bajada natural al piso de abajo: en la superficie, una boca de cueva al pie de la montaña; abajo, en una cueva
     if (lvl < DEPTHS && rnd() < (lvl ? 0.15 : 0.2)) {
       const at = inChunk((x, y) => (lvl ? this.tile(x, y) === "cave" : ["grass", "dirt", "sand"].includes(this.tile(x, y)) && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.tile(x + dx, y + dy) === "rock"))
@@ -414,6 +464,41 @@ export class World {
         this.structures[this.key(at.x, by)] = { type: "stairs_up", by: "la montaña", tick: this.tick, hp: 9999 };
       }
     }
+  }
+
+  // Zonas altas: fauna de cumbre suelta y, en la ladera, una senda que sigue subiendo a la cumbre.
+  populateHigh(lvl, rnd, inChunk) {
+    if (rnd() < 0.2 && this.awakeCreatures() < MAX_CREATURES) {
+      const sp = this.speciesFor("cumbre", rnd);
+      const at = inChunk((x, y) => this.passable(x, y, true) && !this.occupied(x, y));
+      if (at && sp != null && !tooStrongForSurface(this.species[sp])) this.spawnCreature(sp, at.x, at.y);
+    }
+    if (lvl < DEPTHS + HIGHS && rnd() < 0.5) {
+      const T = this.grid.terrain;
+      const at = inChunk((x, y) => this.passable(x, y) && T.height(x, y % STRIDE) > 0.685 && !this.structureAt(x, y));
+      if (at) this.senda(at.x, at.y);
+    }
+  }
+
+  // Senda natural: escalera que sube desde (x,y) y, arriba, un repecho de pedregal hasta el suelo firme
+  // (si la montaña sube muy de golpe y no se llega en pocos pasos, no se hace).
+  senda(x, y) {
+    const ty = stairTarget(y, true), T = this.grid.terrain;
+    if (ty == null || this.structureAt(x, ty)) return false;
+    const base = ty - (ty % STRIDE), hAt = (px, py) => T.height(px, py - base);
+    const steps = [];
+    let p = { x, y: ty };
+    for (let i = 0; i < 14 && !this.passable(p.x, p.y); i++) {
+      steps.push(p);
+      p = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => ({ x: p.x + dx, y: p.y + dy })).filter(q => this.inBounds(q.x, q.y) && q.y >= base && q.y < base + H)
+        .sort((a, b) => hAt(b.x, b.y) - hAt(a.x, a.y))[0];
+      if (!p) return false;
+    }
+    if (!this.passable(p.x, p.y)) return false;
+    for (const q of steps) this.setTile(q.x, q.y, "gravel");
+    this.structures[this.key(x, y)] = { type: "stairs_up", by: "la montaña", tick: this.tick, hp: 9999 };
+    this.structures[this.key(x, ty)] = { type: "stairs", by: "la montaña", tick: this.tick, hp: 9999 };
+    return true;
   }
 
   // Una caverna oculta (sin abrir) en el piso minLevel o más abajo. Si no hay ninguna todavía, arma algunas zonas
@@ -577,6 +662,7 @@ export class World {
     const lvl = levelOfY(y), ly = y % STRIDE;
     const r = this.regions.find(r => x >= r.x0 && x < r.x1 && ly >= r.y0 && ly < r.y1);
     if (!r || lvl === 0) return r;
+    if (isHigh(lvl)) return { id: r.id + 100 * lvl, name: `la ${DEPTH_NAMES[lvl]} sobre ${r.name}` };
     return { id: r.id + 100 * lvl, name: `las ${DEPTH_NAMES[lvl]} bajo ${r.name}` };
   }
 
@@ -597,6 +683,8 @@ export class World {
     if (VOCATIONS[a.vocation]?.boost?.includes(kind)) r += 0.5;
     const f = this.inOwnTerritory(a);
     if (f && FORTRESS_TYPES[f.type]?.boost?.includes(kind)) r += 0.5;
+    if (levelOfY(a.y) === 0) r *= regionEffect(this.regionOf(a.x, a.y))?.work?.[kind] || 1; // el paisaje ayuda (ver terreno.js)
+    if (t.type === "craft" || t.type === "build") r *= (a.inventory?.tools_kit ? TOOLS_KIT_WORK : 1) * (relicBonus(a.inventory, "work") || 1);
     const skill = skillOfTask(t, RECIPES);
     if (skill) r += skillLevel(a, skill) * SPEED_PER_LEVEL;
     return r * workFactor(a) * moodFactor(a.mood) * diseaseFactor(a);
@@ -612,7 +700,7 @@ export class World {
   // Suma experiencia (aplicando talento de oficio y maestro cerca). Avisa al subir de nivel.
   gainXp(a, skill, base) {
     if (!skill || !(base > 0)) return;
-    let mult = (TALENT[a.vocation] || []).includes(skill) ? 1.5 : 1;
+    let mult = ((TALENT[a.vocation] || []).includes(skill) ? 1.5 : 1) * (relicBonus(a.inventory, "xp") || 1);
     const teacher = this.teacherOf(a, skill);
     if (teacher) mult *= 2;
     this.addXp(a, skill, base * mult, { teacher });
@@ -696,7 +784,7 @@ export class World {
     }
     const goal = currentGoal(a);
     if (goal) {
-      const [have, need] = progressOf(a, goal, a.goal.base, levelOfY);
+      const [have, need] = progressOf(a, goal, a.goal.base, depthOfY);
       if (have >= need) {
         const last = isLastOfChain(a);
         const reward = last ? MERIT_PER_GOAL * 2 : MERIT_PER_GOAL;
@@ -719,7 +807,7 @@ export class World {
   // Lo que el habitante ve de su progreso: encargo, méritos, estima y si puede canjear hoy.
   progressView(a) {
     const goal = this.goalOf(a);
-    const [have, need] = !goal ? [0, 0] : goal.need != null ? [goal.have, goal.need] : progressOf(a, goal, a.goal?.base || baseOf(a), levelOfY);
+    const [have, need] = !goal ? [0, 0] : goal.need != null ? [goal.have, goal.need] : progressOf(a, goal, a.goal?.base || baseOf(a), depthOfY);
     const wait = (a.lastTrain ?? -1e9) + TRAIN_COOLDOWN_DAYS * TICKS_PER_DAY - this.tick;
     return {
       title: titleOf(a), rank: rankOf(a), estima: estimaOf(a), merits: a.merit || 0, goals_done: a.goalsDone || 0,
@@ -807,40 +895,13 @@ export class World {
     if (!fs.existsSync(file)) return null;
     const w = new World(JSON.parse(fs.readFileSync(file, "utf8")));
     w.migrate();
+    // el generador cambió desde que se guardó este mundo: las zonas que nadie visitó van a salir distintas
+    // y pueden no pegar con las vecinas ya guardadas. Lo prolijo es reiniciar el mapa.
+    if (w.grid.genChanged) console.warn(`[mapa] Este mundo se armó con el generador v${w.grid.genChanged} y ahora es v${GEN_VERSION}: lo que no se visitó sale distinto. Conviene reiniciar el mapa.`);
     return w;
   }
 
-  // Mundos guardados con el mapa anterior (96×60 por piso): todo pasa al mundo grande sin perder nada.
-  // La superficie queda en la esquina de arriba a la izquierda con las mismas coordenadas, y el mundo
-  // sigue hacia el este y el sur. Los pisos de abajo se corren, porque ahora cada piso es más alto.
-  fromLegacy() {
-    const old = this.legacyTiles;
-    const fixY = y => levelOfY_old(y) * STRIDE + (y % OLD_STRIDE);
-    const fixKeys = obj => Object.fromEntries(Object.entries(obj || {}).map(([k, v]) => { const [x, y] = k.split(",").map(Number); return [this.key(x, fixY(y)), v]; }));
-    const fixPos = o => { if (o && typeof o.y === "number") o.y = fixY(o.y); };
-    // las zonas que tapa el mapa viejo no reciben contenido nuevo: ya tienen el suyo
-    for (let lvl = 0; lvl <= DEPTHS; lvl++) for (let cy = 0; cy * CHUNK < OLD_H; cy++) for (let cx = 0; cx * CHUNK < OLD_W; cx++) this.grid.populated.add(`${cx},${(lvl * STRIDE) / CHUNK + cy}`);
-    for (let y = 0; y < Math.max(old.length, OLD_STRIDE * DEPTHS + OLD_H); y++) {
-      if (y % OLD_STRIDE >= OLD_H) continue;
-      const row = old[y] || Array(OLD_W).fill("rock"); // mundos muy viejos sin pisos de abajo: roca
-      for (let x = 0; x < OLD_W; x++) this.setTile(x, fixY(y), TILES[row[x]] ? row[x] : "rock");
-    }
-    this.structures = fixKeys(this.structures);
-    this.chests = fixKeys(this.chests);
-    for (const r of this.regrow || []) fixPos(r);
-    for (const c of this.caverns || []) c.cells = c.cells.map(([x, y]) => [x, fixY(y)]);
-    for (const a of Object.values(this.agents)) { fixPos(a); a.task = null; a.plan = null; }
-    for (const c of Object.values(this.creatures)) { fixPos(c); c.target = null; if (c.goal) fixPos(c.goal); }
-    for (const b of this.births || []) fixPos(b);
-    for (const f of Object.values(this.fortresses || {})) fixPos(f);
-    fixPos(this.spawn);
-    this.legacyTiles = null;
-    this.emit("world", "El mundo se agrandó: más allá de lo conocido, hacia el este y el sur, hay montañas, ríos, cuevas y vetas nuevas.");
-    for (const a of Object.values(this.agents)) if (a.alive) this.notify(a, "El mundo se agrandó: ahora cada piso mide 256×256. Hacia el este y el sur hay tierras nuevas, y en las montañas hay bocas de cueva que bajan.");
-  }
-
   migrate() {
-    if (this.legacyTiles) this.fromLegacy();
     this.ensureSpecies();
     this.ensureCivs();
     this.addRegions();
@@ -1146,6 +1207,7 @@ export class World {
         const adj = !this.passable(x, y);
         const p = this.path(agent, target, adj);
         if (!p) return fail("No hay camino hasta ahí.");
+        if (!p.length) return ok(`Ya estás en (${agent.x},${agent.y}).`); // sin pasos no queda una caminata colgada
         agent.task = { type: "move", path: p, label: `caminar a (${x},${y})` };
         return ok(`Empezás a caminar hacia (${x},${y}): ${p.length} pasos.`);
       }
@@ -1153,12 +1215,12 @@ export class World {
         const st = [[0, 0], ...[[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]].map(([dx, dy]) => ({ x: agent.x + dx, y: agent.y + dy, s: this.structureAt(agent.x + dx, agent.y + dy) }))
           .find(o => o.s && (o.s.type === "stairs" || o.s.type === "stairs_up"));
         if (!st) return fail("No hay ninguna escalera (> baja, < sube) al lado tuyo.");
-        const ty = st.s.type === "stairs" ? st.y + STRIDE : st.y - STRIDE;
-        const spot = this.nearest({ x: st.x, y: ty }, (x, y) => this.passable(x, y) && !this.occupied(x, y), false, 3);
+        const up = st.s.type === "stairs_up", ty = stairTarget(st.y, up);
+        const spot = ty != null && this.nearest({ x: st.x, y: ty }, (x, y) => this.passable(x, y) && !this.occupied(x, y), false, 3);
         if (!spot) return fail("Del otro lado de la escalera no hay lugar libre.");
         agent.x = spot.x; agent.y = spot.y; agent.task = null;
         const lvl = levelOfY(agent.y);
-        return ok(lvl ? `Bajaste/subiste al piso -${lvl} (${DEPTH_NAMES[lvl]}). Estás en (${agent.x},${agent.y}).` : `Subiste a la superficie. Estás en (${agent.x},${agent.y}).`);
+        return ok(`${up ? "Subiste" : "Bajaste"} a ${floorName(lvl)}. Estás en (${agent.x},${agent.y}).${isHigh(lvl) ? " Desde acá arriba se ve más lejos, y hace más frío." : ""}`);
       }
       case "plant": {
         const crop = CROPS[args.crop];
@@ -1171,10 +1233,12 @@ export class World {
         if (!!crop.underground !== under) return fail(crop.underground ? "Los hongos solo crecen bajo tierra (parcela sobre túnel o caverna)." : "Eso necesita sol: la parcela tiene que estar afuera, no en un túnel.");
         take(inv, { [crop.seed]: 1 });
         Object.assign(plot.v, { crop: args.crop, progress: 0, planter: agent.name });
+        const soil = this.tile(plot.x, plot.y), fert = fertility(soil);
+        this.tstat("siembra", soil);
         this.gainXp(agent, "agricultura", 2);
         if (!agent.firsts["plant:" + args.crop]) { agent.firsts["plant:" + args.crop] = true; this.chronicle(agent, `Sembró ${args.crop} por primera vez.`); }
         const season = this.season;
-        return ok(`Sembraste ${args.crop} en (${plot.x},${plot.y}). Tarda unos ${crop.days} días${!crop.underground && season.grow === 0 ? ", pero en invierno no crece hasta la primavera" : ""}. Se cosecha con gather.`);
+        return ok(`Sembraste ${args.crop} en (${plot.x},${plot.y})${fert !== 1 ? ` sobre ${soil}: ${fert > 1 ? "la tierra negra rinde más" : "ese suelo rinde menos"} (×${fert})` : ""}. Tarda unos ${Math.round(crop.days / fert)} días${!crop.underground && season.grow === 0 ? ", pero en invierno no crece hasta la primavera" : ""}. Se cosecha con gather.`);
       }
       case "gather": {
         // primero, ¿hay alguna parcela lista que dé eso?
@@ -1188,10 +1252,12 @@ export class World {
         if (!res) return fail(`Recurso desconocido. Opciones: ${Object.keys(RESOURCES).join(", ")}.`);
         if (res.needs && !inv[res.needs]) return fail(`Necesitás un ${res.needs} para sacar ${args.resource}.`);
         if (args.resource === "ore" && !inv.pickaxe) return fail("Necesitás un pickaxe.");
-        const t = this.nearest(agent, (x, y) => this.tile(x, y) === res.tile && !this.structureAt(x, y));
-        if (!t) return fail(`No encontrás ${args.resource} a tu alcance.`);
+        const from = sourceTiles(res);
+        const well = (x, y) => args.resource === "water" && this.structureAt(x, y)?.type === "well";
+        const t = this.nearest(agent, (x, y) => (from.includes(this.tile(x, y)) && !this.structureAt(x, y)) || well(x, y));
+        if (!t) return fail(`No encontrás ${args.resource} a tu alcance${from.length > 1 ? ` (sale de: ${from.join(", ")})` : ""}.`);
         const ticks = inv[res.toolBonus] ? Math.ceil(res.ticks / 2) : res.ticks;
-        agent.task = { type: "gather", resource: args.resource, tx: t.x, ty: t.y, path: t.path, work: ticks, label: `juntar ${args.resource} en (${t.x},${t.y})` };
+        agent.task = { type: "gather", resource: args.resource, tx: t.x, ty: t.y, tt: this.tile(t.x, t.y), well: well(t.x, t.y) || undefined, path: t.path, work: ticks, label: `juntar ${args.resource} en (${t.x},${t.y})` };
         return ok(`Vas a juntar ${args.resource} en (${t.x},${t.y}).`);
       }
       case "dig": {
@@ -1204,7 +1270,7 @@ export class World {
         if (!p) return fail("No llegás hasta esa roca.");
         const resource = DIGGABLE[tile];
         const ticks = inv.pickaxe ? Math.ceil(RESOURCES[resource].ticks / 2) : RESOURCES[resource].ticks;
-        agent.task = { type: "gather", resource, tx: x, ty: y, path: p, work: ticks, label: `excavar (${x},${y})` };
+        agent.task = { type: "gather", resource, tx: x, ty: y, tt: tile, path: p, work: ticks, label: `excavar (${x},${y})` };
         return ok(`Vas a excavar (${x},${y}).`);
       }
       case "attack": {
@@ -1336,7 +1402,8 @@ export class World {
       case "search": {
         const ruin = this.nearStructure(agent, "ruin", 1);
         if (!ruin) return fail("Tenés que estar al lado de unas ruinas (R).");
-        if (ruin.looted) return fail(`${ruin.name} ya fueron revisadas por ${ruin.looted}.`);
+        if (ruin.looted && ruin.salvaged) return fail(`${ruin.name} ya fueron revisadas por ${ruin.looted} y desarmadas: no queda nada.`);
+        if (ruin.looted) { agent.task = { type: "search", key: ruin.key, salvage: true, work: 10, label: `desarmar ${ruin.name}` }; return ok(`${ruin.name} ya fueron revisadas: empezás a desarmarlas para sacar piedra y tablas.`); }
         agent.task = { type: "search", key: ruin.key, work: 8, label: `revisar ${ruin.name}` };
         return ok(`Empezás a revolver entre ${ruin.name}.`);
       }
@@ -1408,11 +1475,12 @@ export class World {
       case "craft": {
         const r = RECIPES[args.recipe];
         if (!r) return fail(`Receta desconocida. Opciones: ${Object.keys(RECIPES).join(", ")}.`);
-        const missing = lacks(inv, r.in);
+        const magma = this.magmaStation(agent, r);
+        const missing = lacks(inv, magma ? noCharcoal(r.in) : r.in);
         if (missing) return fail(`Te falta: ${missing}.`);
         if (r.station && !this.nearStructure(agent, r.station, 2)) return fail(`Necesitás estar a 2 casillas o menos de un ${r.station}.`);
-        agent.task = { type: "craft", recipe: args.recipe, work: r.ticks, label: `fabricar ${args.recipe}` };
-        return ok(`Empezás a fabricar ${args.recipe}.`);
+        agent.task = { type: "craft", recipe: args.recipe, work: r.ticks, magma: magma || undefined, label: `fabricar ${args.recipe}` };
+        return ok(`Empezás a fabricar ${args.recipe}.${magma && r.in.charcoal ? " El magma de al lado da el calor: no gastás carbón." : ""}`);
       }
       case "build": {
         const s = STRUCTURES[args.structure];
@@ -1421,9 +1489,13 @@ export class World {
         if (!this.inBounds(x, y)) return fail("Coordenadas fuera del mapa.");
         if (this.structureAt(x, y)) return fail("Ya hay algo construido ahí.");
         if (!TILES[this.tile(x, y)].passable || this.tile(x, y) === "bush") return fail("Solo se puede construir sobre pasto, arena, tierra o túnel.");
+        if (args.structure === "well" && !this.wetNear(x, y))
+          return fail(`Un pozo necesita agua, un charco, pantano, roca húmeda o nieve a ${WELL_RANGE} casillas o menos.`);
         if (args.structure === "stairs") {
-          if (levelOfY(y) >= DEPTHS) return fail("Más abajo no hay nada: este es el piso más hondo.");
-          if (this.structureAt(x, y + STRIDE)) return fail("Justo abajo ya hay algo construido.");
+          const by = stairTarget(y, false);
+          if (by == null) return fail("Más abajo no hay nada: este es el piso más hondo.");
+          if (this.structureAt(x, by)) return fail("Justo abajo ya hay algo construido.");
+          if (isHigh(levelOfY(y)) && !this.passable(x, by) && !DIGGABLE[this.tile(x, by)]) return fail("Justo abajo no hay dónde pisar.");
         }
         const missing = lacks(inv, s.cost);
         if (missing) return fail(`Te falta: ${missing}.`);
@@ -1456,7 +1528,8 @@ export class World {
         agent.hunger = Math.max(0, agent.hunger - FOOD[item]);
         this.moodFromMeal(agent, item);
         if (item === "meat" && Math.random() < CHANCE.rawMeat) this.infect(agent, "fiebre", "comer carne cruda");
-        if (item === "water" && Math.random() < CHANCE.water) this.infect(agent, "fiebre", "tomar agua de charco");
+        if (item === "water" && Math.random() < CHANCE.water) this.infect(agent, "fiebre", "tomar agua sin hervir");
+        if (item === "dirty_water" && Math.random() < DIRTY_WATER_FEVER) { this.infect(agent, "fiebre", "tomar agua de charco"); this.tstat("fiebre", "charco"); }
         if (item === "brew") { agent.energy = Math.min(100, agent.energy + 15); return ok(`Tomás un trago de brew: te reanima. Hambre ${Math.round(agent.hunger)}, energía ${Math.round(agent.energy)}.`); }
         return ok(`Comés ${item}. Hambre: ${Math.round(agent.hunger)}.`);
       }
@@ -1701,7 +1774,7 @@ export class World {
       const crop = CROPS[p.crop];
       const [x, y] = k.split(",").map(Number);
       const f = this.fortressAt(x, y);
-      const rate = (crop.underground ? 1 : season.grow) * (f?.type === "huerta" ? 1.5 : 1);
+      const rate = (crop.underground ? 1 : season.grow) * (f?.type === "huerta" ? 1.5 : 1) * fertility(this.tile(x, y)) * (levelOfY(y) === 0 ? regionEffect(this.regionOf(x, y))?.grow || 1 : 1);
       p.progress = Math.min(1, p.progress + rate * 6 / (crop.days * TICKS_PER_DAY));
       if (p.progress >= 1) { const o = this.findAgent(p.planter); if (o?.alive) this.notify(o, `Tu cultivo de ${p.crop} en (${x},${y}) está listo para cosechar.`); }
     }
@@ -1897,6 +1970,56 @@ export class World {
     for (let k = 0; k < 3; k++) { const q = k ? this.randomNear(p, 2, rnd) : p; if (q) { this.spawnCreature(sp, q.x, q.y); n++; } }
     return n;
   }
+  // Nombre de la región donde está y qué da su paisaje ("Bosque de Gulen: leña ×1.3").
+  regionLine(a) {
+    const r = this.regionOf(a.x, a.y), e = levelOfY(a.y) === 0 && regionEffect(r);
+    return r ? (e ? `${r.name}: ${e.says}` : r.name) : undefined;
+  }
+  // Qué del terreno de alrededor (lo que pisa y las 8 casillas vecinas) cambia lo que le conviene hacer.
+  groundNote(a) {
+    for (const [tile, note] of GROUND_NOTES) if (this.near(a.x, a.y, 1, tile)) return note;
+    return undefined;
+  }
+  // ¿Hay alguna casilla de estos tipos a r o menos?
+  near(x, y, r, ...tiles) {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (tiles.includes(this.tile(x + dx, y + dy))) return true;
+    return false;
+  }
+  // ¿La estación de esta receta está pegada al magma? Entonces no hace falta carbón.
+  magmaStation(a, r) {
+    if (!MAGMA_STATIONS.includes(r.station) || levelOfY(a.y) !== DEPTHS) return false;
+    const st = this.nearest(a, (x, y) => this.structureAt(x, y)?.type === r.station, false, 3);
+    return !!st && dist(st, a) <= 2 && this.near(st.x, st.y, MAGMA_RANGE, "magma");
+  }
+  // Lo que pasa al terminar de cavar: la roca húmeda deja entrar el agua y el magma quema al que cava pegado.
+  afterDig(a, x, y, was) {
+    if (was === "wet_rock") { this.setTile(x, y, "puddle"); this.tstat("inundación", "roca húmeda"); return " El agua se filtró por la roca húmeda: quedó un charco."; }
+    if (this.near(x, y, 1, "magma") && Math.random() < MAGMA_BURN) {
+      this.setTile(x, y, "magma");
+      (a.wounds ||= []).push({ zone: "brazos", kind: "golpe", severity: 1, bleeding: false, treated: false, infected: false, tick: this.tick, left: HEAL_TICKS * 2 });
+      this.tstat("quemadura", "magma");
+      return " El magma de al lado entró al túnel y te quemaste los brazos.";
+    }
+    return "";
+  }
+  // ¿Hay agua de algún tipo cerca para un pozo?
+  wetNear(x, y, r = WELL_RANGE) {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (WELL_SOURCES.includes(this.tile(x + dx, y + dy))) return true;
+    return false;
+  }
+  // ¿El corral de este animal está sobre pasto? (5 casillas o más de pasto a 2 de distancia)
+  grazes(c) {
+    if (!c.home) return false;
+    let n = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (PASTURE.includes(this.tile(c.home.x + dx, c.home.y + dy))) n++;
+    return n >= (regionEffect(this.regionOf(c.home.x, c.home.y))?.pasture || PASTURE_MIN);
+  }
+  // Mediciones del terreno, para ver cada semana si los enanos aprovechan las diferencias:
+  // dónde siembran, qué los enferma, dónde pescan, cuánto usan el pozo y el pasto.
+  tstat(kind, key) {
+    const t = (this.terrainStats ||= {});
+    (t[kind] ||= {})[key] = (t[kind][key] || 0) + 1;
+  }
   penNear(c) {
     const pen = this.nearest(c, (x, y) => this.structureAt(x, y)?.type === "pen", false, PEN_RANGE);
     return pen ? { x: pen.x, y: pen.y } : null;
@@ -1925,7 +2048,9 @@ export class World {
       const s = this.speciesOf(c), owner = this.agents[c.owner];
       if (!owner?.alive) { delete c.owner; delete c.home; delete c.stock; continue; } // se vuelve salvaje
       if (!s.product) continue;
-      c.stock = Math.min(3, (c.stock || 0) + 1);
+      const grazing = this.grazes(c);
+      c.stock = Math.min(3, (c.stock || 0) + (grazing ? 2 : 1));
+      if (grazing) this.tstat("pastoreo", "día");
       const chest = this.nearest(c, (x, y) => this.structureAt(x, y)?.type === "chest", false, 3);
       if (chest) {
         const k = this.key(chest.x, chest.y);
@@ -1962,11 +2087,12 @@ export class World {
   // Grados en una casilla: la estación y la noche afuera, estable bajo tierra; los fuegos calientan a 3 casillas
   // y un piso de tablones (floor) en la superficie abriga a medias (un cuarto techado).
   tempAt(x, y) {
-    const lvl = levelOfY(y);
-    let t = lvl ? UNDERGROUND_TEMP + 2 * lvl : SEASON_TEMP[this.season.id] - (this.isNight ? 4 : 0) - (this.coldSnapAt(x, y) ? COLD_SNAP_DROP : 0);
-    if (!lvl && this.structureAt(x, y)?.type === "floor") t += (15 - t) / 2;
+    const lvl = levelOfY(y), up = isHigh(lvl) ? lvl - DEPTHS : 0; // en la montaña, 4 grados menos por piso de altura
+    let t = lvl && !up ? UNDERGROUND_TEMP + 2 * lvl : SEASON_TEMP[this.season.id] - (this.isNight ? 4 : 0) - (this.coldSnapAt(x, y) ? COLD_SNAP_DROP : 0) - 4 * up;
+    if ((!lvl || up) && this.structureAt(x, y)?.type === "floor") t += (15 - t) / 2;
     let heat = 0;
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const s = this.structureAt(x + dx, y + dy); if (s && HEAT[s.type]) heat += HEAT[s.type]; }
+    if (levelOfY(y) === DEPTHS && this.near(x, y, MAGMA_RANGE, "magma")) heat += MAGMA_HEAT;
     return Math.round(t + Math.min(20, heat));
   }
   // Lo frío conserva: bajo 8 grados la comida se pudre a la mitad; sobre 25, un 30 % más.
@@ -2482,6 +2608,20 @@ export class World {
     if (c.cavern != null) { const cav = this.caverns[c.cavern]; if (!cav.revealed) return; }
     if (c.lair && dist({ x: c.x + dx, y: c.y + dy }, c.lair) > 6) return; // la bestia ronda su guarida
     this.moveCreature(c, [c.x + dx, c.y + dy]);
+    this.creatureStairs(c);
+  }
+  // Las criaturas también suben y bajan por las escaleras, pero solo entre los pisos donde viven
+  // (las de pradera y las de cumbre van y vienen por la montaña; las de las cuevas no salen al sol).
+  creatureStairs(c, chance = 0.2) {
+    if (c.owner || c.lair || c.cavern != null || Math.random() >= chance) return false;
+    const st = this.structureAt(c.x, c.y);
+    if (st?.type !== "stairs" && st?.type !== "stairs_up") return false;
+    const ty = stairTarget(c.y, st.type === "stairs_up");
+    if (ty == null || !CREATURE_FLOORS[this.speciesOf(c).habitat]?.includes(levelOfY(ty))) return false;
+    const spot = this.nearest({ x: c.x, y: ty }, (x, y) => this.passable(x, y, this.speciesOf(c)) && !this.occupied(x, y), false, 2);
+    if (!spot) return false;
+    c.x = spot.x; c.y = spot.y; c.target = null;
+    return true;
   }
   stepAway(c, from) {
     const x = c.x + Math.sign(c.x - from.x), y = c.y + Math.sign(c.y - from.y);
@@ -2577,7 +2717,7 @@ export class World {
     if (!t) return;
     // primero caminar (con una pierna herida, un paso cada dos ticks)
     if (t.path && t.path.length) {
-      if (limps(a) && this.tick % 2) return;
+      if ((limps(a) || this.tile(a.x, a.y) === "marsh") && this.tick % 2) return; // con una pierna herida o en el barro, un paso cada dos ticks
       const [nx, ny] = t.path[0];
       if (!this.passable(nx, ny)) { a.task = null; a.lastResult = "El camino quedó bloqueado; te detuviste."; return; }
       if (this.occupied(nx, ny) && t.path.length > 1) {
@@ -2595,24 +2735,31 @@ export class World {
       if (t.type === "move") { a.task = null; a.lastResult = `Llegaste a (${a.x},${a.y}).`; }
       return;
     }
+    if (t.type === "move") { a.task = null; a.lastResult = `Llegaste a (${a.x},${a.y}).`; return; } // una caminata sin pasos (de un guardado viejo) termina
     const inv = a.inventory;
     switch (t.type) {
       case "gather": {
         const res = RESOURCES[t.resource];
-        if (this.tile(t.tx, t.ty) !== res.tile) { a.task = null; a.lastResult = `El ${t.resource} de (${t.tx},${t.ty}) ya no está.`; return; }
+        const was = t.tt || res.tile; // de qué casilla se saca (puede ser otra que la principal)
+        if (t.well ? this.structureAt(t.tx, t.ty)?.type !== "well" : this.tile(t.tx, t.ty) !== was) { a.task = null; a.lastResult = `El ${t.resource} de (${t.tx},${t.ty}) ya no está.`; return; }
         if ((t.work -= this.workRate(a, t)) > 0) return;
-        const n = t.resource === "berries" ? 3 : 1;
+        const n = t.resource === "berries" ? 3 : t.resource === "fish" ? 2 : 1;
         put(inv, { [t.resource]: n });
         wearTool(this, a, res.needs || (inv[res.toolBonus] ? res.toolBonus : null)); // las herramientas se gastan
         this.gainXp(a, skillOfTask(t, RECIPES), res.ticks / 2);
         for (const [seed, p] of WILD_SEEDS[t.resource] || []) if (Math.random() < p) { put(inv, { [seed]: 1 }); this.notify(a, `Encontraste ${seed}: se puede sembrar.`); }
         a.stats.gathered += n;
         // consumir la fuente
-        if (t.resource === "berries") { const h = this.inOwnTerritory(a)?.type === "huerta"; this.setTile(t.tx, t.ty, "bush_empty"); this.regrow.push({ x: t.tx, y: t.ty, tile: "bush", at: this.tick + (h ? 25 : 60) }); }
-        else if (t.resource === "wood") { this.setTile(t.tx, t.ty, "grass"); this.regrow.push({ x: t.tx, y: t.ty, tile: "tree", at: this.tick + 400 }); }
-        else if (res.dig) { this.digOut(t.tx, t.ty, a); a.stats.dug++; }
+        let flood = "";
+        const extra = t.well || (was !== res.tile && res.extra && was in res.extra), alt = !t.well && extra && res.extra[was];
+        if (t.resource === "fish") this.tstat("pesca", this.regionOf(t.tx, t.ty)?.kind || "otra");
+        if (t.well) this.tstat("pozo", "agua");
+        if (extra) { if (alt) { this.setTile(t.tx, t.ty, alt.to); this.regrow.push({ x: t.tx, y: t.ty, tile: was, at: this.tick + alt.after }); } }
+        else if (t.resource === "berries") { const h = this.inOwnTerritory(a)?.type === "huerta" || regionEffect(this.regionOf(t.tx, t.ty))?.berries; this.setTile(t.tx, t.ty, "bush_empty"); this.regrow.push({ x: t.tx, y: t.ty, tile: "bush", at: this.tick + (h ? 25 : 60) }); }
+        else if (t.resource === "wood") { this.setTile(t.tx, t.ty, isHigh(levelOfY(t.ty)) ? "alpine_grass" : "grass"); this.regrow.push({ x: t.tx, y: t.ty, tile: "tree", at: this.tick + 400 }); }
+        else if (res.dig) { this.digOut(t.tx, t.ty, a); a.stats.dug++; flood = this.afterDig(a, t.tx, t.ty, was); }
         else if (res.regrow) { this.setTile(t.tx, t.ty, res.regrow.to); this.regrow.push({ x: t.tx, y: t.ty, tile: res.regrow.back, at: this.tick + res.regrow.after }); }
-        a.task = null; a.lastResult = `Juntaste ${n} ${t.resource}${res.dig ? ` y dejaste un túnel en (${t.tx},${t.ty})` : ""}.`;
+        a.task = null; a.lastResult = `Juntaste ${n} ${t.resource}${res.dig && !extra ? ` y dejaste un túnel en (${t.tx},${t.ty})` : ""}.${flood}`;
         return;
       }
       case "harvest": {
@@ -2630,10 +2777,11 @@ export class World {
       }
       case "craft": {
         if ((t.work -= this.workRate(a, t)) > 0) return;
-        const r = RECIPES[t.recipe];
-        const missing = lacks(inv, r.in);
+        const r = RECIPES[t.recipe], need = t.magma ? noCharcoal(r.in) : r.in;
+        const missing = lacks(inv, need);
         if (missing) { a.task = null; a.lastResult = `No pudiste terminar: te falta ${missing}.`; return; }
-        take(inv, r.in); put(inv, r.out); a.stats.crafted++;
+        take(inv, need); put(inv, r.out); a.stats.crafted++;
+        if (t.magma && r.in.charcoal) this.tstat("magma", "sin carbón");
         const made = Object.keys(r.out)[0];
         let quality = 0;
         if (HAS_QUALITY.has(made)) {
@@ -2665,12 +2813,12 @@ export class World {
         (a.made ||= {})["build:" + t.structure] = (a.made["build:" + t.structure] || 0) + 1;
         this.gainXp(a, "construccion", s.ticks);
         if (t.structure === "stairs") {
-          const by = t.ty + STRIDE;
-          if (this.tile(t.tx, by) !== "tunnel" && this.tile(t.tx, by) !== "cave") this.digOut(t.tx, by, a);
+          const by = stairTarget(t.ty, false);
+          if (!this.passable(t.tx, by)) this.digOut(t.tx, by, a);
           this.structures[this.key(t.tx, by)] = { type: "stairs_up", by: a.name, tick: this.tick, hp: 9999 };
           const lvl = levelOfY(by);
-          this.chronicle(a, `Abrió una escalera hacia ${DEPTH_NAMES[lvl]} (piso -${lvl}).`);
-          this.emit("stairs", `${a.name} abrió una escalera hacia ${DEPTH_NAMES[lvl]} (piso -${lvl}) en (${t.tx},${t.ty}).`, { agent: a.id });
+          this.chronicle(a, `Abrió una escalera hacia ${floorName(lvl)}.`);
+          this.emit("stairs", `${a.name} abrió una escalera hacia ${floorName(lvl)} en (${t.tx},${t.ty}).`, { agent: a.id });
         }
         a.stats.built++;
         if (["statue", "trophy_hall", "forge", "workshop", "banner"].includes(t.structure) || !a.firsts["build:" + t.structure]) {
@@ -2699,6 +2847,11 @@ export class World {
       case "search": {
         if ((t.work -= this.workRate(a, t)) > 0) return;
         const ruin = this.structures[t.key];
+        if (t.salvage) {
+          if (!ruin || ruin.salvaged) { a.task = null; a.lastResult = "Alguien se te adelantó."; return; }
+          ruin.salvaged = a.name; put(inv, RUIN_SALVAGE); this.tstat("ruinas", "desarmadas");
+          a.task = null; a.lastResult = `Desarmaste ${ruin.name}: sacaste ${fmtInv(RUIN_SALVAGE)}.`; return;
+        }
         if (!ruin || ruin.looted) { a.task = null; a.lastResult = "Alguien se te adelantó."; return; }
         ruin.looted = a.name;
         put(inv, { [ruin.relic.item]: 1 }); a.stats.relics++; a.renown += 4;
@@ -2707,7 +2860,14 @@ export class World {
         this.emit("relic", `${a.name} encontró ${ruin.relic.title} entre ${ruin.name}.`, { agent: a.id });
         const lore = ruinLore(ruin.name, this.prehistory);
         if (this.prehistory && !this.prehistory.events.some(e => e.text === lore.text)) { this.prehistory.events.push(lore); this.prehistory.events.sort((p, q) => p.year - q.year); }
-        a.task = null; a.lastResult = `Encontraste ${ruin.relic.title}: ${ruin.relic.desc} ${lore.text}`;
+        const kind = relicKind(ruin.relic.item), use = RELIC_EFFECTS[kind]?.says;
+        let hint = "";
+        if (kind === "mapa") { // el mapa marca una caverna oculta del piso -1
+          const cav = this.hiddenCavern(a, 1);
+          if (cav) { const [cx, cy] = cav.cells[0]; hint = ` El mapa marca una caverna oculta en (${cx},${cy}), en ${floorName(levelOfY(cy))}.`; }
+        }
+        this.tstat("reliquias", kind || "otra");
+        a.task = null; a.lastResult = `Encontraste ${ruin.relic.title}: ${ruin.relic.desc}${use ? ` Sirve: ${use}.` : ""}${hint} ${lore.text} Las ruinas revisadas se pueden desarmar (search otra vez) para sacar piedra y tablas.`;
         return;
       }
       case "tame": {
@@ -2789,7 +2949,11 @@ export class World {
       }
       case "sleep": {
         a.energy = Math.min(100, a.energy + (t.bed ? (this.inOwnTerritory(a) ? HOME_BED_ENERGY : 2.5) : 1.2));
-        if (a.energy >= 100) { a.task = null; a.lastResult = "Te despertaste descansado."; this.moodFromSleep(a, t.bed); }
+        if (a.energy >= 100) {
+          a.task = null; a.lastResult = "Te despertaste descansado."; this.moodFromSleep(a, t.bed);
+          const fever = !t.bed && levelOfY(a.y) === 0 && regionEffect(this.regionOf(a.x, a.y))?.fever;
+          if (fever && Math.random() < fever) { this.infect(a, "fiebre", "dormir en el pantano sin cama"); this.tstat("fiebre", "pantano"); a.lastResult += " Pero el aire del pantano te dio fiebre."; }
+        }
         return;
       }
     }
@@ -2797,7 +2961,7 @@ export class World {
 
   // ---------- vistas ----------
   // Lo que un habitante percibe. Pensado para leerse como texto o JSON.
-  observe(agent, radius = Math.max(3, 7 + (VOCATIONS[agent.vocation]?.sight || 0) - sightPenalty(agent))) {
+  observe(agent, radius = Math.max(3, 7 + (VOCATIONS[agent.vocation]?.sight || 0) - sightPenalty(agent) + (isHigh(levelOfY(agent.y)) ? HIGH_SIGHT : 0) + relicBonus(agent.inventory, "sight") + (this.nearStructure(agent, "window", 1) ? WINDOW_SIGHT : 0))) {
     const rows = [];
     for (let y = agent.y - radius; y <= agent.y + radius; y++) {
       let row = "";
@@ -2854,12 +3018,12 @@ export class World {
     return {
       time: { tick: this.tick, clock: this.clock(), night: this.isNight, season: (({ id, day, days_left, next }) => ({ name: id, day, days_left, next }))(this.season) },
       you: {
-        name: agent.name, x: agent.x, y: agent.y, level: levelOfY(agent.y) ? `piso -${levelOfY(agent.y)} (${DEPTH_NAMES[levelOfY(agent.y)]})` : "superficie", alive: agent.alive,
+        name: agent.name, x: agent.x, y: agent.y, level: floorName(levelOfY(agent.y)), alive: agent.alive,
         hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health), mood: this.moodView(agent), temperature: `${tempWord(agent.temp ?? this.tempAt(agent.x, agent.y))} (${agent.temp ?? this.tempAt(agent.x, agent.y)}°)`, ...(agent.sick && { sick: sickView(agent) }), ...(agent.crisis?.until > this.tick && { crisis: agent.crisis.desc }),
         inventory: agent.inventory, doing: doingOf(agent), notes: agent.notes,
         plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),
-        wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionOf(agent.x, agent.y)?.name,
+        wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionLine(agent), ground: this.groundNote(agent),
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
         fortress: f ? f.name : null, home: this.homeView(agent), role, crew_bonus: this.hasCrew(agent),
         ...(() => { const e = this.enclosure(agent); return e ? { enclosed: `Quedaste encerrado: caminando no salís. Podés derribar con demolish uno de estos muros: ${e.slice(0, 4).map(w => `${w.type} (${w.x},${w.y})`).join(", ")}.` } : {}; })(),
@@ -2916,7 +3080,7 @@ export class World {
 
   snapshot() {
     return {
-      tick: this.tick, clock: this.clock(), night: this.isNight, w: W, h: H, stride: STRIDE, depths: DEPTHS, chunk: CHUNK,
+      tick: this.tick, clock: this.clock(), night: this.isNight, w: W, h: H, stride: STRIDE, depths: DEPTHS, highs: HIGHS, chunk: CHUNK, terrain_stats: this.terrainStats || {},
       // solo las zonas que ya existen (lo explorado); el resto el observador lo ve como niebla
       chunks: this.grid.changedSince(0, CH_OF),
       structures: Object.entries(this.structures).map(([k, s]) => { const [x, y] = k.split(",").map(Number); return { x, y, type: s.type, by: s.by, name: s.name, searched: !!s.looted, ch: STRUCTURES[s.type].ch }; }),
@@ -2948,17 +3112,22 @@ export class World {
 
 const CH_OF = t => TILES[t].ch;
 
+// Leyenda del mapa: qué es cada letra y para qué sirve, corto porque va en la parte fija de cada enano.
 export const LEGEND = {
-  "@": "vos", d: "otro habitante", m: "criatura", o: "túnel o caverna (piso)", ".": "pasto", ":": "arena (sand y clay)", _: "tierra", T: "árbol (wood)", "^": "roca (stone)",
-  "*": "mineral de hierro (ore, requiere pickaxe)", "%": "mineral de cobre (copper_ore, requiere pickaxe)", "&": "mineral de estaño (tin_ore, requiere pickaxe)",
-  y: "lino (fiber)", "~": "agua (water)", b: "arbusto con bayas (berries)", ",": "arbusto sin bayas",
-  c: "veta de carbón de piedra (coal, requiere pickaxe)", s: "veta de plata (silver_ore, requiere pickaxe)", g: "veta de gemas (rough_gem, requiere pickaxe)",
-  h: "hongos silvestres (mushroom)", a: "salina (salt)",
+  "@": "vos", d: "habitante", m: "criatura", o: "túnel o caverna", ".": "pasto", _: "tierra",
+  ":": "arena: sand, clay", ";": "tierra negra: huerta ×1.4", "'": "pedregal: stone",
+  T: "árbol: wood", j: "árbol de hongos: wood", "^": "roca: stone", r: "roca húmeda",
+  "*": "hierro: ore", "%": "cobre: copper_ore", "&": "estaño: tin_ore", c: "carbón: coal", s: "plata: silver_ore", g: "gemas: rough_gem",
+  y: "lino: fiber", "~": "agua: water, fish", b: "bayas: berries", ",": "arbusto sin bayas", h: "hongos: mushroom", a: "salina: salt",
+  w: "pantano: peat, dirty_water", q: "charco: dirty_water", "!": "magma",
+  "-": "cielo", u: "pasto de altura", e: "hierbas: herb", n: "nieve: water",
+  vetas: "* % & c s g se cavan con pickaxe",
   ...Object.fromEntries(Object.entries(STRUCTURES).map(([k, s]) => [s.ch, k])),
-  " ": "roca maciza entre pisos (no se excava)", ">": "escalera que baja (use_stairs)", "<": "escalera que sube (use_stairs)",
+  " ": "roca maciza", ">": "baja (use_stairs)", "<": "sube (use_stairs)",
 };
 
 // ---------- utilidades ----------
+const noCharcoal = need => Object.fromEntries(Object.entries(need).filter(([k]) => k !== "charcoal"));
 const PN_A = ["Al", "Bru", "Cor", "Dén", "Esk", "Far", "Gul", "Hor", "Isk", "Jar", "Kel", "Lum", "Mor", "Nal", "Orn", "Pex", "Rud", "Sal", "Tor", "Ulm", "Vel", "Yar", "Zur"];
 const PN_B = ["ada", "ebra", "ino", "uga", "esta", "orra", "anda", "ella", "imo", "aris", "ombe", "ueca", "al", "en", "or"];
 function placeName(rnd) { const a = pickOf(rnd, PN_A), b = pickOf(rnd, PN_B); return /[aeiouáéíóú]$/.test(a) && /^[aeiou]/.test(b) ? a + b.slice(1) : a + b; }
