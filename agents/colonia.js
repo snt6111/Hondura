@@ -14,6 +14,9 @@
 //                          y duerme solo con energía <= SLEEP_AT (default 15) si no hay peligro cerca
 //   NIGHT_SLEEP_AT         de noche, un enano sin nada que hacer se acuesta con energía <= esto (default 60). Ver agents/piloto.js
 //   REFLECT_EVERY          cada cuántas entradas nuevas del diario el enano reflexiona y actualiza sus lecciones (default 30, 0 = nunca)
+//   SEGUIDORES             seguidores de cada rey (default 3). Trabajan por reglas, sin llamar al modelo. Ver agents/reino.js
+//   REPONER_HORAS          un seguidor muerto se repone después de estas horas, si el rey vive (default 12)
+//   REINO_PAUSA_HORAS      después de que cae una estirpe (el rey muere sin heredero), cuánto tarda en nacer otra (default 24)
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,7 +24,8 @@ import { Memoria, Saber } from "./memoria.js";
 import { Vinculos } from "./social.js";
 import { structuresBrief, recipesBrief, itemsBrief } from "./catalogo.js";
 import { pilot, newPilotState, fleeFailed, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
-import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, setMeta, metaView, WORKS, META_MAX } from "./capataz.js";
+import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, setMeta, metaView, WORKS, META_MAX, CAPATAZ_DEFAULTS } from "./capataz.js";
+import * as R from "./reino.js"; // reinos: cada enano de Claude es un rey con su pueblo
 import { fichasFor, fichasText } from "./fichas.js"; // consejos cortos según la situación
 
 const BASE = process.env.HONDURA_URL || "http://localhost:8080";
@@ -35,6 +39,10 @@ const EAT_AT = Number(process.env.EAT_AT || 60);
 const SLEEP_AT = Number(process.env.SLEEP_AT || 15);
 const PILOT = { ...PILOT_DEFAULTS, eatAt: EAT_AT, sleepAt: SLEEP_AT, nightSleepAt: Number(process.env.NIGHT_SLEEP_AT || PILOT_DEFAULTS.nightSleepAt) };
 const RESERVE = 0.15; // parte del tope diario que queda para urgencias
+const SEGUIDORES = Number(process.env.SEGUIDORES ?? R.SEGUIDORES);
+const REPONER_MS = Number(process.env.REPONER_HORAS ?? R.REPONER_HORAS) * 3600_000;
+const PAUSA_MS = Number(process.env.REINO_PAUSA_HORAS ?? R.PAUSA_HORAS) * 3600_000;
+const KING_PILOT = { ...PILOT, fleeHealth: Math.max(PILOT.fleeHealth, 60) }; // el rey huye antes: si muere sin heredero, cae su estirpe
 const CHAT_PER_HOUR = Number(process.env.CHAT_PER_HOUR ?? 4); // respuestas rápidas por hora y por enano cuando alguien lo nombra
 // La red de seguridad del servidor (fallbacks) existe para Opus y Sonnet, no para Haiku.
 const FALLBACK = /opus|sonnet|fable/.test(MODEL) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {};
@@ -69,7 +77,7 @@ function usageSummary(u) {
 // Lo que el piloto automático y el capataz hicieron sin llamar al modelo, por tipo (comer, dormir, huir, juntar comida, capataz).
 function countPilot(why) {
   rollDay();
-  const kind = why === "capataz" ? "capataz" : /^huir/.test(why) ? "huir" : /comida/.test(why) ? "juntar comida" : why === "hambre" ? "comer" : "dormir";
+  const kind = why === "capataz" ? "capataz" : why === "seguidor" ? "seguidores" : /^huir/.test(why) ? "huir" : /comida/.test(why) ? "juntar comida" : why === "hambre" ? "comer" : "dormir";
   usage.pilot ||= {};
   usage.pilot[kind] = (usage.pilot[kind] || 0) + 1;
   try { fs.writeFileSync(USAGE_FILE, JSON.stringify(usage)); } catch {}
@@ -207,6 +215,7 @@ tools.push({
     },
   },
 });
+tools.push(...R.TOOLS); // ordenes, heredero, costumbre: las herramientas del rey (ver agents/reino.js)
 const K = prepare(rules);
 
 // Lo que es igual para todos los enanos va primero, con su propio punto de caché: así comparten una sola caché
@@ -216,6 +225,7 @@ En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si quer�
 Tenés un capataz que te hace trabajar mientras no estás decidiendo: cada vez que terminás algo, arma solo los pasos de tu encargo (juntar, fabricar, ir y construir), junta comida de reserva, lleva lo que te sobra al cofre de tu fortaleza y, si no queda nada, trabaja de tu oficio. Vos mandás: con la herramienta prioridades ordenás en qué trabaja, y con tus acciones hacés lo que él no sabe (fundar, pelear, curar, hablar, comerciar, elegir adónde ir). Además de tus encargos, proponete metas propias con la herramienta meta (qué querés construir, fabricar o juntar, y para qué): el capataz las trabaja solo. Si lo que está haciendo ya va bien, respondé solo con prioridades o meta (o note) y no lo cortes. Para algo tuyo, preferí órdenes largas (plan, hasta 10 pasos, o gather con amount): cuando terminan, vuelve el capataz. Tu libreta sirve para planes, lugares y acuerdos.
 Comer y dormir son reflejos: tu cuerpo come solo cuando el hambre llega a ${EAT_AT} (si tenés comida) y duerme solo cuando la energía baja a ${SLEEP_AT}. No gastes turnos en eso: asegurate de tener comida de reserva y ocupate de tu oficio y tus metas.
 Tu encargo (you.goal) es tu próximo paso para mejorar en tu oficio: cumplirlo te da méritos, fama y estima entre los tuyos, y destraba el siguiente. Trabajar en tu oficio también da méritos, que podés canjear con train (una vez por día) para subir una habilidad. Tu rango (you.rank) muestra cuánto te valoran los demás.
+Sos el rey de un pueblo chico (al final dice cómo está): tus seguidores no piensan, trabajan solos con su propio capataz y cumplen tus órdenes. Con la herramienta ordenes le das a cada uno un papel (guardia, recolector, minero, artesano), el orden de sus prioridades y una meta; les llega en el acto. Tu estirpe es lo primero: nombrá un heredero con la herramienta heredero y mantenelo a salvo. Si morís con tu heredero vivo, él se corona con tus lecciones y las costumbres del pueblo; si morís sin heredero, tu estirpe termina y tu pueblo se dispersa. Por eso no te expongas solo: tus guardias te siguen y pelean por vos. Una lección tuya confirmada muchas veces se puede volver costumbre del pueblo (herramienta costumbre): una regla que todos cumplen solos. Hacé crecer tu reino para que no lo destruyan otros más fuertes: una fortaleza propia con muros y puerta, comida en los cofres y armas para tus guardias. Cada rey encabeza su propia fortaleza: si sos miembro de la de otro, conviene fundar la tuya cerca, así tu pueblo vive con vos.
 La fortaleza es la casa de tu gente (you.home): adentro dormís mejor, los que trabajan juntos rinden el doble, tus cofres están a salvo, tu heredero nace ahí y solo a una fortaleza le llegan caravanas y pueblos vecinos. Si no tenés, fundala o unite; si tenés, completá lo que le falta y hacela crecer.
 Hablar (say) es para pedir algo, ofrecer algo, cerrar un acuerdo o avisar un peligro, nombrando a quién le hablás. No anuncies tu hambre, tu energía ni lo que tenés: nadie lo necesita. Si prometés algo (por ejemplo dar comida), hacelo con give. Si le hablás a alguien que está ocupado, te contesta cuando termine lo que está haciendo: no repitas el pedido.
 Leyenda del mapa: ${JSON.stringify(rules.legend || {})}
@@ -231,44 +241,147 @@ ${guide}`;
 
 const slug = s => s.toLowerCase().replace(/\W+/g, "_");
 
-// Entra al mundo (o reconecta). Si hay bebés esperando, prefiere nacer como hijo/a de alguien.
+// Entra al mundo (o reconecta). Reyes y seguidores entran con la clave de la colonia (COLONY_KEY): tienen su propio cupo por hora.
 async function connect(d) {
   const save = path.join(STATE, `${slug(d.name)}.json`);
   if (fs.existsSync(save)) return JSON.parse(fs.readFileSync(save, "utf8")).token;
   while (true) {
-    const births = await api("/api/births");
-    const birth = Array.isArray(births) && births.length && d.heir ? true : undefined;
-    // El heredero entra con el token de su antecesor muerto: así no gasta el cupo de habitantes nuevos por IP.
-    const j = await api("/api/join", { name: d.name, about: d.about, vocation: birth ? undefined : d.vocation, birth }, d.predecessorToken);
+    const j = await api("/api/join", { name: d.name, about: d.about, vocation: d.vocation });
     if (j.token) {
       fs.writeFileSync(save, JSON.stringify({ token: j.token, base: BASE }));
-      console.log(`${d.name} ${j.born ? "nació" : "entró al mundo"} (${j.vocation}).`);
+      console.log(`${d.name} entró al mundo (${j.vocation}).`);
       return j.token;
     }
-    if (/Ya existe/.test(j.error || "")) return null; // el nombre está tomado: que el linaje elija otro
+    if (/Ya existe/.test(j.error || "")) return null; // el nombre está tomado: que el reino elija otro
     console.log(`${d.name} no pudo entrar: ${j.error}. Reintento en 5 minutos.`);
     await sleep(5 * 60_000);
   }
 }
 
-// Un linaje: cuando un enano muere, entra su heredero/a (Brasa II, Brasa III…) con las lecciones del anterior.
-// Nunca termina: la colonia sigue viva aunque mueran todos.
-const ROMAN = ["", "", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
-async function lineage(base) {
-  const file = path.join(STATE, `${slug(base.name)}.linaje.json`);
-  let lin = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { gen: 1, name: base.name, legacy: null };
+// ---------- reinos ----------
+// Cada enano de agents/colonia.json es el primer rey de una estirpe. Su pueblo (los seguidores) corre en este mismo programa,
+// sin llamar al modelo: el piloto los cuida (huir, comer, dormir), las reglas de su papel y las costumbres del pueblo van después,
+// y el capataz les da trabajo con las prioridades que les puso el rey. Ver agents/reino.js.
+// Cuando el rey muere: si su heredero vive, se corona (mismo cuerpo, con las lecciones del rey); si no, la estirpe termina,
+// el pueblo se dispersa y después de REINO_PAUSA_HORAS nace otra estirpe (Brasa II, Brasa III…).
+const nombresTomados = new Set(); // nombres de todos los pueblos, para no repetir entre reinos
+
+async function reino(base) {
+  const file = path.join(STATE, `${slug(base.name)}.reino.json`);
+  const linFile = path.join(STATE, `${slug(base.name)}.linaje.json`); // linajes guardados por versiones anteriores
+  const r = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8"))
+    : R.nuevoReino(base, fs.existsSync(linFile) ? JSON.parse(fs.readFileSync(linFile, "utf8")) : null);
+  const P = { r, base, estado: {}, rey: null, heredero: null, diario: [], urgente: false, corriendo: new Set(), cargoAt: 0 };
+  P.save = () => { const tmp = file + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(r)); fs.renameSync(tmp, file); };
+  P.save();
+  for (const s of r.seguidores) nombresTomados.add(s.name.toLowerCase());
+  mantenerPueblo(P);
   while (true) {
-    if (lin.gen > 1 && !lin.prev) lin.prev = lin.gen === 2 ? base.name : `${base.name} ${ROMAN[lin.gen - 1] || lin.gen - 1}`; // linajes guardados por versiones anteriores
-    const prevSave = lin.prev && path.join(STATE, `${slug(lin.prev)}.json`);
-    const predecessorToken = prevSave && fs.existsSync(prevSave) ? JSON.parse(fs.readFileSync(prevSave, "utf8")).token : undefined;
-    const d = { ...base, name: lin.name, heir: lin.gen > 1, predecessorToken };
-    const lessons = await live(d, lin.legacy);
-    if (lessons === RECONNECT) { await sleep(10_000); continue; } // mismo enano, mundo nuevo: no es un heredero
-    if (lessons === null) { lin.gen++; }                       // nombre tomado por otro agente: probar el siguiente
-    else { lin.legacy = { from: lin.name, lessons }; lin.prev = lin.name; lin.gen++; await sleep(10_000); }
-    lin.name = `${base.name} ${ROMAN[lin.gen] || lin.gen}`;
-    fs.writeFileSync(file, JSON.stringify(lin));
+    if (!r.rey) {
+      if (!R.nuevaEstirpe(r, base, Date.now(), PAUSA_MS)) { await sleep(10 * 60_000); continue; }
+      console.log(`[reino] Nace una estirpe nueva del linaje de ${base.name}: ${r.rey.name} es su primer rey.`);
+      P.save();
+    }
+    const d = { name: r.rey.name, about: r.rey.about, vocation: r.rey.vocation };
+    const res = await live(d, r.legado, P);
+    if (res === RECONNECT) { await sleep(10_000); continue; } // mismo rey, mundo nuevo
+    if (res === null) { // el nombre está tomado por otro habitante: el rey nuevo usa el siguiente número
+      r.gen++; r.rey.name = `${base.name} ${R.roman(r.gen)}`; P.save(); continue;
+    }
+    const muerto = r.rey.name;
+    r.legado = { from: muerto, lessons: res.lessons, votes: res.votes };
+    const her = r.heredero && R.seguidor(r, r.heredero);
+    const out = R.sucesion(r, muerto, !!her && P.estado[her.name]?.health > 0);
+    if (out.corona) console.log(`[reino] Murió el rey ${muerto}. Su heredero ${out.corona} se corona con sus lecciones y las costumbres del pueblo.`);
+    else console.log(`[reino] Murió el rey ${muerto} sin heredero vivo: termina la estirpe y su pueblo se dispersa. En ${PAUSA_MS / 3600_000} horas nace otra.`);
+    P.save();
+    await sleep(10_000);
   }
+}
+
+// Cada minuto: que estén corriendo los seguidores vivos y, si falta alguno (al arrancar o por muertes viejas), sumar uno.
+async function mantenerPueblo(P) {
+  while (true) {
+    const r = P.r, now = Date.now();
+    r.muertes = (r.muertes || []).filter(t => now - t < REPONER_MS);
+    for (const s of r.seguidores) if (s.alive !== false && !s.disperso && !P.corriendo.has(s)) seguidorLoop(P, s);
+    if (r.rey && R.faltaSeguidor(r, now, SEGUIDORES, REPONER_MS)) {
+      const s = R.seguidorNuevo(r, nombresTomados);
+      nombresTomados.add(s.name.toLowerCase());
+      r.seguidores.push(s);
+      P.save();
+      console.log(`[reino] ${s.name} (${s.rasgo}) se suma al pueblo de ${r.rey.name} como ${s.papel}.`);
+      P.diario.push(`${s.name} (${s.rasgo}) se sumó a mi pueblo como ${s.papel}.`);
+      seguidorLoop(P, s);
+      await sleep(5000);
+      continue;
+    }
+    await sleep(60_000);
+  }
+}
+
+// Un seguidor: mira cada 3 ticks y actúa por reglas. Nunca llama al modelo.
+async function seguidorLoop(P, s) {
+  P.corriendo.add(s);
+  try {
+    const save = path.join(STATE, `${slug(s.name)}.json`);
+    let token = await connect({ name: s.name, about: s.about, vocation: s.vocation });
+    if (!token) { // el nombre lo tiene otro habitante: este seguidor no llega y se elige otro
+      P.r.seguidores = P.r.seguidores.filter(x => x !== s); P.save();
+      return;
+    }
+    const act = (action, args) => api("/api/act", { action, args }, token);
+    const tag = () => `${P.r.rey?.name || P.base.name} · ${s.name} (${s.papel})`;
+    while (P.r.seguidores.includes(s)) {
+      await sleep(rules.tick_ms * 3);
+      if (s.disperso) { await act("leave_fortress", {}); delete P.estado[s.name]; return; } // cayó la estirpe: cada uno por su lado
+      const o = await api("/api/look", null, token);
+      if (!o.you) {
+        if (/Token inválido/.test(o.error || "")) { fs.rmSync(save, { force: true }); token = await connect({ name: s.name, about: s.about, vocation: s.vocation }); if (!token) return; }
+        else await sleep(30_000);
+        continue;
+      }
+      if (!o.you.alive) {
+        s.alive = false; P.r.muertes.push(Date.now()); delete P.estado[s.name];
+        const her = s.name === P.r.heredero;
+        if (her) { P.r.heredero = null; P.urgente = true; }
+        P.diario.push(her ? `Murió ${s.name}, mi heredero. Si muero ahora, mi estirpe termina: tengo que nombrar otro.` : `Murió ${s.name}, mi ${s.papel}.`);
+        console.log(`[reino] Murió ${s.name}, ${her ? "heredero" : s.papel} de ${P.r.rey?.name || P.base.name}.`);
+        P.save();
+        return;
+      }
+      const cfg = R.cfgSeguidor(P.r, s, PILOT, CAPATAZ_DEFAULTS);
+      const casa = R.casaDe(P.rey);
+      P.estado[s.name] = { health: o.you.health, doing: o.you.doing, trabado: P.estado[s.name]?.trabado, lejos: !!casa && Math.max(Math.abs(o.you.x - casa.x), Math.abs(o.you.y - casa.y)) > 10 };
+      if (s.name === P.r.heredero) P.heredero = { x: o.you.x, y: o.you.y };
+      const ctx = { food: rules.food, weapons: rules.combat?.weapons, heredero: P.heredero };
+      let rule = R.reglaSeguidor(o, s, P.r, P.rey, cfg, ctx), step = null, key = null;
+      const peleando = s.papel === "guardia" && o.you.health >= 40 && /pelear/.test(o.you.doing || "");
+      if (rule?.act === "attack") step = rule;
+      else if (!peleando) {
+        const p = pilot(o, s.ps, { ...ctx, canThink: false, canUrge: false, thinkDue: false }, cfg.pilot);
+        if (p?.act) step = p;
+        else if (p?.work) {
+          if (rule) step = rule;
+          else {
+            let j = nextJob(K, o, s.cs, Date.now(), cfg.capataz);
+            if (R.alejaDeCasa(j, cfg)) { jobRefused(s.cs, j.key); j = nextJob(K, o, s.cs, Date.now(), cfg.capataz); if (R.alejaDeCasa(j, cfg)) { jobRefused(s.cs, j.key); j = null; } }
+            if (j) { step = j; key = j.key; }
+          }
+        }
+      }
+      if (!step) continue;
+      const res = await act(step.act, step.args);
+      countPilot("seguidor");
+      if (step.act === "move_to" && /^huir/.test(step.why)) { if (res.ok) s.ps.fleeFails = 0; else fleeFailed(s.ps, step.args); }
+      if (res.ok) s.ps.source = key ? "capataz" : "piloto";
+      else { if (key) jobRefused(s.cs, key); P.estado[s.name].trabado = String(res.message || res.error || "").slice(0, 80); }
+      if (res.ok && P.estado[s.name].trabado && key) P.estado[s.name].trabado = null;
+      if (step.act !== "plan" || !res.ok) console.log(`[reino] ${tag()} ${step.why}: ${step.act} → ${res.message || res.error}`);
+      for (const n of (s.cs.news || []).splice(0)) P.diario.push(`${s.name}: ${n}`); // metas cumplidas
+      P.save();
+    }
+  } finally { P.corriendo.delete(s); }
 }
 
 // Paso 2: el enano relee su diario y reescribe sus lecciones. Una llamada barata, sin herramientas.
@@ -292,13 +405,16 @@ async function reflect(d, mem) {
 }
 
 const RECONNECT = Symbol("reconectar");
-async function live(d, legacy) {
+// Un rey. P: su reino (ver reino()). Devuelve, al morir, sus lecciones con sus votos (para su heredero).
+async function live(d, legacy, P) {
   const token = await connect(d);
   if (!token) return null;
   const mem = new Memoria(STATE, d.name);
-  if (legacy && !mem.data.entries.length) {
+  if (legacy?.lessons?.length && !mem.data.entries.length) {
     mem.data.lessons = legacy.lessons.slice();
-    mem.add("—", `Heredé lo que aprendió ${legacy.from}, que vino antes que yo. Sus lecciones ahora son mías.`);
+    mem.data.votes = { ...(legacy.votes || {}) };
+    mem.sortLessons();
+    mem.add("—", `Heredé la corona y lo que aprendió ${legacy.from}, que reinó antes que yo. Sus lecciones ahora son mías.`);
     mem.save();
   }
   const o0 = await api("/api/look", null, token);
@@ -336,12 +452,25 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     }
     if (heardLater.length) { o.heard = [...heardLater, ...(o.heard || [])]; heardLater = []; }
     mem.observe(o, text => chatter(text, d.name, true));
+    // Lo que sus seguidores necesitan saber del rey (dónde está, su fortaleza) y lo que le pasó a su pueblo.
+    const mf = o.my_fortress;
+    P.rey = { x: o.you.x, y: o.you.y, fortaleza: mf ? { x: mf.center.x, y: mf.center.y, name: mf.name, cabecilla: mf.your_role === "cabecilla" } : null };
+    for (const t of P.diario.splice(0)) { mem.add(o.time.clock, t); console.log(`[reino] ${d.name}: ${t}`); }
+    if (P.urgente) { P.urgente = false; newsPending = true; } // murió el heredero: el rey decide (con la reserva si hace falta)
     if (!o.you.alive) {
       // Antes de irse, deja lo que aprendió para el resto de la colonia.
       if (REFLECT_EVERY && mem.data.entries.length) await reflect(d, mem);
       if (mem.data.lessons.length) saber.inherit(d.name, mem.topLessons(), l => mem.votesOf(l));
       console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`);
-      return mem.data.lessons;
+      return { lessons: mem.data.lessons.slice(), votes: { ...mem.data.votes } };
+    }
+    // Cargos en la fortaleza (si es cabecilla): el heredero y los guardias del pueblo, uno por vez y cada tanto.
+    const cargo = !o.you.doing && Date.now() - P.cargoAt > 60_000 && R.cargoPendiente(o, P.r);
+    if (cargo) {
+      P.cargoAt = Date.now();
+      const r = await act("appoint", { who: cargo.who, role: cargo.role });
+      console.log(`[reino] ${d.name} nombra a ${cargo.who} ${cargo.role} → ${r.message || r.error}`);
+      continue;
     }
     mem.socialText = social.forPrompt(social.observe(o));
     // Los avisos tranquilos (QUIET) no despiertan: se ven igual en la próxima decisión y no conviene gastar una llamada solo por eso.
@@ -359,7 +488,7 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     const p = pilot(o, ps, {
       food: rules.food, weapons: rules.combat?.weapons,
       canThink: budgetOk(false), canUrge: budgetOk(true), thinkDue: Date.now() - last >= paceMs(),
-    }, PILOT);
+    }, KING_PILOT);
     if (p?.act) {
       const r = await act(p.act, p.args);
       mem.decided(o.time.clock, p.act, p.args, { ok: !!r.ok, message: `(piloto: ${p.why}) ${r.message || r.error || ""}` });
@@ -395,7 +524,11 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     busy = !!o.you.doing && !urgent;
     if (!reason) {
       // tranquilo: buen momento para reflexionar (si toca), si no, no gastar
-      if (o.you.doing && REFLECT_EVERY && mem.needsReflection(REFLECT_EVERY)) await reflect(d, mem);
+      if (o.you.doing && REFLECT_EVERY && mem.needsReflection(REFLECT_EVERY)) {
+        await reflect(d, mem);
+        // una costumbre cuya lección perdió votos se pierde
+        for (const t of R.revisarCostumbres(P.r, mem.data.lessons, l => mem.votesOf(l))) { mem.add(o.time.clock, t); console.log(`[reino] ${d.name}: ${t}`); P.save(); }
+      }
       continue;
     }
     if (urgent && Date.now() - last < MIN_GAP / 4) continue;
@@ -419,7 +552,7 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
         // 1 hora: cada enano decide más o menos cada 8,5 minutos, y una caché de 5 minutos se vencía entre una decisión y la otra.
         system: [{ type: "text", text: common, cache_control: { type: "ephemeral", ttl: "1h" } }, { type: "text", text: me }],
         tools,
-        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\n${fichasText(fichasFor(o, { food: rules.food }))}${foreman}${told}${newDay ? "Empieza un día nuevo: además de tu acción, anotá con note tu plan del día en 2 o 3 pasos, pensando en tu encargo. " : ""}Elegí tu próxima acción.` }],
+        messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\n${fichasText(fichasFor(o, { food: rules.food, reino: P.r }))}${foreman}${R.lineasRey(P.r, P.estado)}${told}${newDay ? "Empieza un día nuevo: además de tu acción, anotá con note tu plan del día en 2 o 3 pasos, pensando en tu encargo. " : ""}Elegí tu próxima acción.` }],
       });
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) { await sleep(30_000); continue; }
@@ -435,6 +568,15 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
       if (b.name === "prioridades") {
         console.log(`[${o.time.clock}] ${d.name} prioridades del capataz → ${setPriorities(cs, b.input?.orden).join(", ")}`);
         mem.save();
+        continue;
+      }
+      if (b.name === "ordenes" || b.name === "heredero" || b.name === "costumbre") {
+        const msg = b.name === "ordenes" ? R.ordenar(P.r, b.input, K)
+          : b.name === "heredero" ? R.nombrarHeredero(P.r, b.input?.seguidor).message
+          : R.costumbre(P.r, b.input, mem.data.lessons, l => mem.votesOf(l));
+        console.log(`[reino] [${o.time.clock}] ${d.name} ${b.name} ${JSON.stringify(b.input)} → ${msg}`);
+        mem.add(o.time.clock, msg);
+        mem.save(); P.save();
         continue;
       }
       if (b.name === "meta") {
@@ -461,4 +603,4 @@ const colony = JSON.parse(fs.readFileSync(FILE, "utf8"));
 colonySize = colony.length;
 setColonia(colony.map(d => d.name));
 console.log(`Colonia de ${colony.length} enanos con ${MODEL} en ${BASE}. Tope: ${MAX_CALLS} llamadas por día.`);
-await Promise.all(colony.map((d, i) => sleep(i * 5000).then(() => lineage(d))));
+await Promise.all(colony.map((d, i) => sleep(i * 5000).then(() => reino(d))));

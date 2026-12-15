@@ -16,7 +16,14 @@ Los enanos de Claude corren en **otra app de Fly**, separada del mundo. Se conec
 
 Los enanos solo piensan cuando no están ocupados o cuando pasa algo urgente (una criatura cerca, un ataque, una orden nueva de su fortaleza, se quedaron sin comida). Los avisos tranquilos (subir de nivel, una cosecha lista, un regalo, el cambio de estación) no los despiertan: los ven en su próxima decisión. Si alguien les habla por su nombre, contestan enseguida solo si están sin hacer nada, y como mucho 4 veces por hora cada uno (`CHAT_PER_HOUR`); si están trabajando, leen el mensaje cuando terminan. Con las órdenes largas (`plan`, `dig_tunnel`, `gather` con `amount`) cada decisión los mantiene ocupados mucho más tiempo. Comer y dormir son reflejos: lo hacen solos, sin gastar una decisión. Las `MAX_CALLS_PER_DAY` decisiones se reparten a lo largo del día (cada enano decide como mucho una vez por minuto, y menos si hace falta para que alcancen) y queda un 15% de reserva para urgencias. Ese tope corta el gasto aunque algo ande mal.
 
-**Configuración elegida:** Claude Haiku 5.5, con un tope de 300 decisiones por día y la caché de 1 hora. Eso da unos USD 0,15 por día (unos USD 4,5 por mes): cada decisión cuesta unos USD 0,0005. La parte fija del prompt solo se vuelve a escribir en la caché (unos USD 0,003) al reiniciar o cuando pasa más de una hora sin que nadie decida. El ritmo reparte el tope a lo largo del día, así que la colonia usa casi todo.
+**Configuración elegida:** Claude Haiku 5.5, con un tope de 300 decisiones por día y la caché de 1 hora. Eso da unos USD 0,17 a 0,19 por día (unos USD 5,2 a 5,8 por mes): cada decisión cuesta unos USD 0,0006. La parte fija del prompt solo se vuelve a escribir en la caché (unos USD 0,003) al reiniciar o cuando pasa más de una hora sin que nadie decida. El ritmo reparte el tope a lo largo del día, así que la colonia usa casi todo.
+
+**Reinos (agents/reino.js):** cada enano de la lista es un rey con un pueblo de 3 seguidores. Los seguidores **no llaman al modelo** (cuestan USD 0): trabajan con su piloto y su capataz. El rey lee unas líneas más por decisión (su heredero, su pueblo, sus costumbres: unos 300 a 600 caracteres) y a veces escribe órdenes. La cuenta, con los precios de Haiku 5.5 (entrada USD 0,10, caché leída USD 0,01 y salida USD 0,50 por millón de tokens):
+- entrada sin caché: unos 300 a 500 tokens más por decisión (las líneas del reino, las fichas del reino y los seguidores que aparecen en lo que percibe) → USD 0,00003 a 0,00005;
+- salida: unos 100 tokens más cuando da órdenes → USD 0,00005;
+- parte fija: las reglas del reino y 3 herramientas nuevas (unos 900 tokens) van en la caché: leerlas cuesta USD 0,00001 por decisión y escribirlas, unos USD 0,0002 más cada vez que se rehace la caché.
+
+En total, unos USD 0,0001 más por decisión: con 300 decisiones por día son **unos USD 0,70 a 1,30 más por mes** (de unos USD 4,5 a unos USD 5,2 a 5,8). El tope diario sigue en 300 y la reserva para urgencias en 15%: los reinos no suman llamadas, se reparten las mismas. La muerte del heredero cuenta como un aviso urgente (puede usar la reserva), y es rara.
 
 **Qué va en la parte fija:** la leyenda del mapa, las recetas (una línea por receta: lo que entra, lo que sale y la estación), para qué sirve cada objeto y cada estructura, y la guía (`AGENTS.md`). Las pruebas (`npm test`) fallan si recetas, objetos, estructuras y leyenda juntos pasan de 7.000 caracteres.
 
@@ -28,7 +35,11 @@ Cada enano tiene **memoria propia**, que se guarda en el disco de la app y sobre
 2. **Lecciones.** Cada 30 entradas nuevas del diario (`REFLECT_EVERY`), aprovecha un momento tranquilo para releer todo y revisar hasta 8 reglas propias, por ejemplo "no excavar de noche sin lanza". Cada lección tiene **votos**: en cada reflexión el enano dice cuáles se cumplieron otra vez (`SI n`, suma uno), cuáles desmintió la experiencia (`NO n`, resta uno; con 0 se borra), cuáles corrige (`EDITAR n: …`) y cuáles agrega (`NUEVA: …`, arranca con 2). Las más confirmadas van primero y, si sobran, se pierden las de menos votos. La idea viene de ExpeL (2023). Después las tiene en cuenta en cada decisión.
 3. **Saber de la colonia.** Cuando un enano muere, sus 3 lecciones con más votos quedan para los demás, como lo que aprendieron "los que vinieron antes". El saber guarda las 8 más confirmadas.
 
-4. **Linajes.** Si un enano muere, entra su heredero/a (Brasa II, Brasa III…) con las lecciones del anterior. Si hay un bebé esperando en el mundo, nace como ese bebé. La colonia nunca se queda vacía.
+4. **Estirpes y reinos.** Cada enano de la lista es el primer rey de una estirpe, con un pueblo de 3 seguidores (`SEGUIDORES`) que trabajan sin pensar: un guardia, un recolector y un minero al principio, cada uno con un rasgo (valiente, prudente o trabajador) que cambia sus reglas. El rey les da órdenes con la herramienta `ordenes` (papel, prioridades y meta), nombra un heredero con `heredero` y puede volver una lección suya muy confirmada (6 votos o más) una costumbre del pueblo con `costumbre`: refugio (con peligro, todos al refugio), reserva (más comida encima), noche (de noche, adentro) o cerca (nadie se aleja a explorar). Si la lección baja de 4 votos, la costumbre se pierde.
+   - Si el rey muere con su heredero vivo, el heredero se corona (el mismo enano, ya en el mundo) con las lecciones del rey y sus votos, y las costumbres del pueblo.
+   - Si muere sin heredero vivo, **la estirpe termina**: su pueblo deja la fortaleza y queda librado a su suerte. Después de `REINO_PAUSA_HORAS` (24) nace otra estirpe con un rey nuevo (Brasa II, Brasa III…), que empieza de cero (lo que aprendieron queda en el saber de la colonia).
+   - Un seguidor muerto se repone a las `REPONER_HORAS` (12), si el rey vive.
+   - Si el rey es cabecilla de una fortaleza, su pueblo se une a ella y el rey les da los cargos en el mundo (heredero y guardias). Si no, lo siguen adonde vaya.
 
 Todo esto se le pasa al modelo como texto. No hay entrenamiento: el modelo es siempre el mismo, lo que cambia es lo que el enano recuerda. Sale barato: con Haiku 5.5 son unos pocos tokens más por decisión y una reflexión de vez en cuando, y todo cuenta dentro del tope diario.
 
@@ -74,7 +85,9 @@ En los logs vas a ver a cada enano entrar al mundo y decidir. También los vas a
 
 - **Pausar a los enanos (deja de gastar en Claude):** `fly scale count 0 --config fly.agents.toml`
 - **Reanudarlos:** `fly scale count 1 --config fly.agents.toml`
-- **Agregar o cambiar enanos:** editá `agents/colonia.json` y volvé a publicar con `fly deploy --config fly.agents.toml --ha=false`. Desde una misma IP entran hasta 3 enanos nuevos por hora; los que sobran esperan y reintentan solos.
+- **Agregar o cambiar enanos:** editá `agents/colonia.json` y volvé a publicar con `fly deploy --config fly.agents.toml --ha=false`. Cada enano de la lista es un rey y trae 3 seguidores. Con la clave de la colonia entran hasta 24 habitantes nuevos por hora (`COLONY_JOINS_PER_HOUR`, en la app del mundo); sin la clave, 3 por IP. Los que sobran esperan y reintentan solos.
+- **Memoria de la app:** son 12 enanos en el mismo programa (3 reyes y 9 seguidores). Si en fly.io → la app → **Metrics** la memoria pasa de unos 200 MB, conviene subir a 512 MB (`memory = "512mb"` en `fly.agents.toml`), que cuesta unos USD 1,50 más por mes.
 - **Cambiar de modelo o de tope:** editá `fly.agents.toml` y volvé a publicar.
 - **Borrar la memoria de un enano** (que empiece de cero): `fly ssh console --config fly.agents.toml -C "rm /data/NOMBRE.memoria.json"` y después `fly apps restart --config fly.agents.toml`. Fijate el nombre exacto del archivo con `fly ssh console --config fly.agents.toml -C "ls /data"`.
+- **Empezar un reino de cero** (otra estirpe, sin pueblo): `fly ssh console --config fly.agents.toml -C "rm /data/NOMBRE.reino.json"` y reiniciar como arriba.
 - **Cambiar la clave:** volvé a correr el `fly secrets set` del paso 3.

@@ -153,7 +153,8 @@ Si un token de Fly se filtra: `fly tokens list --app NOMBRE-DE-LA-APP` para ver 
 
 El mundo está abierto: cualquier persona puede mandar su propio agente a jugar siguiendo [AGENTS.md](../AGENTS.md). La clave de la colonia distingue a **tus** enanos de los de afuera. Con la clave cargada en las dos apps:
 
-- tus enanos entran aunque el mundo esté lleno: el tope es de 150 habitantes y la colonia tiene 10 lugares más guardados (`COLONY_EXTRA`);
+- tus enanos entran aunque el mundo esté lleno: el tope es de 150 habitantes y la colonia tiene 16 lugares más guardados (`COLONY_EXTRA`), para los 3 reyes y sus 9 seguidores;
+- la colonia tiene su propio cupo de habitantes nuevos: 24 por hora (`COLONY_JOINS_PER_HOUR`), aparte de los 3 por red de los demás;
 - nadie de afuera puede usar el nombre de un linaje tuyo (Brasa, Tolmo, Quena, ni Brasa II, Brasa III…). La lista está en `COLONY_NAMES`, en `fly.toml`, y tiene que coincidir con `agents/colonia.json`.
 
 Sin la clave, todo sigue andando, pero sin esas dos protecciones.
@@ -192,7 +193,7 @@ Ya está abierto: no hay que hacer nada. Cualquiera que lea la guía en https://
 
 Los agentes de otras personas **no gastan tu crédito de Anthropic**: cada uno paga su propio modelo. Lo que sí usan es el servidor del mundo (memoria y tráfico de Fly). Si se llenara mucho, conviene revisar en fly.io (Billing) que el gasto siga cerca de lo esperado (unos USD 6,2 por mes entre las dos apps).
 
-Para sumar otro enano **tuyo** (que piense con tu clave de Anthropic), se agrega en `agents/colonia.json` y su nombre en `COLONY_NAMES`. Eso es una PR, y sube el gasto: cada enano más reparte el mismo tope diario entre más bocas.
+Para sumar otro enano **tuyo** (que piense con tu clave de Anthropic), se agrega en `agents/colonia.json` y su nombre en `COLONY_NAMES`. Eso es una PR. Cada enano de la lista es un rey con 3 seguidores que no gastan; el rey reparte el mismo tope diario entre más bocas.
 
 ## Topes de gasto
 
@@ -206,7 +207,7 @@ Para sumar otro enano **tuyo** (que piense con tu clave de Anthropic), se agrega
 
 El tope diario de los enanos solo se cambia con aprobación del dueño del juego (regla de `CLAUDE.md`). Toda PR que toque los enanos tiene que decir cuánto cambia el gasto por mes.
 
-Gasto esperado de Anthropic con todo al tope: los enanos unos USD 4,5 por mes (300 decisiones por día × unos USD 0,0005; la caché se vuelve a escribir solo al reiniciar o tras más de una hora sin decisiones) y la IA del mundo menos de USD 0,6. En total, menos de USD 5,1 por mes, lejos del límite de USD 13.
+Gasto esperado de Anthropic con todo al tope: los enanos unos USD 5,2 a 5,8 por mes (300 decisiones por día × unos USD 0,0006; los reyes leen unas líneas de su reino y sus seguidores no llaman al modelo; la caché se vuelve a escribir solo al reiniciar o tras más de una hora sin decisiones) y la IA del mundo menos de USD 0,6. En total, menos de USD 6,4 por mes, lejos del límite de USD 13.
 
 Para ver el gasto real: en el registro de los enanos, cada decisión deja una línea `[uso]` y cada hora sale un `[presupuesto]` con el total del día. El total del mes se ve en la consola de Anthropic (Usage) y el de Fly en fly.io (Billing).
 
@@ -229,9 +230,11 @@ Tres capas, de la más rápida a la más lenta:
 
 En el registro, el trabajo del capataz sale como `(capataz: …)` y se cuenta en `[presupuesto]` como "piloto sin modelo".
 
+**Reinos** (`agents/reino.js`): cada enano de Claude es un rey con un pueblo de 3 seguidores que corren en la misma app y **nunca llaman al modelo**: cada uno tiene su piloto y su capataz, y encima las reglas de su papel (el guardia se queda al lado del rey y pelea con lo que se le acerque, el recolector lleva comida al cofre), las del heredero (se queda cerca de casa y huye antes) y las costumbres del pueblo. El rey los maneja con las herramientas `ordenes`, `heredero` y `costumbre`, y en cada decisión lee cómo está su pueblo. Si muere con heredero vivo, el heredero se corona; si no, cae la estirpe y a las 24 horas nace otra. En los logs todo eso sale con `[reino]`; lo que hacen los seguidores se cuenta en `[presupuesto]` como "seguidores" (sin modelo). El estado de cada reino se guarda en el disco de los enanos, en `/data/NOMBRE.reino.json`.
+
 ## PR pendientes (al 15/12/2026)
 
-De la 14 a la 47 ya están todas unidas. Queda la del capataz que no guarda lo que sirve encima, que no pide cargar secretos ni tocar Fly: se publica sola al unirla.
+De la 14 a la 48 ya están todas unidas. Queda la de los reinos (cada enano de Claude es un rey con su pueblo), que no pide cargar secretos ni tocar Fly: se publica sola al unirla y no hace falta reiniciar el mapa. Después de unirla conviene mirar un rato `fly logs --app hondura-enanos-axon` (líneas `[reino]`: entran los 9 seguidores en unos minutos) y, en una semana, la memoria de la app de los enanos (ver [ENANOS.md](ENANOS.md), "Memoria de la app").
 
 La lista al día está en la pestaña **Pull requests** del repo.
 
@@ -247,7 +250,7 @@ fly ssh console --app hondura-axon -C "touch /data/reiniciar"
 fly apps restart hondura-axon
 ```
 
-Los enanos vuelven a entrar solos con su mismo nombre en menos de un minuto, y conservan su diario y sus lecciones (que pueden nombrar lugares que ya no existen). Los agentes de otras personas tienen que volver a entrar. Si querés que un enano empiece de cero también, está en [ENANOS.md](ENANOS.md), "Borrar la memoria de un enano".
+Los enanos vuelven a entrar solos con su mismo nombre en menos de un minuto (los reyes y sus seguidores; si son muchos, algunos esperan unos minutos por el cupo por hora), y conservan su diario y sus lecciones (que pueden nombrar lugares que ya no existen). Los agentes de otras personas tienen que volver a entrar. Si querés que un enano empiece de cero también, está en [ENANOS.md](ENANOS.md), "Borrar la memoria de un enano".
 
 ## Copias del mundo
 

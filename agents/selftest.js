@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { pilot, newPilotState, askedAbout, fleeTarget, fleeFailed } from "./piloto.js";
 import { fichasFor, fichasText, MAX_FICHAS } from "./fichas.js";
+import * as R from "./reino.js";
 
 const w = World.create(321);
 const place = (a, x, y) => { a.x = x; a.y = y; };
@@ -328,6 +329,99 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(sb.list[0], "(Votos) Fogón cerca de la cama", "la más confirmada primero");
   assert.equal(new Saber(dir).list.length, 4, "se guarda en disco");
   fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// reinos (agents/reino.js): el rey ordena, nombra heredero y vuelve costumbre lo aprendido; el pueblo trabaja por reglas
+{
+  const Kr = prepare(rules());
+  const base = { name: "Brasa", about: "curiosa", vocation: "excavador" };
+  // un reino guardado por la versión de los linajes sigue con su rey y su legado
+  const viejo = R.nuevoReino(base, { gen: 3, name: "Brasa III", legacy: { from: "Brasa II", lessons: ["Cavar de a dos"] } });
+  assert.equal(viejo.rey.name, "Brasa III"); assert.equal(viejo.gen, 3); assert.deepEqual(viejo.legado.lessons, ["Cavar de a dos"]);
+  const r = R.nuevoReino(base);
+  assert.equal(r.rey.name, "Brasa");
+  let n = 0; const rnd = () => (n++ * 0.37) % 1;
+  assert.ok(R.faltaSeguidor(r, 0), "al arrancar le faltan seguidores");
+  for (let i = 0; i < R.SEGUIDORES; i++) r.seguidores.push(R.seguidorNuevo(r, new Set(), rnd));
+  assert.ok(!R.faltaSeguidor(r, 0), "con su pueblo completo no suma más");
+  assert.deepEqual(r.seguidores.map(s => s.papel), ["guardia", "recolector", "minero"], "los primeros cubren los papeles");
+  assert.equal(new Set(r.seguidores.map(s => s.name)).size, R.SEGUIDORES, "nombres distintos");
+  for (const s of r.seguidores) { assert.ok(R.RASGOS[s.rasgo], "rasgo conocido"); assert.deepEqual(s.cs.prio, R.PAPELES[s.papel].prio); }
+  const [g, rec, min] = r.seguidores;
+  // órdenes: llegan en el acto, y si no se puede, dicen por qué
+  assert.match(R.ordenar(r, { seguidor: "Nadie" }, Kr), /No tenés un seguidor vivo llamado Nadie\. Tu pueblo: /);
+  assert.match(R.ordenar(r, { seguidor: rec.name, papel: "artesano" }, Kr), /ahora es artesano/);
+  assert.deepEqual(rec.cs.prio, R.PAPELES.artesano.prio, "el papel trae sus prioridades");
+  R.ordenar(r, { seguidor: rec.name, prioridades: ["comida", "juntar:wood", "guardar"] }, Kr);
+  assert.deepEqual(rec.cs.prio, ["comida", "juntar:wood", "guardar"]);
+  assert.match(R.ordenar(r, { seguidor: min.name, meta: { texto: "Camas", hacer: "construir:bed", cantidad: 2 } }, Kr), new RegExp(min.name));
+  assert.ok(min.cs.meta, "la meta queda en su capataz");
+  assert.match(R.ordenar(r, { seguidor: g.name }, Kr), /poné papel, prioridades o meta/);
+  // heredero: el guardia que se vuelve heredero deja de pelear, y se queda cerca de casa
+  assert.equal(R.nombrarHeredero(r, "Nadie").ok, false);
+  assert.ok(R.nombrarHeredero(r, g.name).ok);
+  assert.equal(r.heredero, g.name); assert.equal(g.papel, "artesano");
+  const ch = R.cfgSeguidor(r, g, { fleeHealth: 50, fleeDanger: 12 }, { foodReserve: 3, haulAt: 12 });
+  assert.ok(ch.heredero && ch.cerca && ch.pilot.fleeHealth >= 70, "el heredero se cuida más");
+  // rasgos y costumbres cambian las reglas
+  min.rasgo = "valiente";
+  assert.equal(R.cfgSeguidor(r, min, { fleeHealth: 50, fleeDanger: 12 }, {}).pilot.fleeHealth, 30);
+  const lessons = ["Todos al refugio con peligro", "Comer antes de bajar"], votos = { [lessons[0]]: 6, [lessons[1]]: 2 };
+  assert.match(R.costumbre(r, { regla: "refugio", leccion: 2 }, lessons, l => votos[l]), /tiene 2 votos: hacen falta 6/, "una lección poco confirmada no alcanza");
+  assert.match(R.costumbre(r, { regla: "refugio", leccion: 9 }, lessons, l => votos[l]), /No tenés una lección número 9/);
+  assert.match(R.costumbre(r, { regla: "refugio", leccion: 1 }, lessons, l => votos[l]), /costumbre nueva/);
+  R.ordenar(r, { seguidor: rec.name, papel: "guardia" }, Kr);
+  assert.equal(R.cfgSeguidor(r, min, { fleeHealth: 50, fleeDanger: 12 }, {}).pilot.fleeHealth, 101, "con la costumbre, todos al refugio");
+  assert.notEqual(R.cfgSeguidor(r, rec, { fleeHealth: 50, fleeDanger: 12 }, {}).pilot.fleeHealth, 101, "menos los guardias");
+  votos[lessons[0]] = 3;
+  assert.equal(R.revisarCostumbres(r, lessons, l => votos[l]).length, 1, "si la lección pierde votos, la costumbre se pierde");
+  assert.equal(r.costumbres.length, 0);
+  // lo que lee el rey: corto, y avisa si no tiene heredero
+  const sinHer = { ...r, heredero: null };
+  assert.match(R.lineasRey(sinHer, {}), /No tenés heredero/);
+  assert.ok(R.lineasRey(r, { [rec.name]: { health: 80, doing: "juntar madera" } }).length < 700, "las líneas del reino son cortas");
+  assert.deepEqual(fichasFor({ you: {} }, { food: FOOD, reino: sinHer }).map(f => f.id), ["sin_heredero", "reino_sin_casa"], "la ficha del heredero aparece sola");
+  // las herramientas del rey no chocan con las acciones del mundo
+  const acciones = new Set(rules().actions.map(a => a.name));
+  for (const t of R.TOOLS) assert.ok(!acciones.has(t.name), `${t.name} no es una acción del mundo`);
+  // reglas del pueblo
+  const cfgG = R.cfgSeguidor(r, rec, { fleeHealth: 50, fleeDanger: 12 }, {});
+  const lobo = { id: "c1", species: "lobo", x: 3, y: 0, danger: 10, temper: "agresivo" };
+  const oG = (extra = {}) => ({ you: { x: 0, y: 0, health: 80, inventory: {}, ...extra }, nearby_creatures: [lobo] });
+  assert.equal(R.reglaSeguidor(oG(), rec, r, { x: 1, y: 0 }, cfgG, { weapons: WEAPONS })?.act, "attack", "el guardia defiende al rey");
+  assert.equal(R.reglaSeguidor(oG({ health: 30 }), rec, r, { x: 1, y: 0 }, cfgG, { weapons: WEAPONS })?.act, undefined, "herido no pelea");
+  const oso = { ...lobo, danger: 30 };
+  assert.notEqual(R.reglaSeguidor({ ...oG(), nearby_creatures: [oso] }, rec, r, { x: 1, y: 0 }, cfgG, { weapons: WEAPONS })?.act, "attack", "sin arma no enfrenta algo fuerte");
+  assert.equal(R.reglaSeguidor({ ...oG({ inventory: { steel_spear: 1 } }), nearby_creatures: [oso] }, rec, r, { x: 1, y: 0 }, cfgG, { weapons: WEAPONS })?.act, "attack", "armado, sí");
+  const reyF = { x: 50, y: 50, fortaleza: { x: 50, y: 50, name: "Hondo", cabecilla: true } };
+  const cfgM = R.cfgSeguidor(r, min, { fleeHealth: 50, fleeDanger: 12 }, {});
+  const lejos = R.reglaSeguidor({ you: { x: 0, y: 0, health: 90 } }, min, r, reyF, cfgM, {});
+  assert.deepEqual([lejos.act, lejos.args], ["move_to", { x: 30, y: 30 }], "va hacia la fortaleza del rey de a tramos");
+  assert.equal(R.reglaSeguidor({ you: { x: 46, y: 50, health: 90 } }, min, r, reyF, cfgM, {}).act, "join_fortress", "cerca, se une");
+  assert.equal(R.reglaSeguidor({ you: { x: 46, y: 50, health: 90 }, my_fortress: { name: "Otra" } }, min, r, reyF, cfgM, {}).act, "leave_fortress", "deja una fortaleza ajena");
+  assert.equal(R.reglaSeguidor({ you: { x: 50, y: 70, health: 90 }, my_fortress: { name: "Hondo" } }, g, r, reyF, ch, {}).act, "move_to", "el heredero vuelve a casa");
+  assert.equal(R.reglaSeguidor({ you: { x: 51, y: 50, health: 90, doing: "cavar" }, my_fortress: { name: "Hondo" } }, min, r, reyF, cfgM, {}), null, "ocupado, sigue");
+  assert.ok(R.alejaDeCasa({ key: "explorar:0", why: "explorar" }, ch) && !R.alejaDeCasa({ key: "explorar:0", why: "explorar" }, cfgM));
+  // cargos en la fortaleza: el heredero primero
+  const fo = { my_fortress: { your_role: "cabecilla", members: [{ name: g.name, role: "miembro" }, { name: rec.name, role: "miembro" }] } };
+  assert.deepEqual(R.cargoPendiente(fo, r), { who: g.name, role: "heredero" });
+  fo.my_fortress.members[0].role = "heredero";
+  assert.deepEqual(R.cargoPendiente(fo, r), { who: rec.name, role: "guardia" });
+  assert.equal(R.cargoPendiente({ my_fortress: { your_role: "miembro", members: [] } }, r), null, "solo el cabecilla nombra");
+  // sucesión: con heredero vivo, se corona con el número siguiente; sin heredero, la estirpe cae
+  const r2 = structuredClone(r);
+  assert.deepEqual(R.sucesion(r2, "Brasa", true, 1000), { corona: g.name });
+  assert.equal(r2.rey.name, g.name); assert.equal(r2.rey.n, 2); assert.ok(!R.seguidor(r2, g.name), "el heredero deja de ser seguidor");
+  assert.deepEqual(R.sucesion(r, "Brasa", false, 1000), { cae: true });
+  assert.equal(r.rey, null); assert.ok(r.seguidores.every(s => s.disperso), "el pueblo se dispersa");
+  assert.ok(!R.nuevaEstirpe(r, base, 1000 + 3600_000), "hay una pausa antes de otra estirpe");
+  assert.ok(R.nuevaEstirpe(r, base, 1000 + R.PAUSA_HORAS * 3600_000));
+  assert.equal(r.rey.name, "Brasa II"); assert.equal(r.seguidores.length, 0);
+  // un seguidor muerto se repone pasado un tiempo
+  for (let i = 0; i < 2; i++) r.seguidores.push(R.seguidorNuevo(r, new Set(), rnd));
+  r.muertes = [5000];
+  assert.ok(!R.faltaSeguidor(r, 6000), "recién murió uno: todavía no se repone");
+  assert.ok(R.faltaSeguidor(r, 5000 + R.REPONER_HORAS * 3600_000), "pasado el tiempo, sí");
 }
 
 console.log("Enanos: piloto, capataz y memoria social bien ✔");

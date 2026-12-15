@@ -1,0 +1,313 @@
+// Reinos: cada enano de Claude es el rey de un pueblo. El rey decide con el modelo; su pueblo (los seguidores)
+// trabaja por reglas, con su propio capataz y su piloto automático, sin llamar al modelo.
+//
+//   - El rey da órdenes con la herramienta "ordenes": a cada seguidor le pone un papel (guardia, recolector, minero,
+//     artesano), el orden de sus prioridades y una meta. La orden le llega en el acto: los seguidores corren en el
+//     mismo programa que el rey. No pueden desobedecer (no deciden), pero pueden no lograrlo: les falta material,
+//     no hay camino o se mueren. El piloto va primero: si hay peligro, huyen; si tienen hambre o sueño, comen o duermen.
+//   - El rey nombra un heredero (herramienta "heredero"). Si el rey muere con un heredero vivo, el heredero se corona
+//     y hereda sus lecciones con sus votos y las costumbres del pueblo. Si muere sin heredero vivo, la estirpe termina:
+//     el pueblo se dispersa y, después de una pausa, nace otra estirpe con un rey nuevo.
+//   - Costumbres del pueblo: una lección del rey confirmada muchas veces (COSTUMBRE_VOTOS votos o más) se puede volver
+//     una regla fija que los seguidores cumplen solos (herramienta "costumbre"). Si la experiencia la desmiente (la
+//     lección baja de COSTUMBRE_PIERDE votos o se borra), la costumbre se pierde.
+//
+// Todo lo de este archivo son funciones de lo que percibe cada enano (o) y del estado del reino: se prueba sin red.
+import { newCapatazState, setPriorities, setMeta, DEFAULT_PRIO } from "./capataz.js";
+import { newPilotState, armed } from "./piloto.js";
+
+export const SEGUIDORES = 3;         // seguidores con los que arranca cada reino
+export const REPONER_HORAS = 12;     // un seguidor muerto se repone después de este tiempo (si el rey vive)
+export const PAUSA_HORAS = 24;       // después de que cae una estirpe, cuánto tarda en nacer la siguiente
+export const COSTUMBRE_VOTOS = 6;    // votos que necesita una lección para volverse costumbre
+export const COSTUMBRE_PIERDE = 4;   // con menos votos, la costumbre se pierde
+export const MAX_COSTUMBRES = 4;
+const ROMAN = ["", "", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV"];
+export const roman = n => ROMAN[n] ?? String(n);
+
+// Rasgo de cada seguidor: cambia sus reglas (no hay modelo que lea una personalidad).
+export const RASGOS = {
+  valiente: { desc: "valiente: tarda en huir", pilot: { fleeHealth: 30, fleeDanger: 18 } },
+  prudente: { desc: "prudente: huye antes y no se aleja de noche", pilot: { fleeHealth: 65, fleeDanger: 8 }, noche: true },
+  trabajador: { desc: "trabajador: junta más antes de ir al cofre", capataz: { haulAt: 18 } },
+};
+
+// Papeles que el rey reparte. prio: prioridades del capataz con las que arranca cada papel.
+export const PAPELES = {
+  guardia: { desc: "cuida al rey y al heredero: se queda cerca y pelea con lo que se les acerque", vocation: "cazador", prio: ["comida", "guardar"] },
+  recolector: { desc: "junta comida y la lleva al cofre del reino", vocation: "recolector", prio: ["comida", "juntar:berries", "guardar"] },
+  minero: { desc: "saca piedra y mineral para el reino", vocation: "excavador", prio: ["comida", "juntar:stone", "guardar", "oficio"] },
+  artesano: { desc: "trabaja de su oficio y construye lo que le falta a la casa", vocation: "constructor", prio: ["comida", "encargo", "guardar", "oficio"] },
+};
+const PAPEL_INICIAL = ["guardia", "recolector", "minero", "artesano"];
+
+// Costumbres: las reglas fijas que los seguidores saben cumplir. El rey elige cuál, a partir de una lección suya.
+export const COSTUMBRES = {
+  refugio: { desc: "con peligro cerca, todos al refugio (menos los guardias)", pilot: { fleeHealth: 101 } },
+  reserva: { desc: "cada uno lleva comida de reserva para varios días", capataz: { foodReserve: 6 } },
+  noche: { desc: "de noche, todos adentro del territorio", noche: true },
+  cerca: { desc: "nadie se aleja a explorar: se trabaja cerca de casa", cerca: true },
+};
+
+const NOMBRES = ["Durni", "Kelda", "Borin", "Hilda", "Thrain", "Sigra", "Orvo", "Mabli", "Grunda", "Fili", "Ragna", "Tobbe", "Ylva",
+  "Hakon", "Brimi", "Askel", "Dagny", "Eirik", "Frida", "Gorm", "Inge", "Joral", "Kolbe", "Liv", "Magni", "Norna", "Osvi", "Runa",
+  "Snorri", "Tyra", "Ulfa", "Varik", "Brenna", "Dvalin", "Edda", "Harald", "Idun", "Kari", "Lofn", "Nyr", "Orm", "Saga", "Teit"];
+const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+const clean = (t, n = 120) => String(t || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
+
+// ---------- estado del reino ----------
+// Se guarda en STATE/<rey>.reino.json. lin: el archivo de linaje de versiones anteriores (gen, name), para migrar.
+export function nuevoReino(base, lin = null) {
+  return {
+    base: base.name, gen: lin?.gen || 1, estirpe: 1,
+    rey: { name: lin?.name || base.name, about: base.about, vocation: base.vocation, n: 1 },
+    legado: lin?.legacy || null, // lecciones del rey anterior (con sus votos), para el próximo rey de la estirpe
+    reyes: [], heredero: null, seguidores: [], costumbres: [], caida: null, muertes: [],
+  };
+}
+
+// Un seguidor nuevo, con nombre libre, rasgo y papel (los primeros cubren los papeles en orden).
+export function seguidorNuevo(reino, tomados = new Set(), rnd = Math.random) {
+  const usados = new Set([...tomados, ...reino.seguidores.map(s => s.name), reino.rey?.name].filter(Boolean).map(n => n.toLowerCase()));
+  const libres = NOMBRES.filter(n => !usados.has(n.toLowerCase()));
+  const name = libres.length ? libres[Math.floor(rnd() * libres.length)] : `${NOMBRES[Math.floor(rnd() * NOMBRES.length)]} ${reino.seguidores.length + 2}`;
+  const vivos = reino.seguidores.filter(s => s.alive !== false);
+  const papel = PAPEL_INICIAL.find(p => !vivos.some(s => s.papel === p)) || "artesano";
+  const rasgos = Object.keys(RASGOS);
+  const rasgo = rasgos[Math.floor(rnd() * rasgos.length)];
+  const cs = newCapatazState();
+  cs.prio = PAPELES[papel].prio.slice();
+  return { name, rasgo, papel, vocation: PAPELES[papel].vocation, about: `${RASGOS[rasgo].desc.split(":")[0]}, del pueblo de ${reino.base}`, alive: true, cs, ps: newPilotState() };
+}
+
+export const seguidor = (reino, name) => reino.seguidores.find(s => s.alive !== false && s.name.toLowerCase() === String(name || "").trim().toLowerCase());
+
+// ---------- herramientas del rey ----------
+export const TOOLS = [
+  {
+    name: "ordenes",
+    description: `Darle una orden a un seguidor de tu pueblo: su papel (${Object.entries(PAPELES).map(([k, p]) => `${k}: ${p.desc}`).join("; ")}), el orden de sus prioridades y, si querés, una meta. Le llega en el acto y la trabaja solo. No gasta tu turno.`,
+    input_schema: {
+      type: "object", additionalProperties: false, required: ["seguidor"],
+      properties: {
+        seguidor: { type: "string", description: "nombre del seguidor" },
+        papel: { type: "string", enum: Object.keys(PAPELES) },
+        prioridades: { type: "array", maxItems: 6, items: { type: "string" }, description: "como en tu herramienta prioridades, por ejemplo [\"comida\", \"juntar:wood\", \"guardar\"]" },
+        meta: { type: "object", additionalProperties: false, properties: { texto: { type: "string" }, hacer: { type: "string", description: "construir:<estructura>, fabricar:<objeto>, juntar:<recurso> o ninguna" }, cantidad: { type: "integer" } } },
+      },
+    },
+  },
+  {
+    name: "heredero",
+    description: "Nombrar a un seguidor como tu heredero: si morís, se corona él, con tus lecciones y las costumbres del pueblo. Se queda cerca de casa y huye antes. Si sos cabecilla, también le das el cargo de heredero en la fortaleza. No gasta tu turno.",
+    input_schema: { type: "object", additionalProperties: false, required: ["seguidor"], properties: { seguidor: { type: "string", description: "nombre del seguidor" } } },
+  },
+  {
+    name: "costumbre",
+    description: `Volver costumbre del pueblo una de tus lecciones confirmadas (con ${COSTUMBRE_VOTOS} votos o más), eligiendo la regla que mejor la cumple: ${Object.entries(COSTUMBRES).map(([k, c]) => `${k} (${c.desc})`).join("; ")}. Tus seguidores la siguen solos y tu heredero la hereda. Con dejar: true la quitás. Si la lección pierde votos, la costumbre se pierde. No gasta tu turno.`,
+    input_schema: {
+      type: "object", additionalProperties: false, required: ["regla"],
+      properties: { regla: { type: "string", enum: Object.keys(COSTUMBRES) }, leccion: { type: "integer", description: "número de la lección (como en tu lista de lecciones)" }, dejar: { type: "boolean" } },
+    },
+  },
+];
+
+// Aplica una orden del rey. K: lo que prepara el capataz. Devuelve el mensaje que ve el rey (dice la causa si no se pudo).
+export function ordenar(reino, input = {}, K) {
+  const s = seguidor(reino, input.seguidor);
+  if (!s) return `No tenés un seguidor vivo llamado ${clean(input.seguidor, 30) || "así"}. Tu pueblo: ${vivosTexto(reino)}.`;
+  const partes = [];
+  if (input.papel) {
+    if (!PAPELES[input.papel]) return `Papel desconocido. Opciones: ${Object.keys(PAPELES).join(", ")}.`;
+    if (input.papel === "guardia" && s.papel !== "guardia" && reino.seguidores.filter(x => x.alive !== false && x.papel === "guardia").length >= 3) return "Ya tenés 3 guardias: primero cambiale el papel a uno.";
+    s.papel = input.papel;
+    if (!input.prioridades) s.cs.prio = PAPELES[s.papel].prio.slice();
+    partes.push(`ahora es ${s.papel}`);
+  }
+  if (input.prioridades) partes.push(`prioridades: ${setPriorities(s.cs, input.prioridades).join(", ")}`);
+  if (input.meta?.hacer) partes.push(setMeta(K, s.cs, input.meta).replace(/^Tu meta/, "meta").replace(/Tu capataz la va a trabajar solo\./, "").trim());
+  if (!partes.length) return `Para darle una orden a ${s.name}, poné papel, prioridades o meta.`;
+  return `${s.name}: ${partes.join("; ")}.`;
+}
+
+export function nombrarHeredero(reino, name) {
+  const s = seguidor(reino, name);
+  if (!s) return { ok: false, message: `No tenés un seguidor vivo llamado ${clean(name, 30) || "así"}. Tu pueblo: ${vivosTexto(reino)}.` };
+  reino.heredero = s.name;
+  if (s.papel === "guardia") { s.papel = "artesano"; s.cs.prio = PAPELES.artesano.prio.slice(); } // el heredero no sale a pelear
+  return { ok: true, message: `${s.name} es tu heredero: se queda cerca de casa y, si morís, se corona.` };
+}
+
+// Volver costumbre una lección (o dejarla). lessons y votesOf: los de la memoria del rey.
+export function costumbre(reino, input = {}, lessons = [], votesOf = () => 0) {
+  const c = COSTUMBRES[input.regla];
+  if (!c) return `Costumbre desconocida. Opciones: ${Object.keys(COSTUMBRES).join(", ")}.`;
+  if (input.dejar) {
+    const antes = reino.costumbres.length;
+    reino.costumbres = reino.costumbres.filter(x => x.regla !== input.regla);
+    return antes === reino.costumbres.length ? `Tu pueblo no tenía la costumbre ${input.regla}.` : `Tu pueblo dejó la costumbre ${input.regla}.`;
+  }
+  const l = lessons[Number(input.leccion) - 1];
+  if (!l) return `No tenés una lección número ${input.leccion ?? "?"}: elegí una de tu lista de lecciones.`;
+  const v = votesOf(l);
+  if (v < COSTUMBRE_VOTOS) return `La lección ${input.leccion} tiene ${v} votos: hacen falta ${COSTUMBRE_VOTOS} para volverla costumbre. Confirmala en tus próximas reflexiones.`;
+  if (!reino.costumbres.some(x => x.regla === input.regla) && reino.costumbres.length >= MAX_COSTUMBRES) return `Tu pueblo ya tiene ${MAX_COSTUMBRES} costumbres: dejá una primero.`;
+  reino.costumbres = [...reino.costumbres.filter(x => x.regla !== input.regla), { regla: input.regla, leccion: l }];
+  return `Tu pueblo tiene una costumbre nueva: ${c.desc} (por tu lección "${l}").`;
+}
+
+// Las costumbres cuya lección se borró o perdió votos se pierden. Devuelve los avisos para el diario del rey.
+export function revisarCostumbres(reino, lessons = [], votesOf = () => 0) {
+  const avisos = [];
+  reino.costumbres = reino.costumbres.filter(x => {
+    const sigue = lessons.includes(x.leccion) && votesOf(x.leccion) >= COSTUMBRE_PIERDE;
+    if (!sigue) avisos.push(`Mi pueblo dejó la costumbre "${COSTUMBRES[x.regla]?.desc || x.regla}": la experiencia desmintió la lección que la sostenía.`);
+    return sigue;
+  });
+  return avisos;
+}
+
+// ---------- lo que lee el rey ----------
+const vivosTexto = reino => reino.seguidores.filter(s => s.alive !== false).map(s => s.name).join(", ") || "nadie";
+
+// Unas líneas cortas para el mensaje de cada turno del rey. estado: lo último que se vio de cada seguidor.
+export function lineasRey(reino, estado = {}) {
+  const n = reino.rey?.n || 1;
+  const vivos = reino.seguidores.filter(s => s.alive !== false);
+  const her = reino.heredero && seguidor(reino, reino.heredero);
+  const eh = her && estado[her.name];
+  const lineas = [`Tu reino: sos ${n === 1 ? "el primer rey" : `el rey número ${n}`} de la estirpe de ${reino.base}.`];
+  lineas.push(her ? `- Heredero: ${her.name}${eh ? ` (salud ${eh.health}${eh.lejos ? ", lejos de casa" : ""})` : ""}.` : "- ¡No tenés heredero! Si morís ahora, tu estirpe termina y tu pueblo se dispersa: nombrá uno con la herramienta heredero.");
+  lineas.push(`- Tu pueblo: ${vivos.length ? vivos.map(s => {
+    const e = estado[s.name];
+    return `${s.name} (${s.papel}, ${s.rasgo}${s.name === reino.heredero ? ", heredero" : ""}): ${e ? `${e.doing || "sin hacer nada"}, salud ${e.health}${e.trabado ? `, trabado: ${e.trabado}` : ""}` : "llegando"}`;
+  }).join("; ") : "nadie"}.`);
+  lineas.push(`- Costumbres: ${reino.costumbres.length ? reino.costumbres.map(x => x.regla).join(", ") : `ninguna (una lección con ${COSTUMBRE_VOTOS} votos o más se puede volver costumbre)`}.`);
+  return lineas.join("\n") + "\n";
+}
+
+// ---------- reglas de cada seguidor ----------
+// Configuración del piloto y del capataz de un seguidor: su rasgo, su papel, las costumbres y si es el heredero.
+export function cfgSeguidor(reino, s, PILOT, CAPATAZ) {
+  const pilot = { ...PILOT, ...(RASGOS[s.rasgo]?.pilot || {}) };
+  const capataz = { ...CAPATAZ, ...(RASGOS[s.rasgo]?.capataz || {}) };
+  let noche = !!RASGOS[s.rasgo]?.noche, cerca = false;
+  for (const x of reino.costumbres) {
+    const c = COSTUMBRES[x.regla];
+    if (!c) continue;
+    if (c.pilot && s.papel !== "guardia") Object.assign(pilot, c.pilot);
+    if (c.capataz) Object.assign(capataz, c.capataz);
+    noche ||= !!c.noche; cerca ||= !!c.cerca;
+  }
+  const heredero = s.name === reino.heredero;
+  if (heredero) { pilot.fleeHealth = Math.max(pilot.fleeHealth, 70); pilot.fleeDanger = Math.min(pilot.fleeDanger, 6); cerca = true; noche = true; }
+  if (s.papel === "guardia") cerca = true;
+  return { pilot, capataz, noche, cerca, heredero };
+}
+
+// La casa del seguidor: la fortaleza del rey, si el rey es su cabecilla; si no, donde está el rey.
+export function casaDe(rey) {
+  if (!rey) return null;
+  if (rey.fortaleza?.cabecilla) return { x: rey.fortaleza.x, y: rey.fortaleza.y, name: rey.fortaleza.name, fortaleza: true };
+  return { x: rey.x, y: rey.y, fortaleza: false };
+}
+
+// Un paso hacia (x, y): si está lejos, hasta 30 casillas en esa dirección (move_to busca camino hasta un límite).
+export function pasoHacia(from, to, max = 30) {
+  const dx = to.x - from.x, dy = to.y - from.y, d = Math.max(Math.abs(dx), Math.abs(dy));
+  if (d <= max) return { x: to.x, y: to.y };
+  return { x: Math.round(from.x + dx * max / d), y: Math.round(from.y + dy * max / d) };
+}
+
+const realFood = (inv = {}, food = {}) => Object.keys(food).filter(k => food[k] >= 15).reduce((n, k) => n + (inv[k] || 0), 0);
+const amenaza = c => !c.asleep && c.temper !== "dócil";
+
+// Lo que un seguidor hace por su papel y las costumbres antes de pedirle trabajo al capataz. rey: lo último que se vio
+// del rey ({ x, y, fortaleza }); heredero: posición del heredero. Devuelve { act, args, why } o null.
+export function reglaSeguidor(o, s, reino, rey, cfg, ctx = {}) {
+  const you = o.you, idle = !you.doing;
+  const casa = casaDe(rey);
+  // Guardia: pelea con lo que se acerque al rey, al heredero o a él mismo, si tiene salud (y arma, si la criatura es fuerte).
+  if (s.papel === "guardia" && you.health >= 40 && !/pelear/.test(you.doing || "")) {
+    const cuidar = [rey, ctx.heredero, you].filter(Boolean);
+    const puede = c => armed(you.inventory, ctx.weapons) || (c.danger || 0) < (cfg.pilot?.fleeDanger ?? 12);
+    const c = (o.nearby_creatures || []).filter(amenaza).filter(puede).find(c => cuidar.some(p => cheb(c, p) <= 5));
+    if (c) return { act: "attack", args: { target: c.id }, why: `guardia: defender al rey de ${c.species || "una criatura"}` };
+  }
+  if (!idle || !casa) return null;
+  // Entrar a la fortaleza del rey.
+  if (casa.fortaleza && !o.my_fortress) {
+    return cheb(you, casa) <= 8
+      ? { act: "join_fortress", args: { name: casa.name }, why: "unirse a la fortaleza del rey" }
+      : { act: "move_to", args: pasoHacia(you, casa), why: "ir a la fortaleza del rey" };
+  }
+  if (casa.fortaleza && o.my_fortress && o.my_fortress.name !== casa.name) return { act: "leave_fortress", args: {}, why: "dejar una fortaleza que no es la del rey" };
+  // Guardias: cerca del rey. Heredero y costumbre "cerca": cerca de casa. Costumbre o rasgo "noche": adentro de noche.
+  if (s.papel === "guardia" && rey && cheb(you, rey) > 6) return { act: "move_to", args: pasoHacia(you, rey), why: "guardia: volver al lado del rey" };
+  const lejos = cheb(you, casa) > (cfg.heredero ? 8 : 15);
+  if ((cfg.cerca && lejos) || (cfg.noche && o.time?.night && cheb(you, casa) > 10) || (!casa.fortaleza && cheb(you, casa) > 20)) {
+    return { act: "move_to", args: pasoHacia(you, casa), why: cfg.heredero ? "heredero: volver a casa" : o.time?.night && cfg.noche ? "de noche, adentro" : "volver cerca de casa" };
+  }
+  // Recolector: la comida que le sobra va al cofre del reino.
+  if (s.papel === "recolector" && casa.fortaleza && realFood(you.inventory, ctx.food) >= 8) {
+    const chest = (o.nearby_structures || []).filter(st => st.type === "chest" && cheb(st, casa) <= 10).sort((p, q) => cheb(p, you) - cheb(q, you))[0];
+    if (chest) {
+      const steps = Object.entries(you.inventory || {}).filter(([k, q]) => (ctx.food?.[k] || 0) >= 15 && q > 0).map(([item, q]) => ({ action: "deposit", args: { item, qty: Math.max(0, q - 3) } })).filter(x => x.args.qty > 0);
+      if (steps.length) return { act: "plan", args: { steps: [{ action: "move_to", args: { x: chest.x, y: chest.y } }, ...steps.slice(0, 6)] }, why: "llevar comida al cofre del reino" };
+    }
+  }
+  return null;
+}
+
+// Un trabajo del capataz que lo alejaría de casa no sirve para el heredero, los guardias ni con la costumbre "cerca".
+export const alejaDeCasa = (job, cfg) => !!job && cfg.cerca && /^explorar|buscar ruinas|regiones|encargo:ruinas|encargo:ir/.test(`${job.key || ""} ${job.why || ""}`);
+
+// Cargos que conviene sincronizar en la fortaleza (si el rey es cabecilla): heredero y guardias. Uno por vuelta.
+export function cargoPendiente(o, reino) {
+  const f = o.my_fortress;
+  if (!f || f.your_role !== "cabecilla") return null;
+  const role = name => f.members?.find(m => m.name === name)?.role;
+  if (reino.heredero && role(reino.heredero) && role(reino.heredero) !== "heredero") return { who: reino.heredero, role: "heredero" };
+  const guardias = (f.members || []).filter(m => m.role === "guardia").length;
+  for (const s of reino.seguidores.filter(x => x.alive !== false)) {
+    const r = role(s.name);
+    if (!r) continue;
+    if (s.papel === "guardia" && r === "miembro" && guardias < 3) return { who: s.name, role: "guardia" };
+    if (s.papel !== "guardia" && r === "guardia") return { who: s.name, role: "miembro" };
+  }
+  return null;
+}
+
+// ---------- sucesión ----------
+// Qué pasa cuando muere el rey: se corona el heredero (si vive) o la estirpe termina.
+export function sucesion(reino, muerto, herederoVivo, now = Date.now()) {
+  reino.reyes.push({ name: muerto, n: reino.rey?.n || 1, hasta: new Date(now).toISOString() });
+  const s = herederoVivo && seguidor(reino, reino.heredero);
+  if (s) {
+    reino.seguidores = reino.seguidores.filter(x => x !== s);
+    reino.rey = { name: s.name, about: `${s.about}; heredó la corona de ${muerto}`, vocation: s.vocation, n: (reino.rey?.n || 1) + 1 };
+    reino.heredero = null;
+    return { corona: s.name };
+  }
+  reino.rey = null; reino.heredero = null; reino.costumbres = []; reino.caida = now; reino.legado = null;
+  for (const x of reino.seguidores) x.disperso = true;
+  return { cae: true };
+}
+
+// Después de la pausa nace otra estirpe: un rey nuevo con el nombre del linaje (Brasa III, Brasa IV…).
+export function nuevaEstirpe(reino, base, now = Date.now(), pausaMs = PAUSA_HORAS * 3600_000) {
+  if (reino.rey || (reino.caida && now - reino.caida < pausaMs)) return false;
+  reino.gen++; reino.estirpe++;
+  reino.rey = { name: reino.gen > 1 ? `${base.name} ${roman(reino.gen)}` : base.name, about: base.about, vocation: base.vocation, n: 1 };
+  reino.seguidores = []; reino.caida = null; reino.muertes = [];
+  return true;
+}
+
+// ¿Hace falta un seguidor nuevo? Al arrancar, hasta SEGUIDORES; después, uno por muerte, pasado REPONER_HORAS.
+export function faltaSeguidor(reino, now = Date.now(), max = SEGUIDORES, reponerMs = REPONER_HORAS * 3600_000) {
+  if (!reino.rey) return false;
+  const vivos = reino.seguidores.filter(s => s.alive !== false && !s.disperso).length;
+  if (vivos >= max) return false;
+  const deuda = (reino.muertes || []).filter(t => now - t < reponerMs).length; // muertes recientes que todavía no se reponen
+  return vivos + deuda < max;
+}

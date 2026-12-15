@@ -39,7 +39,7 @@ export const ACTIONS = [
   { name: "found_fortress", description: "Fundar una fortaleza donde estás parado y ser su cabecilla. Territorio: radio de 10 casillas. Cada tipo favorece algo distinto.", params: { name: str("nombre de la fortaleza"), type: str("tipo de fortaleza", { enum: Object.keys(FORTRESS_TYPES) }) } },
   { name: "join_fortress", description: `Unirte a una fortaleza estando dentro de su territorio (máximo ${MAX_MEMBERS} miembros).`, params: { name: str("nombre de la fortaleza") } },
   { name: "leave_fortress", description: "Dejar tu fortaleza.", params: {} },
-  { name: "appoint", description: "(Cabecilla) Nombrar a un miembro en un cargo. Nombrar a otro cabecilla le cede el liderazgo.", params: { who: str("nombre del miembro"), role: str("cargo", { enum: Object.keys(ROLES) }) } },
+  { name: "appoint", description: "(Cabecilla) Nombrar a un miembro en un cargo. Nombrar a otro cabecilla le cede el liderazgo. El heredero toma el mando si el cabecilla muere o se va.", params: { who: str("nombre del miembro"), role: str("cargo", { enum: Object.keys(ROLES) }) } },
   { name: "expel", description: "(Cabecilla) Expulsar a un miembro de la fortaleza.", params: { who: str("nombre del miembro") } },
   { name: "post_order", description: "(Cabecilla o capataz) Publicar una orden en el tablero de la fortaleza. Les llega a todos los miembros.", params: { text: str("la orden (máx. 240 caracteres)") } },
   { name: "send_envoy", description: "(Cabecilla) Mandar un enviado a un pueblo vecino con un mensaje: pedir paz, un trato o una caravana. Su líder contesta en un rato y la relación sube o baja. Uno cada 3 días por fortaleza.", params: { to: str("nombre del pueblo"), message: str("lo que les mandás a decir (máx. 300 caracteres)") } },

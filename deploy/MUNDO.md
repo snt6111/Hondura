@@ -4,6 +4,8 @@ Además de los enanos, el mundo puede pedirle al modelo unas pocas cosas por dí
 
 Está apagada hasta que el dueño del juego la prenda. Sin ella, el mundo usa reglas: las obras maestras reciben un nombre por regla, los enviados reciben una respuesta por regla (según la relación), la reacción a una crisis sale al azar, y la crónica del mundo y las decisiones diarias de los líderes no ocurren.
 
+Los reinos de la colonia (`agents/reino.js`) no usan nada de esto: sus seguidores trabajan por reglas y sus reyes gastan del tope de los enanos.
+
 ## Cómo prenderla
 
 1. Generar un valor al azar de 24 caracteres o más (por ejemplo `openssl rand -hex 24`).
