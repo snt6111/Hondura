@@ -1431,6 +1431,22 @@ export class World {
         agent.task = { type: "build", structure: args.structure, tx: x, ty: y, path: p, work: s.ticks, label: `construir ${args.structure} en (${x},${y})` };
         return ok(`Vas a construir ${args.structure} en (${x},${y}).`);
       }
+      case "demolish": {
+        const x = int(args.x), y = int(args.y);
+        if (!this.inBounds(x, y)) return fail("Coordenadas fuera del mapa.");
+        const s = this.structureAt(x, y);
+        if (!s) return fail("Ahí no hay ninguna construcción.");
+        const def = STRUCTURES[s.type];
+        if (def.natural || s.type === "stairs") return fail(s.type === "stairs" ? "Las escaleras no se derriban: unen dos pisos." : "Eso no lo construyó nadie: no se puede derribar.");
+        if (this.chests[this.key(x, y)] && Object.values(this.chests[this.key(x, y)]).some(n => n > 0)) return fail("El cofre tiene cosas adentro: vacialo primero con withdraw.");
+        const why = this.demolishRight(agent, x, y, s);
+        if (!why) return fail(`Esa construcción es de ${s.by || "otro"} y no está en el territorio de tu fortaleza: no la podés derribar. Si quedaste encerrado, sí podés derribar los muros que te encierran.`);
+        if (s.type === "tomb" && why !== "encerrado") return fail("Las tumbas no se derriban.");
+        const p = this.path(agent, { x, y }, true);
+        if (!p) return fail("No llegás hasta el lado de esa construcción.");
+        agent.task = { type: "demolish", structure: s.type, tx: x, ty: y, path: p, work: Math.max(1, Math.ceil(def.ticks / 2)), label: `derribar ${s.type} en (${x},${y})` };
+        return ok(`Vas a derribar ${s.type} en (${x},${y}).`);
+      }
       case "eat": {
         const item = args.item;
         if (!FOOD[item]) return fail(`Eso no se come. Comida: ${Object.keys(FOOD).join(", ")}.`);
@@ -2439,6 +2455,36 @@ export class World {
     if (s && !this.passable(x, y, true)) { this.damageStructure(x, y, this.speciesOf(c).atk, this.speciesOf(c).title); return true; }
     return false;
   }
+  // ¿Quedó encerrado entre construcciones? Recorre las casillas a las que llega caminando (hasta max).
+  // Si llega a más de max, no está encerrado. Si no, devuelve las construcciones que no se pueden pisar y lo rodean
+  // (muros, ventanas, estatuas…). Si lo rodea solo roca, null: de ahí se sale cavando.
+  enclosure(agent, max = 40) {
+    const seen = new Set([this.key(agent.x, agent.y)]), q = [[agent.x, agent.y]], walls = new Map();
+    let reached = 1;
+    while (q.length) {
+      const [x, y] = q.shift();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const nx = x + dx, ny = y + dy, k = this.key(nx, ny);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        if (!this.passable(nx, ny)) {
+          const s = this.structureAt(nx, ny);
+          if (s && !STRUCTURES[s.type].natural && s.type !== "stairs") walls.set(k, { x: nx, y: ny, type: s.type });
+          continue;
+        }
+        if (++reached > max) return null;
+        q.push([nx, ny]);
+      }
+    }
+    return walls.size ? [...walls.values()] : null;
+  }
+  // Por qué puede derribar esa construcción: "propia", "fortaleza" o "encerrado" (si es uno de los muros que lo encierran); o null.
+  demolishRight(agent, x, y, s) {
+    if (s.by === agent.name) return "propia";
+    if (agent.fortress && this.fortressAt(x, y)?.key === agent.fortress) return "fortaleza";
+    if (!STRUCTURES[s.type].passable && this.enclosure(agent)?.some(w => w.x === x && w.y === y)) return "encerrado";
+    return null;
+  }
   damageStructure(x, y, dmg, by) {
     const k = this.key(x, y), s = this.structures[k];
     if (!s) return;
@@ -2590,6 +2636,19 @@ export class World {
         this.emit("build", `${a.name} construyó ${t.structure} en (${t.tx},${t.ty}).`, { agent: a.id });
         a.task = null; a.lastResult = `Construiste ${t.structure} en (${t.tx},${t.ty}).`;
         if (t.structure === "tomb") this.bury(a, t.tx, t.ty);
+        return;
+      }
+      case "demolish": {
+        const k = this.key(t.tx, t.ty), s = this.structures[k];
+        if (!s || s.type !== t.structure) { a.task = null; a.lastResult = `El ${t.structure} de (${t.tx},${t.ty}) ya no está.`; return; }
+        if ((t.work -= this.workRate(a, t)) > 0) return;
+        const back = Object.fromEntries(Object.entries(STRUCTURES[s.type].cost).map(([item, n]) => [item, Math.floor(n / 2)]).filter(([, n]) => n > 0));
+        delete this.structures[k];
+        if (this.chests[k]) { delete this.chests[k]; delete this.chestQuality?.[k]; }
+        put(inv, back);
+        this.gainXp(a, "construccion", 1);
+        this.emit("demolish", `${a.name} derribó ${s.type} en (${t.tx},${t.ty}).`, { agent: a.id });
+        a.task = null; a.lastResult = `Derribaste ${s.type} en (${t.tx},${t.ty})${Object.keys(back).length ? ` y recuperaste ${fmtInv(back)}` : ""}.`;
         return;
       }
       case "search": {
@@ -2758,6 +2817,7 @@ export class World {
         wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionOf(agent.x, agent.y)?.name,
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
         fortress: f ? f.name : null, home: this.homeView(agent), role, crew_bonus: this.hasCrew(agent),
+        ...(() => { const e = this.enclosure(agent); return e ? { enclosed: `Quedaste encerrado: caminando no salís. Podés derribar con demolish uno de estos muros: ${e.slice(0, 4).map(w => `${w.type} (${w.x},${w.y})`).join(", ")}.` } : {}; })(),
         pending_proposal_from: Object.values(this.agents).filter(o => o.proposal?.with === agent.id && this.tick - o.proposal.tick < 60).map(o => o.name),
         ...this.progressView(agent),
       },
