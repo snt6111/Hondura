@@ -6,7 +6,7 @@ import { WEAPONS } from "../src/combat.js";
 import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, goalCond, DEFAULT_PRIO, setMeta, metaView } from "./capataz.js";
 import { rules } from "../src/actions.js";
 import { Vinculos, relationLabel } from "./social.js";
-import { Memoria, importantEntry } from "./memoria.js";
+import { Memoria, Saber, importantEntry } from "./memoria.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -265,6 +265,36 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.match(pr, /\(-3 de salud\)/);
   m.socialText = "Lo que sabés de los que tenés cerca:\n- Ama (amistad): me dio 1 berries.";
   assert.ok(m.forPrompt().includes("- Ama (amistad)"));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// lecciones con votos: la reflexión confirma, desmiente, corrige o agrega; las más confirmadas van primero y se heredan
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "votos-"));
+  const m = new Memoria(dir, "Votos");
+  m.setLessons("- Llevar comida antes de bajar\n- Fogón cerca de la cama\n- Pelear solo contra lo chico");
+  assert.deepEqual(m.data.lessons, ["Llevar comida antes de bajar", "Fogón cerca de la cama", "Pelear solo contra lo chico"], "la respuesta al estilo de antes sigue andando");
+  assert.match(m.reflectionPrompt("Votos", "prueba"), /1\. \(2\) Llevar comida antes de bajar/, "la reflexión ve los votos");
+  m.setLessons("SI 2\nNO 3\nEDITAR 1: Llevar comida y una antorcha antes de bajar\nNUEVA: Cerrar el cuarto con una puerta\nesto no es nada");
+  assert.equal(m.data.lessons[0], "Fogón cerca de la cama", "la confirmada sube");
+  assert.equal(m.votesOf("Fogón cerca de la cama"), 3);
+  assert.ok(m.data.lessons.includes("Llevar comida y una antorcha antes de bajar"), "la editada reemplaza a la vieja");
+  assert.ok(m.data.lessons.includes("Cerrar el cuarto con una puerta"), "la nueva entra");
+  assert.equal(m.votesOf("Pelear solo contra lo chico"), 1);
+  const i3 = m.data.lessons.indexOf("Pelear solo contra lo chico") + 1;
+  m.setLessons(`NO ${i3}`);
+  assert.ok(!m.data.lessons.includes("Pelear solo contra lo chico"), "con 0 votos se borra");
+  for (let k = 0; k < 10; k++) m.setLessons(`NUEVA: lección número ${k}`);
+  assert.equal(m.data.lessons.length, 8, "como mucho 8");
+  assert.equal(m.data.lessons[0], "Fogón cerca de la cama", "las de más votos quedan");
+  assert.deepEqual(m.topLessons(1), ["Fogón cerca de la cama"]);
+  // el saber de la colonia guarda los votos y se queda con las más confirmadas; lee el archivo de antes
+  fs.writeFileSync(path.join(dir, "saber-de-la-colonia.json"), JSON.stringify(["(Viejo) Cavar de a dos"]));
+  const sb = new Saber(dir);
+  assert.deepEqual(sb.list, ["(Viejo) Cavar de a dos"]);
+  sb.inherit("Votos", m.topLessons(), l => m.votesOf(l));
+  assert.equal(sb.list[0], "(Votos) Fogón cerca de la cama", "la más confirmada primero");
+  assert.equal(new Saber(dir).list.length, 4, "se guarda en disco");
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

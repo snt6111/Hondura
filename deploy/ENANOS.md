@@ -23,8 +23,8 @@ Los enanos solo piensan cuando no están ocupados o cuando pasa algo urgente (un
 Cada enano tiene **memoria propia**, que se guarda en el disco de la app y sobrevive a reinicios y actualizaciones:
 
 1. **Diario.** Anota lo que hizo, si le salió bien o mal, los resultados de sus tareas, lo que oyó, cuando lo lastimaron y a dónde viajó. Antes de cada decisión lee sus últimas 15 entradas y cuántas veces le salió bien o mal cada acción. Así evita repetir errores y insiste en lo que funciona.
-2. **Lecciones.** Cada 30 entradas nuevas del diario (`REFLECT_EVERY`), aprovecha un momento tranquilo para releer todo y escribir hasta 8 reglas propias, por ejemplo "comer cuando el hambre pase de 50" o "no excavar de noche sin lanza". Conserva las que siguen sirviendo y corrige las que fallaron. Después las tiene en cuenta en cada decisión.
-3. **Saber de la colonia.** Cuando un enano muere, sus mejores lecciones quedan para los demás, como lo que aprendieron "los que vinieron antes".
+2. **Lecciones.** Cada 30 entradas nuevas del diario (`REFLECT_EVERY`), aprovecha un momento tranquilo para releer todo y revisar hasta 8 reglas propias, por ejemplo "no excavar de noche sin lanza". Cada lección tiene **votos**: en cada reflexión el enano dice cuáles se cumplieron otra vez (`SI n`, suma uno), cuáles desmintió la experiencia (`NO n`, resta uno; con 0 se borra), cuáles corrige (`EDITAR n: …`) y cuáles agrega (`NUEVA: …`, arranca con 2). Las más confirmadas van primero y, si sobran, se pierden las de menos votos. La idea viene de ExpeL (2023). Después las tiene en cuenta en cada decisión.
+3. **Saber de la colonia.** Cuando un enano muere, sus 3 lecciones con más votos quedan para los demás, como lo que aprendieron "los que vinieron antes". El saber guarda las 8 más confirmadas.
 
 4. **Linajes.** Si un enano muere, entra su heredero/a (Brasa II, Brasa III…) con las lecciones del anterior. Si hay un bebé esperando en el mundo, nace como ese bebé. La colonia nunca se queda vacía.
 
