@@ -5,7 +5,7 @@ import { VALUE, QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE } from "./mat
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from "./skills.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, CHAINS, trainCost, trainGain } from "./merits.js";
 import { HOME_STEPS } from "./hogar.js";
-import { ITEM_USE } from "./objetos.js";
+import { ITEM_USE, KEEP_ON } from "./objetos.js";
 import { RELIC_EFFECTS } from "./terreno.js";
 
 const str = (description, extra = {}) => ({ type: "string", description, ...extra });
@@ -109,6 +109,8 @@ export function rules() {
     structures: Object.fromEntries(Object.entries(STRUCTURES).filter(([, v]) => !v.natural)),
     items: ITEM_USE, // para qué sirve lo que no es solo comida, arma, armadura ni ingrediente (src/objetos.js)
     relics: Object.fromEntries(Object.entries(RELIC_EFFECTS).map(([k, v]) => [k, v.says])), // reliquias "<tipo>_de_<lugar>" (src/terreno.js)
+    // lo que conviene llevar encima y no guardar: objetos y tipos de reliquia que hacen efecto llevados (el capataz lo usa)
+    carry: { items: KEEP_ON, relics: Object.keys(RELIC_EFFECTS).filter(k => RELIC_EFFECTS[k].work || RELIC_EFFECTS[k].xp || RELIC_EFFECTS[k].sight) },
     vocations: VOCATIONS,
     legend: LEGEND,
     farming: { crops: CROPS, seasons: SEASONS, days_per_season: 30 },
