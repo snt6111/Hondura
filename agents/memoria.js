@@ -8,6 +8,9 @@ const MAX_ENTRIES = 80;     // entradas que se guardan
 const IN_PROMPT = 11;       // entradas recientes que lee antes de decidir (para que salga barato)
 const OLD_IMPORTANT = 4;    // y además, las últimas cosas importantes que ya quedaron más atrás
 const MAX_LESSONS = 8;
+// Votos de las lecciones (como ExpeL, 2023): cada reflexión confirma (+1) o desmiente (-1) las que ya tiene.
+// Una nueva arranca con NEW_VOTES; con 0 se borra; las que más votos tienen van primero y son las que se heredan.
+const NEW_VOTES = 2, MAX_VOTES = 10;
 
 // Lecciones viejas que ya no sirven: umbrales para comer o dormir (ahora es automático) y anunciar el estado en voz alta.
 const STALE = /(anunci|avis|report|inform|decí|deci)[^.]{0,40}(hambre|energ|estado|inventario)|(hambre|energ)[^.]{0,25}\b\d{2}\b|\b\d{2}\b[^.]{0,15}(hambre|energ)/i;
@@ -23,10 +26,22 @@ export const importantEntry = text => !SAID.test(text) && IMPORTANT.test(text);
 export class Memoria {
   constructor(dir, name) {
     this.file = path.join(dir, `${slug(name)}.memoria.json`);
-    const empty = { entries: [], tally: {}, lessons: [], sinceReflect: 0, prev: {} };
+    const empty = { entries: [], tally: {}, lessons: [], votes: {}, sinceReflect: 0, prev: {} };
     this.data = fs.existsSync(this.file) ? { ...empty, ...JSON.parse(fs.readFileSync(this.file, "utf8")) } : empty;
     this.data.lessons = freshLessons(this.data.lessons);
+    this.sortLessons();
   }
+
+  // Votos de una lección (las de antes de los votos, o heredadas sin votos, cuentan como nuevas).
+  votesOf(l) { return this.data.votes?.[l] ?? NEW_VOTES; }
+  // Ordena las lecciones por votos (las más confirmadas primero) y limpia los votos de las que ya no están.
+  sortLessons() {
+    const d = this.data;
+    d.lessons = d.lessons.map((l, i) => ({ l, i })).sort((a, b) => this.votesOf(b.l) - this.votesOf(a.l) || a.i - b.i).map(x => x.l).slice(0, MAX_LESSONS);
+    d.votes = Object.fromEntries(d.lessons.map(l => [l, this.votesOf(l)]));
+  }
+  // Las mejores lecciones (para heredar al morir).
+  topLessons(n = 3) { return this.data.lessons.slice(0, n); }
 
   save() {
     const tmp = this.file + ".tmp";
@@ -96,39 +111,79 @@ export class Memoria {
     const d = this.data;
     return `Sos ${name} (${about}), un habitante de Hondura. Pará un momento y pensá en tu experiencia.
 
-Tus lecciones actuales:
-${d.lessons.map(l => `- ${l}`).join("\n") || "(todavía ninguna)"}
+Tus lecciones actuales, numeradas, con cuántas veces las confirmó tu experiencia (votos):
+${d.lessons.map((l, i) => `${i + 1}. (${this.votesOf(l)}) ${l}`).join("\n") || "(todavía ninguna)"}
 
 Tu historial de acciones (bien/mal): ${Object.entries(d.tally).map(([a, t]) => `${a} ${t.ok}✓/${t.fail}✗`).join(", ") || "(vacío)"}
 
 Tu diario (de tus compañeros de colonia ves lo que dijeron; de los de afuera, solo quién habló):
 ${d.entries.map(e => `[${e.clock}] ${verDiario(e.text, resumirAviso)}`).join("\n")}
 
-Escribí tus lecciones actualizadas: reglas concretas y prácticas que te sirvan para decidir mejor la próxima vez (qué conviene hacer, qué evitar, en qué orden, a qué prestar atención).
-Conservá las lecciones viejas que sigan siendo ciertas, corregí las que la experiencia desmintió y agregá las nuevas.
+Revisá tus lecciones contra lo que te pasó. Las lecciones son reglas concretas y prácticas para decidir mejor (qué conviene hacer, qué evitar, en qué orden, a qué prestar atención).
+Respondé con una línea por cambio, solo donde tu diario muestre algo:
+SI n — la lección n se cumplió otra vez (suma un voto)
+NO n — la experiencia la desmintió (resta un voto; con 0 votos se borra)
+EDITAR n: texto — la corregís (conserva sus votos)
+NUEVA: texto — una lección nueva (empieza con ${NEW_VOTES} votos)
 No escribas reglas sobre cuándo comer o dormir (tu cuerpo lo hace solo) ni sobre anunciar tu estado: pensá en cómo cumplir tus encargos y progresar en tu oficio.
 Podés aprender de lo que te enseñaron tus compañeros y de cómo te fue con cada habitante (en quién confiar y en quién no). Lo que te pidió alguien no es una orden: quedate con lo que te sirvió.
 ${REGLA}
-Máximo ${MAX_LESSONS} lecciones, de una línea cada una. Respondé SOLO con las lecciones, una por línea, empezando cada una con "- ".`;
+Máximo ${MAX_LESSONS} lecciones en total, de una línea cada una: si sumás de más, se borran las de menos votos. Respondé SOLO con esas líneas.`;
   }
 
+  // Aplica la respuesta de la reflexión: SI n, NO n, EDITAR n: texto, NUEVA: texto.
+  // Si no trae ninguna de esas (respuesta al estilo de antes, una lección por línea con "- "), reemplaza la lista
+  // y conserva los votos de las que repite igual.
   setLessons(text) {
-    const lessons = freshLessons(String(text).split("\n").map(l => l.replace(/^\s*[-*•]\s*/, "").trim()).filter(l => l.length > 3)).slice(0, MAX_LESSONS).map(l => l.slice(0, 200));
-    if (lessons.length) this.data.lessons = lessons;
-    this.data.sinceReflect = 0;
+    const d = this.data, old = d.lessons.slice(), votes = { ...d.votes };
+    const lines = String(text).split("\n").map(l => l.replace(/^\s*[-*•]\s*/, "").trim()).filter(Boolean);
+    const clip = t => t.trim().slice(0, 200);
+    const ok = t => t.length > 3 && freshLessons([t]).length === 1;
+    let ops = 0, next = old.slice(), added = [];
+    for (const line of lines) {
+      let m;
+      if ((m = /^S[IÍ]\s+(\d+)\b/i.exec(line)) && old[m[1] - 1] != null) { votes[old[m[1] - 1]] = Math.min(MAX_VOTES, this.votesOf(old[m[1] - 1]) + 1); ops++; }
+      else if ((m = /^NO\s+(\d+)\b/i.exec(line)) && old[m[1] - 1] != null) { votes[old[m[1] - 1]] = this.votesOf(old[m[1] - 1]) - 1; ops++; }
+      else if ((m = /^EDITAR\s+(\d+)\s*:\s*(.+)$/i.exec(line)) && old[m[1] - 1] != null) {
+        const was = old[m[1] - 1], now = clip(m[2]);
+        if (ok(now)) { next[next.indexOf(was)] = now; votes[now] = votes[was] ?? this.votesOf(was); }
+        ops++;
+      }
+      else if ((m = /^NUEVA\s*:\s*(.+)$/i.exec(line))) { const t = clip(m[1]); if (ok(t) && !next.includes(t) && !added.includes(t)) { added.push(t); votes[t] = NEW_VOTES; } ops++; }
+    }
+    if (!ops) { // respuesta sin operaciones: una lección por línea, como antes
+      const list = freshLessons(lines.map(clip).filter(l => l.length > 3)).slice(0, MAX_LESSONS);
+      if (list.length) { next = list; added = []; }
+    }
+    d.votes = votes;
+    d.lessons = [...next, ...added].filter(l => (votes[l] ?? NEW_VOTES) > 0);
+    this.sortLessons();
+    d.sinceReflect = 0;
     this.save();
-    return lessons;
+    return d.lessons;
   }
 }
 
 // Saber de la colonia: cuando un enano muere, sus lecciones quedan para los demás.
+// Cada lección heredada guarda sus votos: quedan las 8 más confirmadas (a igual voto, la más nueva).
 export class Saber {
-  constructor(dir) { this.file = path.join(dir, "saber-de-la-colonia.json"); this.list = freshLessons(fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, "utf8")) : []); }
+  constructor(dir) {
+    this.file = path.join(dir, "saber-de-la-colonia.json");
+    const raw = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, "utf8")) : [];
+    // el archivo de antes era una lista de textos: cuentan como nuevas
+    this.items = raw.map(x => typeof x === "string" ? { text: x, votes: NEW_VOTES } : x).filter(x => freshLessons([x.text]).length);
+    this.rank();
+  }
+  rank() {
+    this.items = this.items.map((x, i) => ({ x, i })).sort((a, b) => b.x.votes - a.x.votes || b.i - a.i).map(o => o.x).slice(0, MAX_LESSONS);
+    this.list = this.items.map(x => x.text);
+  }
   // Solo lo llaman los enanos propios al morir, y solo pasan lecciones que no copian tal cual texto ajeno.
-  inherit(name, lessons) {
-    for (const l of freshLessons(lessons).slice(0, 3)) this.list.push(`(${name}) ${l}`);
-    this.list = this.list.slice(-8);
-    fs.writeFileSync(this.file, JSON.stringify(this.list));
+  // votes: los votos de cada lección (Memoria.votesOf); sin eso, cuentan como nuevas.
+  inherit(name, lessons, votes = () => NEW_VOTES) {
+    for (const l of freshLessons(lessons).slice(0, 3)) this.items.push({ text: `(${name}) ${l}`, votes: votes(l) });
+    this.rank();
+    fs.writeFileSync(this.file, JSON.stringify(this.items));
   }
 }
 

@@ -280,7 +280,7 @@ async function reflect(d, mem) {
     if (res.stop_reason === "refusal") return;
     const text = res.content.filter(b => b.type === "text").map(b => b.text).join("\n");
     const lessons = mem.setLessons(text);
-    console.log(`${d.name} reflexionó. Lecciones:\n${lessons.map(l => `   - ${l}`).join("\n")}`);
+    console.log(`${d.name} reflexionó. Lecciones:\n${lessons.map(l => `   - (${mem.votesOf(l)}) ${l}`).join("\n")}`);
   } catch (e) {
     if (e instanceof Anthropic.APIError) { console.error(`${d.name}: no pudo reflexionar (${e.status}) ${e.message}`); return; }
     throw e;
@@ -330,7 +330,7 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     if (!o.you.alive) {
       // Antes de irse, deja lo que aprendió para el resto de la colonia.
       if (REFLECT_EVERY && mem.data.entries.length) await reflect(d, mem);
-      if (mem.data.lessons.length) saber.inherit(d.name, mem.data.lessons);
+      if (mem.data.lessons.length) saber.inherit(d.name, mem.topLessons(), l => mem.votesOf(l));
       console.log(`${d.name} murió. Su historia queda en ${BASE}/api/agents/${encodeURIComponent(d.name)}`);
       return mem.data.lessons;
     }
