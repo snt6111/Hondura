@@ -8,7 +8,7 @@ import { TAME_FOOD, PEN_RANGE, MAX_PEN, BEAST_RENOWN, tameChance, trophyOf } fro
 import { SEASON_TEMP, UNDERGROUND_TEMP, HEAT, COLD, HOT, DISEASES, IMMUNE_TICKS, CHANCE, tempWord, diseaseFactor, sickView } from "./health.js";
 import { MOOD_START, GOOD_FOOD, DEMANDS, moodWord, moodFactor, feel, moodTarget } from "./mood.js";
 import { EVENT_CHANCE, COLD_SNAP_DAYS, COLD_SNAP_DROP, REQUEST_EVERY, REQUEST_DAYS, REQUEST_HONOR, REQUESTS, howWell, pickEvent, makePrehistory, ruinLore } from "./director.js";
-import { AI_WAIT_TICKS, MAX_QUEUE, CHRONICLE_EVERY_MS, SUMMARY_EVERY_MS, MAX_WORLD_CHRONICLE, MAX_MASTERWORKS, checkAnswer, ruleMasterworkName } from "./narrator.js";
+import { AI_WAIT_TICKS, MAX_QUEUE, CHRONICLE_EVERY_MS, SUMMARY_EVERY_MS, MAX_WORLD_CHRONICLE, MAX_MASTERWORKS, LEADER_EVERY_MS, ENVOY_COOLDOWN_DAYS, CRISIS_TICKS, CRISIS_REACTIONS, checkAnswer, ruleMasterworkName, clean } from "./narrator.js";
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash } from "./terrain.js";
@@ -253,6 +253,7 @@ export const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y))
 export const colDist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs((a.y % STRIDE) - (b.y % STRIDE)));
 
 // Lo que el cronista del mundo no lee: lo que escriben los habitantes y sus propios avisos.
+const CRISIS_ALLOWED = new Set(["eat", "sleep", "say", "note"]);
 const AI_SKIP_EVENTS = new Set(["say", "offer", "world_chronicle", "masterwork_name"]);
 
 export class World {
@@ -902,6 +903,7 @@ export class World {
   // fromPlan: la acción la pide la orden larga del habitante, no el habitante.
   act(agent, action, args = {}, fromPlan = false) {
     if (!agent.alive) return fail("Estás muerto. Tu historia terminó.");
+    if (agent.crisis?.until > this.tick && !CRISIS_ALLOWED.has(action)) return fail(`Estás en crisis (${agent.crisis.desc}): por un rato solo podés comer, dormir, hablar o anotar.`);
     if (action === "plan") return this.startPlan(agent, args.steps.map(st => ({ action: st.action, args: st.args || {}, times: st.times || 1 })), "orden larga");
     if (action === "dig_tunnel") return this.digTunnel(agent, int(args.x), int(args.y));
     // juntar varias unidades: una orden larga de un solo paso repetido
@@ -1159,6 +1161,19 @@ export class World {
         if (f.orders.length > 6) f.orders.shift();
         for (const id of f.members) if (id !== agent.id && this.agents[id]?.alive) this.notify(this.agents[id], `Nueva orden de ${agent.name} (${role}): ${text}`);
         return ok("Orden publicada en el tablero de la fortaleza.");
+      }
+      case "send_envoy": {
+        const f = this.fortressOf(agent);
+        if (!f || f.roles[agent.id] !== "cabecilla") return fail("Solo el cabecilla manda enviados a los pueblos vecinos.");
+        const civ = this.civByName(args.to);
+        if (!civ) return fail(`No hay un pueblo llamado ${args.to}. Los pueblos son: ${this.civs.map(c => c.name).join(", ")}.`);
+        if ((f.envoyAt ?? -Infinity) + ENVOY_COOLDOWN_DAYS * TICKS_PER_DAY > this.tick) return fail(`Ya mandaste un enviado hace poco: se puede uno cada ${ENVOY_COOLDOWN_DAYS} días.`);
+        const message = clean(args.message, 300);
+        if (!message) return fail("El enviado necesita un mensaje.");
+        f.envoyAt = this.tick;
+        this.aiAsk("embajada", { civ: civ.name, kind: kindOf(civ).desc, warlike: !!kindOf(civ).warlike, relation: this.relation(f, civ), fortress: f.name, wealth: this.wealth(f), message }, f.key);
+        this.fortressLog(f, `${agent.name} mandó un enviado a ${civ.name}.`);
+        return ok(`Mandaste un enviado a ${civ.name}. Su líder va a contestar en un rato (a más tardar mañana).`);
       }
       case "write_chronicle": {
         const f = this.fortressOf(agent);
@@ -1833,7 +1848,11 @@ export class World {
     const now = moodWord(a.mood);
     if (now !== before && (now === "en crisis" || before === "en crisis")) {
       this.notify(a, now === "en crisis" ? "Estás en crisis: todo te cuesta mucho más. Comer bien, dormir en una cama y estar cerca de los tuyos ayuda." : "Saliste de la crisis.");
-      if (now === "en crisis") this.emit("crisis", `${a.name} está en crisis.`, { agent: a.id });
+      if (now === "en crisis") {
+        this.emit("crisis", `${a.name} está en crisis.`, { agent: a.id });
+        const f = this.fortressOf(a);
+        this.aiAsk("crisis", { name: a.name, vocation: a.vocation, why: moodTarget(a, this.tick).why.filter(([, d]) => d < 0).slice(0, 3).map(([t]) => t), has_brew: !!a.inventory.brew, fortress: f?.name || null }, a.id);
+      }
     }
   }
   // Una vez por día: lo que exige cada cargo y los muertos sin enterrar.
@@ -1902,6 +1921,17 @@ export class World {
         this.aiAsk("cronica", { from: evs[0].clock, to: evs.at(-1).clock, events: pick.map(e => String(e.text).slice(0, 160)) });
       }
     }
+    this.aiClock.leaders ||= {};
+    for (const civ of Object.values(this.fortresses).length ? this.civs : []) {
+      this.aiClock.leaders[civ.id] ??= now;
+      if (now - this.aiClock.leaders[civ.id] < LEADER_EVERY_MS || (this.aiQueue || []).some(r => r.kind === "lider" && r.about === civ.id)) continue;
+      this.aiClock.leaders[civ.id] = now;
+      const k = kindOf(civ);
+      this.aiAsk("lider", {
+        civ: civ.name, kind: k.desc, warlike: !!k.warlike, sells: Object.keys(k.sells), likes: k.buys,
+        fortresses: Object.values(this.fortresses).filter(f => this.fortressMembers(f).length).slice(0, 8).map(f => ({ name: f.name, relation: this.relation(f, civ), feeling: relationWord(this.relation(f, civ)), wealth: this.wealth(f), members: this.fortressMembers(f).length, caravan_there: f.caravan?.civ === civ.id, owes_tribute: f.tribute?.civ === civ.id })),
+      }, civ.id);
+    }
     if (now - this.aiClock.summary >= SUMMARY_EVERY_MS && !pending("resumen")) {
       this.aiClock.summary = now;
       const days = (this.worldChronicle || []).filter(e => e.kind === "día").slice(-7).map(e => e.text);
@@ -1913,6 +1943,58 @@ export class World {
       (this.worldChronicle ||= []).push({ day: Math.floor(this.tick / TICKS_PER_DAY) + 1, clock: this.clock(), kind: req.kind === "cronica" ? "día" : "semana", text: v.text });
       this.worldChronicle = this.worldChronicle.slice(-MAX_WORLD_CHRONICLE);
       this.emit("world_chronicle", req.kind === "cronica" ? "El cronista del mundo escribió una entrada nueva." : "El cronista del mundo escribió el resumen de la semana.");
+    } else if (req.kind === "lider") {
+      const civ = this.civs.find(c => c.id === req.about), f = Object.values(this.fortresses).find(o => o.name.toLowerCase() === v.fortress.toLowerCase());
+      if (!civ || !f) return;
+      const said = v.message ? ` Mandan a decir: «${v.message}»` : "";
+      if (v.action === "regalo") {
+        this.changeRelation(f, civ, 5);
+        const lead = this.fortressMembers(f).find(a => f.roles[a.id] === "cabecilla"), item = Object.keys(kindOf(civ).sells)[0];
+        if (lead && item) put(lead.inventory, { [item]: 2 });
+        this.tellFortress(f, `${civ.name} le manda un regalo a ${f.name}${lead && item ? ` (2 ${item} para ${lead.name})` : ""}.${said}`);
+      } else if (v.action === "caravana") {
+        if (!this.sendCaravan(f, 0, Math.random, civ)) return;
+        if (said) this.tellFortress(f, said.trim());
+      } else if (v.action === "pedir_tributo") {
+        if (!kindOf(civ).warlike || f.tribute) return;
+        this.demandTribute(f, civ);
+        if (said) this.tellFortress(f, said.trim());
+      } else if (v.action === "amenazar") {
+        this.changeRelation(f, civ, -5);
+        this.tellFortress(f, `${civ.name} amenaza a ${f.name}.${said}`);
+      } else return;
+      this.fortressLog(f, `${civ.name}: ${v.action.replace("_", " ")}.`);
+      (this.civLog ||= []).push({ day: Math.floor(this.tick / TICKS_PER_DAY) + 1, civ: civ.name, fortress: f.name, action: v.action });
+      this.civLog = this.civLog.slice(-20);
+    } else if (req.kind === "embajada") {
+      const f = this.fortresses[req.about], civ = this.civByName(req.data.civ);
+      if (!f || !civ) return;
+      const d = { paz: 10, trato: 3, rechazo: 0, ofensa: -10 }[v.outcome];
+      this.changeRelation(f, civ, d);
+      if (v.outcome === "trato") this.sendCaravan(f, 0, Math.random, civ);
+      const word = { paz: "acepta la paz", trato: "acepta un trato y manda una caravana", rechazo: "no acepta", ofensa: "se ofendió" }[v.outcome];
+      this.tellFortress(f, `${civ.name} contestó a tu enviado: ${word} (relación ${d >= 0 ? "+" : ""}${d}).${v.reply ? ` «${v.reply}»` : ""}`);
+      this.fortressLog(f, `${civ.name} contestó al enviado: ${word}.`);
+    } else if (req.kind === "crisis") {
+      const a = this.agents[req.about];
+      if (!a?.alive) return;
+      let r = v.reaction;
+      const items = Object.keys(a.inventory).filter(k => a.inventory[k] > 0 && !VALUABLES.has(k));
+      if (r === "rabieta" && !items.length) r = "llora";
+      if (r === "se_emborracha" && !a.inventory.brew) r = "llora";
+      let desc;
+      if (r === "se_encierra" || r === "vaga") { desc = r === "vaga" ? "anda vagando sin rumbo" : "se encerró a solas"; a.task = null; a.plan = null; a.crisis = { until: this.tick + CRISIS_TICKS, desc }; }
+      else if (r === "rabieta") { const it = items[Math.floor(Math.random() * items.length)], n = Math.ceil(a.inventory[it] / 2); take(a.inventory, { [it]: n }); desc = `rompió ${n} ${it} en un ataque de furia`; }
+      else if (r === "se_emborracha") { take(a.inventory, { brew: 1 }); feel(a, "se emborrachó para olvidar", 6, this.tick + TICKS_PER_DAY); desc = "se emborrachó"; a.crisis = { until: this.tick + CRISIS_TICKS / 3, desc }; }
+      else if (r === "pide_ayuda") {
+        desc = "pidió ayuda a los suyos";
+        const f = this.fortressOf(a);
+        if (f) this.tellFortress(f, `${a.name} está en crisis y pide ayuda${v.says ? `: «${v.says}»` : "."}`);
+        if (f && this.fortressMembers(f).some(o => o !== a && dist(o, a) <= 3)) feel(a, "lo acompañaron en la crisis", 8, this.tick + TICKS_PER_DAY);
+      } else desc = "lloró un largo rato";
+      this.notify(a, `En tu crisis ${desc}${v.says ? `: «${v.says}»` : "."}`);
+      this.chronicle(a, `En una crisis ${desc}.`);
+      this.emit("crisis_act", `${a.name}, en crisis, ${desc}${v.says ? `: «${v.says}»` : "."}`, { agent: a.id });
     } else if (req.kind === "obra") {
       const a = this.agents[req.about], { item } = req.data;
       (this.masterworks ||= []).push({ item, by: req.data.maker, name: v.name, desc: v.desc || "", day: Math.floor(this.tick / TICKS_PER_DAY) + 1 });
@@ -1928,6 +2010,12 @@ export class World {
   // Sin narrador (o sin respuesta a tiempo): la crónica y el resumen no se escriben; la obra recibe un nombre por regla.
   aiFallback(req) {
     if (req.kind === "obra") this.aiApply(req, { name: ruleMasterworkName(Math.random, req.data.maker), desc: "" });
+    else if (req.kind === "crisis") this.aiApply(req, { reaction: CRISIS_REACTIONS[Math.floor(Math.random() * CRISIS_REACTIONS.length)], says: "" });
+    else if (req.kind === "embajada") {
+      const civ = this.civByName(req.data.civ), f = this.fortresses[req.about];
+      const good = civ && f && this.relation(f, civ) >= 40;
+      this.aiApply(req, good ? { outcome: "trato", reply: "Los recibimos con gusto." } : { outcome: "rechazo", reply: "No tenemos nada que hablar." });
+    }
     return null;
   }
 
@@ -2060,16 +2148,19 @@ export class World {
       if (f.tribute) continue;
       const wealth = this.wealth(f);
       const civ = this.civs.find(c => kindOf(c).warlike && (this.relation(f, c) < 30 || (wealth > 300 && this.relation(f, c) < 60)));
-      if (!civ) continue;
-      f.tribute = { civ: civ.id, value: tributeOf(wealth), paid: 0, due: this.tick + TRIBUTE_DAYS * TICKS_PER_DAY };
-      this.tellFortress(f, `${civ.name} exige a ${f.name} un tributo de ${f.tribute.value} de valor antes del día ${Math.floor(f.tribute.due / TICKS_PER_DAY) + 1}, o atacará. Se paga con offer_trade a "${civ.name}" con want "nada".`);
-      this.fortressLog(f, `${civ.name} exigió un tributo de ${f.tribute.value}.`);
-      this.emit("tribute", `${civ.name} exige tributo a ${f.name}.`);
+      if (civ) this.demandTribute(f, civ);
     }
   }
+  // Un pueblo belicoso le exige tributo a una fortaleza.
+  demandTribute(f, civ) {
+    f.tribute = { civ: civ.id, value: tributeOf(this.wealth(f)), paid: 0, due: this.tick + TRIBUTE_DAYS * TICKS_PER_DAY };
+    this.tellFortress(f, `${civ.name} exige a ${f.name} un tributo de ${f.tribute.value} de valor antes del día ${Math.floor(f.tribute.due / TICKS_PER_DAY) + 1}, o atacará. Se paga con offer_trade a "${civ.name}" con want "nada".`);
+    this.fortressLog(f, `${civ.name} exigió un tributo de ${f.tribute.value}.`);
+    this.emit("tribute", `${civ.name} exige tributo a ${f.name}.`);
+  }
   // Una caravana del pueblo (con relación minRel o más) a una fortaleza, si no hay otra.
-  sendCaravan(f, minRel = 30, rnd = Math.random) {
-    const civs = this.civs.filter(c => this.relation(f, c) >= minRel);
+  sendCaravan(f, minRel = 30, rnd = Math.random, only = null) {
+    const civs = this.civs.filter(c => (!only || c === only) && this.relation(f, c) >= minRel);
     if (!civs.length || f.caravan) return false;
     const civ = civs[Math.floor(rnd() * civs.length)], k = kindOf(civ);
     const goods = Object.fromEntries(Object.entries(k.sells).map(([it, n]) => [it, Math.max(1, Math.round(n * (0.5 + rnd())))]));
@@ -2507,7 +2598,7 @@ export class World {
       time: { tick: this.tick, clock: this.clock(), night: this.isNight, season: (({ id, day, days_left, next }) => ({ name: id, day, days_left, next }))(this.season) },
       you: {
         name: agent.name, x: agent.x, y: agent.y, level: levelOfY(agent.y) ? `piso -${levelOfY(agent.y)} (${DEPTH_NAMES[levelOfY(agent.y)]})` : "superficie", alive: agent.alive,
-        hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health), mood: this.moodView(agent), temperature: `${tempWord(agent.temp ?? this.tempAt(agent.x, agent.y))} (${agent.temp ?? this.tempAt(agent.x, agent.y)}°)`, ...(agent.sick && { sick: sickView(agent) }),
+        hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health), mood: this.moodView(agent), temperature: `${tempWord(agent.temp ?? this.tempAt(agent.x, agent.y))} (${agent.temp ?? this.tempAt(agent.x, agent.y)}°)`, ...(agent.sick && { sick: sickView(agent) }), ...(agent.crisis?.until > this.tick && { crisis: agent.crisis.desc }),
         inventory: agent.inventory, doing: doingOf(agent), notes: agent.notes,
         plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),
