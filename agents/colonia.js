@@ -95,11 +95,18 @@ function paceMs() {
   return Math.max(MIN_GAP, (msLeft * colonySize) / callsLeft);
 }
 
+import { REGLA, dicho, marcar, marcarAviso, autor, esPropio, setColonia } from "./ajeno.js";
+
 // Lo que dice otro enano solo es novedad si te nombra (por tu nombre de pila: "Brasa" vale para "Brasa III").
-function chatter(text, myName) {
-  const m = /^.+? dice: "([\s\S]*)"$/.exec(String(text || ""));
-  if (!m) return false;
-  return !m[1].toLowerCase().includes(myName.split(" ")[0].toLowerCase());
+// Lo que viene de habitantes de afuera (charla, trueques, regalos, propuestas) no despierta a nadie: si no, cualquiera podría
+// gastar las decisiones de la colonia nombrando a un enano a cada rato. Con keepStrangers (el diario) se guarda igual,
+// y el enano lo lee en su próxima decisión normal.
+function chatter(text, myName, keepStrangers = false) {
+  const who = autor(text);
+  if (who && !keepStrangers && !esPropio(who)) return true;
+  const d = dicho(text);
+  if (!d || d.tipo !== "dice") return false;
+  return !d.texto.toLowerCase().includes(myName.split(" ")[0].toLowerCase());
 }
 
 // Avisos que no apuran: quedan en el diario y se ven en la próxima decisión, pero no despiertan al enano.
@@ -108,10 +115,16 @@ const QUIET = /^(Subiste a |Se te pudrió|Encontraste \S+: se puede sembrar|Se t
 const quiet = text => QUIET.test(String(text || ""));
 
 // Observación más corta: sin la leyenda del mapa (va una sola vez en el sistema) ni campos vacíos.
+// Todo lo que escribieron otros habitantes (lo que oyó, órdenes, crónica) va marcado como texto ajeno (ver ajeno.js).
 function compact(o) {
   const c = structuredClone(o);
   if (c.map) delete c.map.legend;
   delete c.you?.vocation_effect;
+  c.heard = heardFor(c.heard);
+  if (c.my_fortress) {
+    c.my_fortress.orders = (c.my_fortress.orders || []).map(x => ({ ...x, text: marcar(x.text) }));
+    c.my_fortress.chronicle = (c.my_fortress.chronicle || []).map(marcar);
+  }
   const prune = v => {
     if (Array.isArray(v)) return v.map(prune);
     if (v && typeof v === "object") {
@@ -125,6 +138,22 @@ function compact(o) {
   return prune(c);
 }
 
+// Lo que oyó, con techo: alguien podría llenar la bandeja a propósito (30 mensajes de 280 letras) para encarecer cada llamada.
+// Quedan los últimos 15 avisos, y de ellos como mucho 6 dichos de otros y unas 1.500 letras de texto ajeno.
+const HEARD_MAX = 15, SAID_MAX = 6, SAID_CHARS_MAX = 1500;
+function heardFor(list) {
+  const out = [];
+  let said = 0, chars = 0;
+  for (const h of (list || []).slice().reverse()) {
+    if (out.length >= HEARD_MAX) break;
+    const text = typeof h === "string" ? h : h.text || "";
+    const d = dicho(text);
+    if (d) { if (said >= SAID_MAX || chars + d.texto.length > SAID_CHARS_MAX) continue; said++; chars += d.texto.length; }
+    out.unshift({ clock: h.clock, text: marcarAviso(text) });
+  }
+  return out;
+}
+
 async function api(p, body, token) {
   const r = await fetch(BASE + p, {
     method: body ? "POST" : "GET",
@@ -136,7 +165,7 @@ async function api(p, body, token) {
 }
 
 const rules = await api("/api/rules");
-const guide = await (await fetch(BASE + "/guia")).text();
+const guide = `${await (await fetch(BASE + "/guia")).text()}\n\n${REGLA}`; // la regla del texto ajeno va en la parte fija (con caché)
 const tools = rules.actions.map(a => ({
   // Sin "strict": la API admite hasta 20 herramientas estrictas y el juego tiene más. El servidor valida cada acción igual.
   name: a.name, description: a.description,
@@ -246,7 +275,7 @@ ${guide}`;
     const o = await api("/api/look", null, token);
     if (!o.you) { console.error(`${d.name}: ${o.error}`); await sleep(30_000); continue; }
     if (heardLater.length) { o.heard = [...heardLater, ...(o.heard || [])]; heardLater = []; }
-    mem.observe(o, text => chatter(text, d.name));
+    mem.observe(o, text => chatter(text, d.name, true));
     if (!o.you.alive) {
       // Antes de irse, deja lo que aprendió para el resto de la colonia.
       if (REFLECT_EVERY && mem.data.entries.length) await reflect(d, mem);
@@ -298,7 +327,7 @@ ${guide}`;
     if (!budgetOk(urgent)) { await sleep(60_000); continue; }
     last = Date.now();
     if (reason === "charla") chatTimes.push(last);
-    const told = toldMe.length ? `Te hablaron (contestá solo si hace falta, y con una acción si prometés algo):\n${toldMe.map(t => `- ${t}`).join("\n")}\n\n` : "";
+    const told = toldMe.length ? `Te hablaron (contestá solo si hace falta, y con una acción si prometés algo):\n${toldMe.map(t => `- ${marcarAviso(t)}`).join("\n")}\n\n` : "";
     toldMe = [];
     // plan del día: la primera decisión de cada día de juego pide anotar un plan (va en la misma llamada, no gasta otra)
     const day = Number(/Día (\d+)/.exec(o.time.clock)?.[1] || 0);
@@ -335,5 +364,6 @@ ${guide}`;
 
 const colony = JSON.parse(fs.readFileSync(FILE, "utf8"));
 colonySize = colony.length;
+setColonia(colony.map(d => d.name));
 console.log(`Colonia de ${colony.length} enanos con ${MODEL} en ${BASE}. Tope: ${MAX_CALLS} llamadas por día.`);
 await Promise.all(colony.map((d, i) => sleep(i * 5000).then(() => lineage(d))));
