@@ -42,7 +42,7 @@ kill_timeout = "20s"
     grace_period = "15s"
     interval = "30s"
     method = "GET"
-    path = "/api/rules"
+    path = "/api/salud"       # respuesta chica; antes pedía /api/rules entero cada 30 segundos
     timeout = "5s"
 
 [[vm]]

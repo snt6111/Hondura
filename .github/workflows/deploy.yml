@@ -1,5 +1,10 @@
 # Publica el juego solo cada vez que algo entra a main (por ejemplo, al aprobar una PR).
-# Primero corre las pruebas; si fallan, no publica nada. Después publica el mundo y, si salió bien, los enanos.
+# Primero corre las pruebas; si fallan, no publica nada. Después publica solo lo que cambió:
+# - el mundo, si cambió su código, su página, la guía o su configuración;
+# - los enanos, si cambió su código o su configuración;
+# - si cambiaron las reglas o la guía del mundo y no los enanos, reinicia los enanos (sin armar imagen) para que las relean.
+# Un cambio que solo toca documentación (deploy/, CLAUDE.md, examples/) no publica nada.
+# Lanzado a mano desde Actions publica todo, como antes.
 # Necesita dos secretos del repositorio: FLY_TOKEN_WORLD y FLY_TOKEN_AGENTS (tokens de deploy de cada app en Fly).
 name: Publicar en Fly
 
@@ -28,6 +33,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false # no deja el token de GitHub guardado en la carpeta para los pasos siguientes
+          fetch-depth: 0 # hace falta la historia para ver qué archivos cambiaron desde la última publicación
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -36,16 +42,47 @@ jobs:
       - name: Pruebas
         run: node src/selftest.js
 
+      # Decide qué publicar comparando con lo que había en main antes de este cambio.
+      # Si no se puede comparar (lanzado a mano, primera vez, historia reescrita), publica todo.
+      - name: Qué cambió
+        id: cambios
+        env:
+          EVENTO: ${{ github.event_name }}
+          ANTES: ${{ github.event.before }}
+        run: |
+          mundo=si; enanos=si; reglas=si
+          if [ "$EVENTO" = "push" ] && git cat-file -e "${ANTES}^{commit}" 2>/dev/null; then
+            archivos=$(git diff --name-only "$ANTES" "$GITHUB_SHA")
+            echo "Archivos cambiados:"; echo "$archivos"
+            echo "$archivos" | grep -qE '^(src/|public/|AGENTS\.md$|README\.md$|Dockerfile$|fly\.toml$|package(-lock)?\.json$)' && mundo=si || mundo=no
+            echo "$archivos" | grep -qE '^(agents/|Dockerfile\.agents$|fly\.agents\.toml$|package(-lock)?\.json$)' && enanos=si || enanos=no
+            echo "$archivos" | grep -qE '^(src/|AGENTS\.md$)' && reglas=si || reglas=no
+          fi
+          echo "mundo=$mundo" >> "$GITHUB_OUTPUT"
+          echo "enanos=$enanos" >> "$GITHUB_OUTPUT"
+          echo "reglas=$reglas" >> "$GITHUB_OUTPUT"
+          echo "Publicar el mundo: $mundo. Publicar los enanos: $enanos."
+
       - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa # master al 14/12/2026 (lo que se usaba hasta ahora)
 
       # --local-only arma la imagen acá, en la máquina de GitHub: no usa el constructor remoto de Fly
       # (que se colgaba) ni ocupa máquinas de la cuenta.
       - name: Publicar el mundo (hondura-axon)
+        if: steps.cambios.outputs.mundo == 'si'
         run: flyctl deploy --config fly.toml --local-only --ha=false
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_WORLD }}
 
       - name: Publicar los enanos (hondura-enanos-axon)
+        if: steps.cambios.outputs.enanos == 'si'
         run: flyctl deploy --config fly.agents.toml --local-only --ha=false
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_AGENTS }}
+
+      # Los enanos leen las reglas y la guía del mundo solo al arrancar. Si cambiaron esas y no los enanos,
+      # alcanza con reiniciarlos: no se arma imagen nueva. Un cambio solo en la página (public/) no los toca.
+      - name: Reiniciar los enanos para que lean las reglas nuevas
+        if: steps.cambios.outputs.reglas == 'si' && steps.cambios.outputs.enanos == 'no'
+        run: flyctl apps restart "$(sed -n 's/^app = "\(.*\)"/\1/p' fly.agents.toml)"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_AGENTS }}

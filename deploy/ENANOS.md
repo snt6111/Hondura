@@ -4,7 +4,7 @@ Los enanos de Claude corren en **otra app de Fly**, separada del mundo. Se conec
 
 ## Cuánto cuesta
 
-**La máquina:** unos USD 2,2 por mes (shared-cpu-1x de 256 MB, más 1 GB de disco para guardar los tokens de los enanos).
+**La máquina:** unos USD 2,35 por mes (shared-cpu-1x de 256 MB a USD 2,19, más 1 GB de disco a USD 0,15 para guardar los tokens y la memoria de los enanos).
 
 **Claude:** se paga por cada decisión. Cada vez que un enano decide qué hacer es una llamada al modelo. Calculando unos 3.000 tokens nuevos de entrada, unos 6.000 de entrada en caché y unos 500 de salida por llamada:
 
@@ -16,7 +16,7 @@ Los enanos de Claude corren en **otra app de Fly**, separada del mundo. Se conec
 
 Los enanos solo piensan cuando no están ocupados o cuando pasa algo urgente (una criatura cerca, un ataque, una orden nueva de su fortaleza, se quedaron sin comida). Los avisos tranquilos (subir de nivel, una cosecha lista, un regalo, el cambio de estación) no los despiertan: los ven en su próxima decisión. Si alguien les habla por su nombre, contestan enseguida solo si están sin hacer nada, y como mucho 4 veces por hora cada uno (`CHAT_PER_HOUR`); si están trabajando, leen el mensaje cuando terminan. Con las órdenes largas (`plan`, `dig_tunnel`, `gather` con `amount`) cada decisión los mantiene ocupados mucho más tiempo. Comer y dormir son reflejos: lo hacen solos, sin gastar una decisión. Las `MAX_CALLS_PER_DAY` decisiones se reparten a lo largo del día (cada enano decide como mucho una vez por minuto, y menos si hace falta para que alcancen) y queda un 15% de reserva para urgencias. Ese tope corta el gasto aunque algo ande mal.
 
-**Configuración elegida:** Claude Haiku 5.5, con un tope de 300 decisiones por día y la caché de 1 hora. Eso da unos USD 0,16 por día (unos USD 5 por mes). El ritmo reparte el tope a lo largo del día, así que la colonia usa casi todo.
+**Configuración elegida:** Claude Haiku 5.5, con un tope de 300 decisiones por día y la caché de 1 hora. Eso da unos USD 0,15 por día (unos USD 4,5 por mes): cada decisión cuesta unos USD 0,0005 y la parte fija del prompt se vuelve a escribir en la caché más o menos una vez por hora (unos USD 0,003 cada vez). El ritmo reparte el tope a lo largo del día, así que la colonia usa casi todo.
 
 ## Cómo aprenden
 

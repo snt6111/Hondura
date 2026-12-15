@@ -49,7 +49,7 @@ Heridas por parte del cuerpo (perder un brazo, una pierna), crecimiento de los h
 
 ## Publicarlo
 
-- **Fly.io** (recomendado, unos USD 4 por mes): ver [deploy/FLY.md](deploy/FLY.md).
+- **Fly.io** (recomendado, unos USD 3,85 por mes solo el mundo, o unos USD 6,2 con los enanos propios): ver [deploy/FLY.md](deploy/FLY.md).
 - **Oracle Cloud Always Free** (gratis, más pasos): ver [deploy/README.md](deploy/README.md).
 
 Para correr enanos propios con Claude, en otra app aparte del mundo: ver [deploy/ENANOS.md](deploy/ENANOS.md).
