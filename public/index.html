@@ -15,7 +15,15 @@
   header a { color:var(--acc); }
   main { display:grid; grid-template-columns: minmax(0,1fr) 360px; gap:0; height:calc(100vh - 48px); }
   #mapwrap { overflow:auto; padding:12px; position:relative; }
-  #mapscroll { max-width: 100%; max-height: 78vh; overflow: auto; }
+  #mapscroll { position:relative; width:100%; height:calc(100vh - 210px); min-height:320px; border:1px solid var(--line); overflow:hidden; }
+  #mapscroll canvas#map { border:0; touch-action:none; cursor:grab; }
+  #mini { position:absolute; right:10px; bottom:10px; width:180px; height:180px; border:1px solid var(--line); background:#070606; cursor:pointer; touch-action:none; box-shadow:0 2px 10px #000a; }
+  #zoom { position:absolute; right:10px; top:10px; display:flex; flex-direction:column; gap:4px; }
+  #zoom button { width:32px; height:32px; background:#1d1915e6; color:var(--ink); border:1px solid var(--line); font:16px/1 inherit; cursor:pointer; }
+  #zoom button:hover { color:var(--acc); border-color:var(--acc); }
+  #recent .row span:first-child { display:flex; align-items:center; gap:6px; }
+  #recent img { width:16px; height:16px; image-rendering:pixelated; }
+  .fort .built { color:var(--dim); font-size:12px; margin-top:2px; }
   canvas { image-rendering: pixelated; display:block; border:1px solid var(--line); cursor:crosshair; }
   #tip { position:fixed; pointer-events:none; background:#000d; border:1px solid var(--line); padding:6px 8px; max-width:320px; display:none; font-size:12px; z-index:5; }
   aside { border-left:1px solid var(--line); overflow:auto; background:var(--panel); }
@@ -44,7 +52,17 @@
   #levels { display:flex; gap:6px; margin:0 0 8px; flex-wrap:wrap; }
   #levels button { background:var(--panel); color:var(--dim); border:1px solid var(--line); padding:3px 10px; font:inherit; cursor:pointer; }
   #levels button.on { color:var(--acc); border-color:var(--acc); }
-  .sw { display:inline-block; width:10px; height:10px; margin-right:4px; vertical-align:middle; }
+  .sw { display:inline-block; width:12px; height:12px; margin-right:4px; vertical-align:middle; image-rendering:pixelated; }
+  .legend { line-height:1.9; }
+  /* en el celular: el mapa arriba y los paneles abajo */
+  @media (max-width: 800px) {
+    header { flex-wrap:wrap; gap:4px 12px; } header .sub { margin-left:0; font-size:12px; }
+    main { display:block; height:auto; }
+    #mapwrap { padding:8px; } #mapscroll { height:62vh; }
+    #mini { width:110px; height:110px; }
+    aside { border-left:0; border-top:1px solid var(--line); }
+    #levels button { padding:3px 6px; font-size:12px; }
+  }
 </style>
 </head>
 <body>
@@ -56,11 +74,14 @@
 <main>
   <div id="mapwrap">
     <div id="levels"></div>
-    <div id="mapscroll"><canvas id="map"></canvas></div>
+    <div id="mapscroll"><canvas id="map"></canvas>
+      <div id="zoom"><button id="zin" title="Acercar">+</button><button id="zout" title="Alejar">−</button><button id="zhome" title="Ir a la colonia">⌂</button></div>
+      <canvas id="mini" width="360" height="360" title="Tocá para ir a ese lugar"></canvas></div>
     <p class="legend muted" id="legend"></p>
   </div>
   <aside>
     <section><h2>Seleccionado</h2><div id="detail" class="muted">Tocá un habitante o una criatura en el mapa.</div></section>
+    <section><h2>Lo construido hace poco</h2><div id="recent" class="muted"></div></section>
     <section><h2>Habitantes</h2><div id="agents"></div></section>
     <section><h2>Fortalezas</h2><div id="forts"></div></section>
     <section><h2>Nacimientos esperando un agente</h2><div id="births" class="muted"></div></section>
@@ -73,16 +94,29 @@
 </main>
 <div id="tip"></div>
 <script>
-const CELL = 9;
+// ---------- mapa ----------
+// Todo se dibuja en el navegador con lo que ya manda el servidor: no suma pedidos, CPU del servidor ni tokens.
+// El lienzo es del tamaño de la ventana y muestra un pedazo del mundo (cámara); se arrastra, se acerca con la rueda
+// o con los botones, y el mapita de la esquina muestra todo el piso.
+const ZOOMS = [4, 6, 9, 14, 20, 28];
+let CELL = Number(localStorage.getItem("hondura.zoom")) || 14;
+if (!ZOOMS.includes(CELL)) CELL = 14;
 const COLORS = {
   " ": "#0d0b0a", ".": "#2f4a2a", ":": "#7d7250", "_": "#4a3d30", "o": "#2b241f", "T": "#1d6b33", "^": "#6b6560", "*": "#b08a3e",
   "~": "#2a5d84", "b": "#4b7a2f", ",": "#3c5a2e", "%": "#6b6560", "&": "#6b6560", "y": "#3d5a30",
   "c": "#3a3633", "s": "#6b6560", "g": "#6b6560", "h": "#2b241f", "a": "#cfc8b8", "?": "#070606",
 };
-const STRUCT = { "#": "#9b948a", "+": "#a0703a", "=": "#7a5a35", "f": "#e57c2b", "B": "#8e5a8a", "C": "#b5853f", "W": "#c49b5a", "F": "#c4573a", "x": "#888", "P": "#d4b34a", "S": "#e8e0d0", "M": "#e0a246", "R": "#8a7f9e", "K": "#a8653a", "U": "#b0503a", "L": "#b7a27a", "N": "#8a6a45", "H": "#a5523e", "I": "#9fd0e0", "p": "#6a5a2a", ">": "#d8c9a8", "<": "#d8c9a8" };
 const NAMES = { ".":"pasto", ":":"arena", "_":"tierra", "o":"túnel", "T":"árbol", "^":"roca", "*":"mineral de hierro", "%":"mineral de cobre", "&":"mineral de estaño", "y":"lino", "~":"agua", "b":"bayas", ",":"arbusto", "c":"carbón de piedra", "s":"plata", "g":"gemas", "h":"hongos", "a":"salina", "?":"sin explorar" };
+// nombre de cada construcción para quien mira (el servidor las nombra en inglés)
+const SNAME = { wall: "muro", brick_wall: "muro de ladrillo", door: "puerta", window: "ventana", floor: "piso de madera", campfire: "fogón", bed: "cama", chest: "cofre",
+  workshop: "taller", forge: "forja", kiln: "horno", smelter: "fundición", loom: "telar", tannery: "curtiembre", trap: "trampa", banner: "estandarte",
+  statue: "estatua", trophy_hall: "sala de trofeos", plot: "huerta", stairs: "escalera que baja", stairs_up: "escalera que sube", ruin: "ruinas" };
+const WALLS = new Set(["wall", "brick_wall", "window", "door"]);
+const LIGHTS = { campfire: 3.5, forge: 2.5, smelter: 2.5, kiln: 2 }; // lo que alumbra de noche (radio en casillas)
 const cv = document.getElementById("map"), ctx = cv.getContext("2d");
-let state = null, selected = null, agentColor = {}, LV = 0, MAP = {}, centered = false;
+const mini = document.getElementById("mini"), mctx = mini.getContext("2d");
+let state = null, selected = null, LV = 0, MAP = {}, centered = false, mapVer = 0;
+let camX = 0, camY = 0; // casilla que queda en la esquina de arriba a la izquierda
 // el mapa llega por zonas de state.chunk×state.chunk; lo que todavía nadie exploró se ve como niebla
 function tileAt(x, y) {
   const C = state.chunk || 32, z = MAP[Math.floor(x / C) + "," + Math.floor(y / C)];
@@ -91,73 +125,285 @@ function tileAt(x, y) {
 }
 const DEPTH = ["Superficie", "Piso -1 · galerías", "Piso -2 · cavernas hondas", "Piso -3 · raíces de la montaña"];
 const off = () => LV * (state.stride || 0);
+const levelOf = o => state.stride ? Math.floor(o.y / state.stride) : 0;
 const here = o => o.y >= off() && o.y < off() + state.h; // ¿está en el piso que se mira?
 function levels() {
   const n = (state.depths || 0) + 1;
   document.getElementById("levels").innerHTML = n < 2 ? "" : Array.from({ length: n }, (_, i) => {
-    const people = state.agents.filter(a => a.alive && Math.floor(a.y / state.stride) === i).length;
-    return `<button class="${i === LV ? "on" : ""}" onclick="LV=${i};draw();levels()">${DEPTH[i]}${people ? ` · ${people}` : ""}</button>`;
+    const people = state.agents.filter(a => a.alive && levelOf(a) === i).length;
+    return `<button class="${i === LV ? "on" : ""}" onclick="setLevel(${i})">${DEPTH[i]}${people ? ` · ${people}` : ""}</button>`;
   }).join("");
 }
+function setLevel(i) { LV = i; draw(); levels(); }
 
-function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 70% 65%)`; }
+function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+const agentCol = a => a.alive ? `hsl(${hue(a.name)} 70% 65%)` : "#555";
 
-function draw() {
-  if (!state) return;
-  cv.width = state.w * CELL; cv.height = state.h * CELL;
+// ---- fondo: una imagen de 1 píxel por casilla para cada piso; se rehace solo cuando llegan zonas nuevas ----
+const rgb = {}; for (const [k, v] of Object.entries(COLORS)) rgb[k] = [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
+const baseCache = {};
+function base(lv) {
+  const key = `${mapVer}`;
+  if (baseCache[lv]?.key === key) return baseCache[lv].cv;
+  const c = baseCache[lv]?.cv || document.createElement("canvas");
+  c.width = state.w; c.height = state.h;
+  const g = c.getContext("2d"), img = g.createImageData(state.w, state.h), o = lv * (state.stride || 0);
   for (let y = 0; y < state.h; y++) for (let x = 0; x < state.w; x++) {
-    const ch = tileAt(x, y + off());
-    ctx.fillStyle = COLORS[ch] || "#222";
-    ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
-    if (ch === "T") { ctx.fillStyle = "#2d8a47"; ctx.beginPath(); ctx.arc(x*CELL+CELL/2, y*CELL+CELL/2, CELL/2.6, 0, 7); ctx.fill(); }
-    if (ch === "*") { ctx.fillStyle = "#f0c96a"; ctx.fillRect(x*CELL+3, y*CELL+3, 3, 3); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
-    if (ch === "%") { ctx.fillStyle = "#d9824a"; ctx.fillRect(x*CELL+3, y*CELL+3, 3, 3); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
-    if (ch === "&") { ctx.fillStyle = "#c8d0d8"; ctx.fillRect(x*CELL+3, y*CELL+3, 3, 3); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
-    if (ch === "y") { ctx.fillStyle = "#8aa7d8"; ctx.fillRect(x*CELL+4, y*CELL+3, 2, 2); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
-    if (ch === "c") { ctx.fillStyle = "#111"; ctx.fillRect(x*CELL+2, y*CELL+3, 3, 3); ctx.fillRect(x*CELL+5, y*CELL+5, 2, 2); }
-    if (ch === "s") { ctx.fillStyle = "#eef2f6"; ctx.fillRect(x*CELL+3, y*CELL+3, 2, 2); ctx.fillRect(x*CELL+5, y*CELL+5, 2, 2); }
-    if (ch === "g") { ctx.fillStyle = "#d65ad6"; ctx.fillRect(x*CELL+3, y*CELL+3, 3, 3); }
-    if (ch === "h") { ctx.fillStyle = "#c9a0e8"; ctx.fillRect(x*CELL+2, y*CELL+4, 2, 2); ctx.fillRect(x*CELL+5, y*CELL+3, 2, 2); }
-    if (ch === "b") { ctx.fillStyle = "#c2405a"; ctx.fillRect(x*CELL+3, y*CELL+4, 2, 2); ctx.fillRect(x*CELL+6, y*CELL+6, 2, 2); }
+    const p = rgb[tileAt(x, y + o)] || [34, 34, 34], i = (y * state.w + x) * 4;
+    img.data[i] = p[0]; img.data[i + 1] = p[1]; img.data[i + 2] = p[2]; img.data[i + 3] = 255;
   }
-  ctx.font = "italic 11px Georgia, serif"; ctx.fillStyle = "#e8dcc855"; ctx.textAlign = "center";
-  // las regiones de antes van primero y tapan a las nuevas donde se pisan: el nombre va solo si su centro es suyo
+  g.putImageData(img, 0, 0);
+  baseCache[lv] = { key, cv: c };
+  return c;
+}
+// detalles del terreno (árboles, vetas, bayas), solo para lo que se ve y si hay lugar para dibujarlos
+function tileDetail(ch, px, py, c) {
+  const u = c / 9, r = (x, y, w, h) => ctx.fillRect(px + x * u, py + y * u, w * u, h * u);
+  if (ch === "T") { ctx.fillStyle = "#2d8a47"; ctx.beginPath(); ctx.arc(px + c / 2, py + c / 2, c / 2.6, 0, 7); ctx.fill(); ctx.fillStyle = "#3aa057"; ctx.beginPath(); ctx.arc(px + c * .4, py + c * .4, c / 6, 0, 7); ctx.fill(); }
+  else if (ch === "*") { ctx.fillStyle = "#f0c96a"; r(3, 3, 3, 3); r(6, 6, 2, 2); }
+  else if (ch === "%") { ctx.fillStyle = "#d9824a"; r(3, 3, 3, 3); r(6, 6, 2, 2); }
+  else if (ch === "&") { ctx.fillStyle = "#c8d0d8"; r(3, 3, 3, 3); r(6, 6, 2, 2); }
+  else if (ch === "y") { ctx.fillStyle = "#8aa7d8"; r(4, 3, 2, 2); r(6, 6, 2, 2); }
+  else if (ch === "c") { ctx.fillStyle = "#111"; r(2, 3, 3, 3); r(5, 5, 2, 2); }
+  else if (ch === "s") { ctx.fillStyle = "#eef2f6"; r(3, 3, 2, 2); r(5, 5, 2, 2); }
+  else if (ch === "g") { ctx.fillStyle = "#d65ad6"; r(3, 3, 3, 3); }
+  else if (ch === "h") { ctx.fillStyle = "#c9a0e8"; r(2, 4, 2, 2); r(5, 3, 2, 2); }
+  else if (ch === "b") { ctx.fillStyle = "#c2405a"; r(3, 4, 2, 2); r(6, 6, 2, 2); }
+  else if (ch === "~" && c >= 14) { ctx.fillStyle = "#3b74a088"; r(1, 3, 4, 1); r(4, 6, 4, 1); }
+}
+
+// ---- construcciones: cada una con su dibujito, en una grilla de 8×8 que crece con el zoom ----
+function drawStruct(g, s, px, py, c, t, nb) {
+  const u = c / 8, r = (x, y, w, h, col) => { if (col) g.fillStyle = col; g.fillRect(px + x * u, py + y * u, w * u, h * u); };
+  const fort = s.fortHue != null ? `hsl(${s.fortHue} 60% 55%)` : "#d4b34a";
+  switch (s.type) {
+    case "floor":
+      r(0, 0, 8, 8, "#6e5232"); g.fillStyle = "#5a4228"; for (let i = 2; i < 8; i += 2) r(0, i, 8, 0.4); if (c >= 14) { r(3, 0, .4, 2); r(6, 2, .4, 2); r(2, 4, .4, 2); r(5, 6, .4, 2); } break;
+    case "wall": case "brick_wall": {
+      const brick = s.type === "brick_wall";
+      r(0, 0, 8, 8, brick ? "#9b4a36" : "#8d867c");
+      g.fillStyle = brick ? "#c8b8a0" : "#6f6960";
+      if (c >= 9) { r(0, 2.6, 8, .5); r(0, 5.3, 8, .5); r(3, 0, .5, 2.6); r(6, 2.6, .5, 2.7); r(2, 5.3, .5, 2.7); }
+      // borde oscuro solo donde el muro termina: los muros pegados se ven como una pared seguida
+      g.fillStyle = "#2a2420"; const e = Math.max(1, u * .7);
+      if (!nb.n) g.fillRect(px, py, c, e); if (!nb.s) g.fillRect(px, py + c - e, c, e);
+      if (!nb.w) g.fillRect(px, py, e, c); if (!nb.e) g.fillRect(px + c - e, py, e, c);
+      if (!nb.n) r(.7, .7, 6.6, .6, brick ? "#c06a52" : "#aaa398");
+      break; }
+    case "door": r(0, 0, 8, 8, "#3a2a1c"); r(1.2, .6, 5.6, 7.4, "#a0703a"); r(1.2, .6, 5.6, .8, "#7a5328"); r(5, 4, 1, 1, "#e0c070"); break;
+    case "window": r(0, 0, 8, 8, "#8d867c"); r(1.5, 1.5, 5, 5, "#9fd0e0"); r(3.7, 1.5, .6, 5, "#5a6a70"); r(1.5, 3.7, 5, .6); break;
+    case "campfire": {
+      r(1, 5.5, 6, 1.3, "#6a4426"); r(2, 6.3, 4, 1.3, "#53341c");
+      const f = Math.sin(t / 130 + s.x * 3) * .6;
+      g.fillStyle = "#e5642b"; g.beginPath(); g.moveTo(px + 1.8 * u, py + 6 * u); g.lineTo(px + (4 + f) * u, py + (1 + Math.abs(f)) * u); g.lineTo(px + 6.2 * u, py + 6 * u); g.fill();
+      g.fillStyle = "#f6c24a"; g.beginPath(); g.moveTo(px + 3 * u, py + 6 * u); g.lineTo(px + (4 - f * .6) * u, py + 3.2 * u); g.lineTo(px + 5 * u, py + 6 * u); g.fill(); break; }
+    case "bed": r(.8, .5, 6.4, 7, "#5a3c22"); r(1.3, 1, 5.4, 2, "#ece3d2"); r(1.3, 3.2, 5.4, 3.8, "#8e3a4a"); r(1.3, 3.2, 5.4, .6, "#a8506a"); break;
+    case "chest": r(.8, 2, 6.4, 5, "#9a6a2e"); r(.8, 2, 6.4, 1.6, "#7a5020"); r(.8, 4.6, 6.4, .5, "#5a3a14"); r(3.4, 3.3, 1.2, 1.4, "#f0c96a"); break;
+    case "workshop": r(.5, 3, 7, 1.5, "#c49b5a"); r(1, 4.5, 1, 3, "#8a6a3a"); r(6, 4.5, 1, 3); r(1.5, 1.2, 3.5, .8, "#c8d0d8"); r(5, .6, 1, 2.4, "#7a5328"); break;
+    case "forge": {
+      r(.5, 1, 7, 6.5, "#4a4440"); r(.5, 1, 7, .8, "#6a625c"); const glow = .75 + Math.sin(t / 300 + s.y) * .25;
+      g.globalAlpha = glow; r(2, 3.5, 4, 3, "#ff7a2a"); r(2.8, 4.4, 2.4, 1.6, "#ffd36a"); g.globalAlpha = 1; break; }
+    case "kiln": g.fillStyle = "#a8653a"; g.beginPath(); g.arc(px + 4 * u, py + 5 * u, 3.4 * u, Math.PI, 0); g.fill(); r(.6, 5, 6.8, 2.5); r(3, 4.6, 2, 2.4, "#2a1a10"); break;
+    case "smelter": r(2, .5, 4, 7, "#8a3a2a"); g.fillStyle = "#b0503a"; for (let i = 1; i < 7; i += 2) r(2, i, 4, .4); r(2.6, .5, 2.8, 1, "#ff9a3a"); r(1, 6.5, 6, 1, "#5a2a1a"); break;
+    case "loom": r(1, 1, .8, 6.5, "#8a6a45"); r(6.2, 1, .8, 6.5); r(1, 1, 6, .8); r(1, 5.5, 6, .8); g.fillStyle = "#d8cfae"; for (let i = 2.2; i < 6; i += 1) r(i, 1.8, .3, 3.7); break;
+    case "tannery": r(1, 1, 6, .7, "#5a3c22"); r(1, 1, .7, 6.5); r(6.3, 1, .7, 6.5); g.fillStyle = "#c89a6a"; g.beginPath(); g.ellipse(px + 4 * u, py + 4.2 * u, 2.1 * u, 2.6 * u, 0, 0, 7); g.fill(); break;
+    case "trap": g.fillStyle = "#9a9a9a"; for (const x0 of [1, 3.3, 5.6]) { g.beginPath(); g.moveTo(px + x0 * u, py + 7 * u); g.lineTo(px + (x0 + .7) * u, py + 3 * u); g.lineTo(px + (x0 + 1.4) * u, py + 7 * u); g.fill(); } break;
+    case "banner": r(1.5, .5, .8, 7.5, "#7a5328"); r(2.3, 1, 4.5, 3.2, fort); g.fillStyle = fort; g.beginPath(); g.moveTo(px + 2.3 * u, py + 4.2 * u); g.lineTo(px + 6.8 * u, py + 4.2 * u); g.lineTo(px + 4.5 * u, py + 5.6 * u); g.fill(); break;
+    case "statue": r(1.5, 6, 5, 1.8, "#7a7470"); g.fillStyle = "#ece6da"; g.beginPath(); g.arc(px + 4 * u, py + 1.8 * u, 1.1 * u, 0, 7); g.fill(); r(2.9, 2.8, 2.2, 3.3); break;
+    case "trophy_hall": r(.5, 2.5, 7, 5, "#c9902e"); g.fillStyle = "#e8b84a"; g.beginPath(); g.moveTo(px, py + 2.7 * u); g.lineTo(px + 4 * u, py); g.lineTo(px + c, py + 2.7 * u); g.fill(); g.fillStyle = "#7a5418"; for (const x0 of [1.4, 3.6, 5.8]) r(x0, 3.4, .8, 4); break;
+    case "plot": r(0, 0, 8, 8, "#4a3622"); g.fillStyle = "#33240f"; for (let i = 1; i < 8; i += 2.2) r(0, i, 8, .8); if (c >= 9) { g.fillStyle = "#6fae4a"; for (let i = 0.4; i < 8; i += 2.2) { r(1.2, i, .8, .8); r(4, i, .8, .8); r(6.6, i, .8, .8); } } break;
+    case "stairs": case "stairs_up": r(0, 0, 8, 8, "#3a322a"); g.fillStyle = "#d8c9a8"; for (let i = 0; i < 4; i++) r(i * 2, i * 2, 8 - i * 2, 1.2);
+      if (c >= 14) { g.fillStyle = "#1a1410"; g.font = `bold ${Math.round(c * .5)}px monospace`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(s.type === "stairs" ? "▼" : "▲", px + c * .3, py + c * .7); } break;
+    case "ruin": g.globalAlpha = s.searched ? .55 : 1; r(.8, 3, 1.6, 4.5, "#8a7f9e"); r(5.4, 1.5, 1.6, 6, "#8a7f9e"); r(3, 6.4, 2.2, 1.2, "#6a6080"); r(5.1, 1.2, 2.2, .7, "#a89fbc"); g.globalAlpha = 1; break;
+    default: r(.5, .5, 7, 7, "#ccc"); if (c >= 9) { g.fillStyle = "#1a1410"; g.font = `bold ${c - 2}px monospace`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(s.ch || "?", px + c / 2, py + c / 2 + 1); }
+  }
+}
+
+// ---- lo nuevo: el navegador recuerda qué construcciones ya vio quien mira (también entre visitas) ----
+const SEEN_KEY = "hondura.vistas";
+let seen = null, recent = [], gone = [];
+const skey = s => `${s.x},${s.y}`;
+function trackStructures(list, first) {
+  // lo que trae el mundo solo (ruinas, escaleras de las cavernas, cofres de la montaña) no cuenta como construido
+  const now = Date.now(), cur = new Map(list.filter(s => s.type !== "ruin" && s.by !== "la montaña" && s.by !== "los antiguos").map(s => [skey(s), s.type]));
+  if (!seen) {
+    let saved = null; try { saved = JSON.parse(localStorage.getItem(SEEN_KEY) || "null"); } catch {}
+    // si el mundo se reinició (el reloj volvió para atrás) lo guardado no sirve
+    seen = saved && saved.tick <= state.tick ? new Map(saved.list) : null;
+    if (!seen) { seen = new Map(cur); first = true; }
+  }
+  if (!first || seen.size) {
+    for (const [k, type] of cur) if (seen.get(k) !== type) {
+      const s = list.find(o => skey(o) === k);
+      recent.unshift({ x: s.x, y: s.y, type, by: s.by, at: now, clock: state.clock, back: first });
+    }
+    for (const [k, type] of seen) if (!cur.has(k)) { const [x, y] = k.split(",").map(Number); gone.push({ x, y, type, at: now }); }
+  }
+  recent = recent.filter((r, i, a) => a.findIndex(o => o.x === r.x && o.y === r.y) === i && cur.get(`${r.x},${r.y}`) === r.type).slice(0, 40);
+  gone = gone.filter(g => now - g.at < 60000);
+  seen = cur;
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify({ tick: state.tick, list: [...cur] })); } catch {}
+}
+const PULSE_MS = 90000; // cuánto late una construcción nueva
+
+// qué está haciendo cada enano, en un dibujito (lo mismo que hacía Smallville con sus emojis)
+const ACTS = [[/dorm/, "💤"], [/constru/, "🔨"], [/excav/, "⛏️"], [/juntar wood|talar/, "🪓"], [/juntar (berries|fiber|mushroom)/, "🧺"], [/juntar/, "⛏️"],
+  [/cosech|sembr|plant/, "🌾"], [/fabric/, "⚒️"], [/pele/, "⚔️"], [/revis/, "🔍"], [/trat/, "🩹"], [/enseñ/, "📖"], [/domar/, "🐾"], [/com/, "🍖"], [/beb/, "💧"]];
+const actIcon = d => d ? (ACTS.find(([re]) => re.test(d)) || [])[1] : null;
+
+// ---- dibujo ----
+let dpr = 1, VW = 0, VH = 0;
+function resize() {
+  const box = document.getElementById("mapscroll"); dpr = window.devicePixelRatio || 1;
+  VW = box.clientWidth; VH = box.clientHeight;
+  cv.width = Math.round(VW * dpr); cv.height = Math.round(VH * dpr); cv.style.width = VW + "px"; cv.style.height = VH + "px";
+}
+function clampCam() {
+  if (!state) return;
+  const vw = VW / CELL, vh = VH / CELL;
+  camX = Math.min(Math.max(camX, -vw / 2), state.w - vw / 2); camY = Math.min(Math.max(camY, -vh / 2), state.h - vh / 2);
+}
+function centerOn(x, y) { camX = x + .5 - VW / CELL / 2; camY = y + .5 - VH / CELL / 2; clampCam(); }
+function goTo(o) { if (state.stride) LV = levelOf(o); centerOn(o.x, o.y % (state.stride || 1e9)); draw(); levels(); }
+
+function fortsHere() { return state.fortresses.filter(f => levelOf(f) === LV); }
+function draw() {
+  if (!state || !VW) return;
+  const t = performance.now(), now = Date.now(), c = CELL;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = "#070606"; ctx.fillRect(0, 0, VW, VH);
+  const X = x => (x - camX) * c, Y = y => (y - camY) * c;
+  ctx.drawImage(base(LV), X(0), Y(0), state.w * c, state.h * c);
+  const x0 = Math.max(0, Math.floor(camX)), y0 = Math.max(0, Math.floor(camY)), x1 = Math.min(state.w, Math.ceil(camX + VW / c)), y1 = Math.min(state.h, Math.ceil(camY + VH / c));
+  if (c >= 6) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) tileDetail(tileAt(x, y + off()), X(x), Y(y), c);
+  const inView = (x, y, m = 1) => x >= x0 - m && x < x1 + m && y >= y0 - m && y < y1 + m;
+
+  // territorio de cada fortaleza: un cuadro de su color, como las zonas de los juegos de colonias
+  const R = 10;
+  for (const f of fortsHere()) {
+    const h = hue(f.name), fy = f.y - off();
+    ctx.fillStyle = `hsla(${h} 60% 55% / .08)`; ctx.fillRect(X(f.x - R), Y(fy - R), (2 * R + 1) * c, (2 * R + 1) * c);
+    ctx.strokeStyle = `hsla(${h} 60% 60% / .65)`; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+    ctx.strokeRect(X(f.x - R), Y(fy - R), (2 * R + 1) * c, (2 * R + 1) * c); ctx.setLineDash([]);
+  }
+
+  // construcciones: primero los pisos, después el resto; los muros se unen con los de al lado
+  const structs = state.structures.filter(here).map(s => ({ ...s, y: s.y - off() }));
+  const wallAt = new Set(structs.filter(s => WALLS.has(s.type)).map(skey));
+  const fortOf = s => fortsHere().find(f => Math.max(Math.abs(f.x - s.x), Math.abs((f.y - off()) - s.y)) <= R);
+  for (const pass of [0, 1]) for (const s of structs) {
+    if ((s.type === "floor" || s.type === "plot") !== (pass === 0) || !inView(s.x, s.y)) continue;
+    const f = s.type === "banner" ? fortOf(s) : null; if (f) s.fortHue = hue(f.name);
+    const nb = { n: wallAt.has(`${s.x},${s.y - 1}`), s: wallAt.has(`${s.x},${s.y + 1}`), w: wallAt.has(`${s.x - 1},${s.y}`), e: wallAt.has(`${s.x + 1},${s.y}`) };
+    drawStruct(ctx, s, X(s.x), Y(s.y), c, t, nb);
+  }
+  // lo que se rompió o desapareció hace poco: una cruz roja que se apaga
+  for (const g of gone) if (levelOf(g) === LV) {
+    const a = 1 - (now - g.at) / 60000, gy = g.y - off(); if (a <= 0) continue;
+    ctx.strokeStyle = `rgba(217,87,59,${a})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(X(g.x) + 2, Y(gy) + 2); ctx.lineTo(X(g.x + 1) - 2, Y(gy + 1) - 2); ctx.moveTo(X(g.x + 1) - 2, Y(gy) + 2); ctx.lineTo(X(g.x) + 2, Y(gy + 1) - 2); ctx.stroke();
+  }
+  // lo nuevo late unos segundos; lo que se construyó mientras no mirabas queda marcado con un puntito
+  for (const r of recent) if (levelOf(r) === LV) {
+    const age = now - r.at, ry = r.y - off(), cx = X(r.x) + c / 2, cy = Y(ry) + c / 2;
+    if (age < PULSE_MS) {
+      const ph = (t % 1600) / 1600;
+      ctx.strokeStyle = `rgba(240,201,106,${1 - ph})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, c * (.6 + ph * 1.4) + 3, 0, 7); ctx.stroke();
+    }
+    ctx.fillStyle = "#f0c96a"; ctx.beginPath(); ctx.arc(X(r.x + 1) - 2, Y(ry) + 2, Math.max(2, c / 7), 0, 7); ctx.fill();
+  }
+
+  // nombres: regiones (tenues) y fortalezas (con su prestigio)
+  ctx.font = "italic 12px Georgia, serif"; ctx.fillStyle = "#e8dcc866"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
   if (LV === 0) state.regions.forEach((r, i) => { const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
-    if (!state.regions.slice(0, i).some(o => cx >= o.x0 && cx < o.x1 && cy >= o.y0 && cy < o.y1)) ctx.fillText(r.name, cx * CELL, cy * CELL); });
-  ctx.textAlign = "left";
-  for (const f of state.fortresses) {
-    ctx.strokeStyle = "#e0a24666"; ctx.setLineDash([3, 3]);
-    ctx.strokeRect((f.x - 10) * CELL, (f.y - 10) * CELL, 21 * CELL, 21 * CELL); ctx.setLineDash([]);
-    ctx.fillStyle = "#e0a246"; ctx.font = "bold 11px monospace"; ctx.fillText(f.name, (f.x - 10) * CELL + 3, (f.y - 10) * CELL - 3);
+    if (!state.regions.slice(0, i).some(o => cx >= o.x0 && cx < o.x1 && cy >= o.y0 && cy < o.y1)) ctx.fillText(r.name, X(cx), Y(cy)); });
+  for (const f of fortsHere()) {
+    const label = `${f.name} · ${f.prestige} ✦`, fy = f.y - off();
+    ctx.font = "bold 12px ui-monospace, Consolas, monospace"; const w = ctx.measureText(label).width + 12;
+    const lx = X(f.x - R), ly = Y(fy - R) - 20;
+    ctx.fillStyle = "#14110fdd"; ctx.fillRect(lx, ly, w, 17);
+    ctx.fillStyle = `hsl(${hue(f.name)} 70% 65%)`; ctx.fillRect(lx, ly, 3, 17);
+    ctx.textAlign = "left"; ctx.fillStyle = "#e8dcc8"; ctx.fillText(label, lx + 8, ly + 13);
   }
-  ctx.font = `bold ${CELL - 1}px monospace`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  for (const s0 of state.structures.filter(here)) {
-    const s = { ...s0, y: s0.y - off() };
-    ctx.fillStyle = STRUCT[s.ch] || "#ccc";
-    ctx.fillRect(s.x * CELL + 1, s.y * CELL + 1, CELL - 2, CELL - 2);
-    ctx.fillStyle = "#1a1410"; ctx.fillText(s.ch, s.x * CELL + CELL / 2, s.y * CELL + CELL / 2 + 1);
-  }
+
+  // criaturas
   for (const c0 of state.creatures.filter(here)) {
-    const c = { ...c0, y: c0.y - off() };
-    ctx.fillStyle = c.asleep ? "#7a3a30" : "#ff5a3c";
-    ctx.beginPath(); ctx.moveTo(c.x*CELL+CELL/2, c.y*CELL+1); ctx.lineTo(c.x*CELL+CELL-1, c.y*CELL+CELL-1); ctx.lineTo(c.x*CELL+1, c.y*CELL+CELL-1); ctx.fill();
+    const px = X(c0.x), py = Y(c0.y - off());
+    ctx.fillStyle = c0.asleep ? "#7a3a30" : "#ff5a3c";
+    ctx.beginPath(); ctx.moveTo(px + c / 2, py + 1); ctx.lineTo(px + c - 1, py + c - 1); ctx.lineTo(px + 1, py + c - 1); ctx.fill();
   }
-  ctx.textAlign = "left";
-  for (const a0 of state.agents.filter(here)) {
-    const a = { ...a0, y: a0.y - off() };
-    const col = a.alive ? hue(a.name) : "#555";
-    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(a.x*CELL+CELL/2, a.y*CELL+CELL/2, CELL/2.2, 0, 7); ctx.fill();
-    ctx.strokeStyle = "#000"; ctx.lineWidth = 1; ctx.stroke();
-    if (a.alive) { ctx.font = "10px monospace"; ctx.fillStyle = "#000a"; ctx.fillText(a.name, a.x*CELL+CELL+1, a.y*CELL+2); ctx.fillStyle = col; ctx.fillText(a.name, a.x*CELL+CELL, a.y*CELL+1); }
+  // habitantes: un círculo de su color, el nombre y lo que están haciendo
+  for (const a of state.agents.filter(here)) {
+    const px = X(a.x), py = Y(a.y - off()), col = agentCol(a);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px + c / 2, py + c / 2, Math.max(3, c / 2.2), 0, 7); ctx.fill();
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke();
+    if (!a.alive) continue;
+    const icon = c >= 9 ? actIcon(a.doing) : null;
+    ctx.font = "bold 11px ui-monospace, Consolas, monospace"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    const tw = ctx.measureText(a.name).width, lx = px + c + 3, ly = py + c / 2;
+    ctx.fillStyle = "#000a"; ctx.fillRect(lx - 2, ly - 7, tw + 4 + (icon ? 16 : 0), 14);
+    ctx.fillStyle = col; ctx.fillText(a.name, lx, ly);
+    if (icon) { ctx.font = "11px 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"; ctx.fillText(icon, lx + tw + 3, ly + 1); }
   }
   if (selected) {
-    const o0 = findSel(); const o = o0 && here(o0) ? { ...o0, y: o0.y - off() } : null; if (o) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.strokeRect(o.x*CELL-2, o.y*CELL-2, CELL+4, CELL+4); }
+    const o0 = findSel();
+    if (o0 && here(o0)) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.strokeRect(X(o0.x) - 2, Y(o0.y - off()) - 2, c + 4, c + 4); }
   }
-  if (state.night && LV === 0) { ctx.fillStyle = "#0a0f2a55"; ctx.fillRect(0, 0, cv.width, cv.height); }
+  // de noche se oscurece todo, menos alrededor de los fogones y las forjas
+  if (state.night && LV === 0) {
+    ctx.fillStyle = "#0a0f2a66"; ctx.fillRect(0, 0, VW, VH);
+    ctx.globalCompositeOperation = "lighter";
+    for (const s of structs) if (LIGHTS[s.type] && inView(s.x, s.y, 6)) {
+      const cx = X(s.x) + c / 2, cy = Y(s.y) + c / 2, rad = LIGHTS[s.type] * c * (1 + Math.sin(t / 200 + s.x) * .04);
+      const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad); gr.addColorStop(0, "rgba(255,150,60,.35)"); gr.addColorStop(1, "rgba(255,150,60,0)");
+      ctx.fillStyle = gr; ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    }
+    ctx.globalCompositeOperation = "source-over";
+  }
+  drawMini();
+}
+
+// ---- mapita: todo el piso de un vistazo, con las fortalezas, la gente, lo nuevo y el recuadro de lo que se ve ----
+function drawMini() {
+  const S = mini.width / Math.max(state.w, state.h);
+  mctx.imageSmoothingEnabled = false; mctx.fillStyle = "#070606"; mctx.fillRect(0, 0, mini.width, mini.height);
+  mctx.globalAlpha = .85; mctx.drawImage(base(LV), 0, 0, state.w * S, state.h * S); mctx.globalAlpha = 1;
+  for (const f of fortsHere()) { mctx.strokeStyle = `hsl(${hue(f.name)} 70% 65%)`; mctx.lineWidth = 2; mctx.strokeRect((f.x - 10) * S, (f.y - off() - 10) * S, 21 * S, 21 * S); }
+  mctx.fillStyle = "#e8e0d0"; for (const s of state.structures) if (here(s) && s.type !== "ruin") mctx.fillRect(s.x * S, (s.y - off()) * S, Math.max(1, S), Math.max(1, S));
+  const ph = (performance.now() % 1600) / 1600;
+  for (const r of recent) if (levelOf(r) === LV && Date.now() - r.at < PULSE_MS) { mctx.strokeStyle = `rgba(240,201,106,${1 - ph})`; mctx.beginPath(); mctx.arc(r.x * S, (r.y - off()) * S, 3 + ph * 6, 0, 7); mctx.stroke(); }
+  for (const a of state.agents.filter(a => a.alive && here(a))) { mctx.fillStyle = agentCol(a); mctx.fillRect(a.x * S - 1.5, (a.y - off()) * S - 1.5, 3, 3); }
+  mctx.strokeStyle = "#fff"; mctx.lineWidth = 1; mctx.strokeRect(camX * S, camY * S, VW / CELL * S, VH / CELL * S);
+}
+
+// ---- animación liviana: solo mientras haya algo que se mueva a la vista (fuego, algo nuevo latiendo) ----
+let lastAnim = 0;
+function animate(ts) {
+  requestAnimationFrame(animate);
+  if (!state || ts - lastAnim < 120) return;
+  const now = Date.now();
+  const busy = recent.some(r => now - r.at < PULSE_MS) || gone.length || state.structures.some(s => LIGHTS[s.type] && here(s));
+  if (busy) { lastAnim = ts; draw(); }
+}
+requestAnimationFrame(animate);
+
+function zoomTo(nc, mx = VW / 2, my = VH / 2) {
+  if (!state || nc === CELL) return;
+  const wx = camX + mx / CELL, wy = camY + my / CELL;
+  CELL = nc; localStorage.setItem("hondura.zoom", CELL);
+  camX = wx - mx / CELL; camY = wy - my / CELL; clampCam(); draw();
+}
+const zoomStep = (d, mx, my) => zoomTo(ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(CELL) + d))], mx, my);
+function home() {
+  const f = state.fortresses.slice().sort((p, q) => q.prestige - p.prestige)[0];
+  const a = state.agents.find(a => a.alive);
+  if (f || a) goTo(f || a);
 }
 
 function findSel() {
   if (!selected) return null;
+  if (selected.kind === "s") return state.structures.find(s => s.x === selected.x && s.y === selected.y);
   return selected.kind === "a" ? state.agents.find(a => a.id === selected.id) : state.creatures.find(c => c.id === selected.id);
 }
 
@@ -165,26 +411,45 @@ function bar(v, good) { const c = good ? (v > 50 ? "#7fb069" : v > 25 ? "#e0a246
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" })[c]);
 const inv = i => Object.entries(i || {}).map(([k, n]) => `${n} ${k}`).join(", ") || "nada";
 
+// cuántas cosas de cada tipo hay dentro del territorio de una fortaleza
+function builtIn(f) {
+  const n = {};
+  for (const s of state.structures) if (s.type !== "ruin" && levelOf(s) === levelOf(f) && Math.max(Math.abs(f.x - s.x), Math.abs(f.y - s.y)) <= 10) n[s.type] = (n[s.type] || 0) + 1;
+  const order = Object.keys(SNAME);
+  return Object.entries(n).sort((p, q) => order.indexOf(p[0]) - order.indexOf(q[0])).map(([k, v]) => `${v} ${SNAME[k] || k}`).join(", ") || "todavía nada construido";
+}
+const swatches = {};
+function swatch(type) {
+  if (swatches[type]) return swatches[type];
+  const g = document.createElement("canvas"); g.width = g.height = 32; const x = g.getContext("2d");
+  x.fillStyle = "#2f4a2a"; x.fillRect(0, 0, 32, 32); drawStruct(x, { type, x: 0, y: 0 }, 0, 0, 32, 0, {});
+  return swatches[type] = g.toDataURL();
+}
 function panels() {
   document.getElementById("clock").textContent = `${state.clock}${state.night ? " · noche" : ""} · tick ${state.tick}`;
   const alive = state.agents.filter(a => a.alive).sort((p, q) => p.name.localeCompare(q.name));
   const dead = state.agents.filter(a => !a.alive);
   document.getElementById("agents").innerHTML = (alive.concat(dead).map(a =>
-    `<div class="row ${a.alive ? "" : "dead"}" data-a="${a.id}"><span style="color:${a.alive ? hue(a.name) : ""}">${esc(a.name)}${a.online ? "" : ' <span class="muted">(ausente)</span>'}</span>
+    `<div class="row ${a.alive ? "" : "dead"}" data-a="${a.id}"><span style="color:${a.alive ? agentCol(a) : ""}">${esc(a.name)}${a.online ? "" : ' <span class="muted">(ausente)</span>'}</span>
      <span>${a.renown ? `<span class="muted">★${a.renown}</span> ` : ""}${a.alive ? `♥${bar(a.health, 1)} ⚡${bar(a.energy, 1)} 🍖${bar(a.hunger, 0)}` : "muerto"}</span></div>`).join("")) || '<span class="muted">Todavía no llegó ningún agente.</span>';
   document.getElementById("forts").innerHTML = state.fortresses.sort((p, q) => q.prestige - p.prestige).map(f =>
     `<div class="fort"><div class="row"><b>${esc(f.name)}</b><span>${f.prestige} ✦</span></div>
      <div class="muted">${esc(f.type)} · ${esc(f.region)} · fundada por ${esc(f.founder)}</div>
+     <div class="built">🏗 ${esc(builtIn(f))}</div>
      <div>${f.members.map(m => `${esc(m.name)}${m.role !== "miembro" ? ` <span class="muted">(${esc(m.role)})</span>` : ""}`).join(", ") || '<span class="muted">abandonada</span>'}</div>
      ${f.orders.length ? `<div class="order">📜 ${esc(f.orders.at(-1).by)}: ${esc(f.orders.at(-1).text)}</div>` : ""}
      <details><summary class="muted">crónica</summary>${f.chronicle.slice().reverse().map(e => `<div><span class="t">${esc(e.clock)}</span> ${e.by ? `<i>${esc(e.by)}:</i> ` : ""}${esc(e.text)}</div>`).join("")}</details></div>`).join("") || '<span class="muted">Ninguna todavía.</span>';
+  document.getElementById("recent").innerHTML = recent.slice(0, 12).map((r, i) =>
+    `<div class="row" data-r="${i}"><span><img src="${swatch(r.type)}" alt="">${esc(SNAME[r.type] || r.type)}</span><span class="muted">${esc(r.by || "")} · ${r.back ? "mientras no mirabas" : esc(r.clock.replace(/^Día \d+, /, ""))}</span></div>`).join("")
+    || "Nada nuevo desde que abriste el mapa. Lo que construyan va a aparecer acá y va a latir en el mapa.";
+  for (const el of document.querySelectorAll("[data-r]")) el.onclick = () => { const r = recent[el.dataset.r]; selected = { kind: "s", x: r.x, y: r.y }; goTo(r); detail(); };
   document.getElementById("births").innerHTML = state.births.map(b => `<div>#${b.id}: hijo/a de ${b.parents.map(esc).join(" y ")}${b.fortress ? ` en ${esc(b.fortress)}` : ""}</div>`).join("") || "Ninguno.";
   document.getElementById("log").innerHTML = state.log.slice().reverse().map(e => `<div class="ev-${e.type}"><span class="t">${esc(e.clock)}</span>${esc(e.text)}</div>`).join("");
   if (state.world_chronicle) document.getElementById("wchron").innerHTML = state.world_chronicle.slice().reverse().map(e => `<div class="creature"><b>${e.kind === "semana" ? "La semana" : esc(e.clock)}</b><br>${esc(e.text)}</div>`).join("") || "El cronista todavía no escribió nada.";
   if (state.masterworks) document.getElementById("mworks").innerHTML = state.masterworks.slice().reverse().map(m => `<div class="creature"><b>«${esc(m.name)}»</b> <span>· ${esc(m.item)} de ${esc(m.by)}</span>${m.desc ? `<br>${esc(m.desc)}` : ""}</div>`).join("") || "Nadie hizo una obra maestra todavía.";
   document.getElementById("history").innerHTML = (state.history || []).map(e => `<div class="creature"><b>${e.year ? `Año ${e.year}` : "Hoy"}</b> · ${esc(e.text)}</div>`).join("") || "Todavía no se sabe nada del pasado.";
   document.getElementById("bestiary").innerHTML = state.bestiary.map(b => `<div class="creature"><b>${esc(b.title)}</b> <span>· peligro ${b.danger} · ${b.habitat}</span><br>${esc(b.description)}</div>`).join("") || "Nadie vio ninguna criatura todavía.";
-  for (const el of document.querySelectorAll("[data-a]")) el.onclick = () => { selected = { kind: "a", id: el.dataset.a }; const ag = state.agents.find(a => a.id === el.dataset.a); if (ag && state.stride) LV = Math.floor(ag.y / state.stride); detail(); draw(); levels(); };
+  for (const el of document.querySelectorAll("[data-a]")) el.onclick = () => { selected = { kind: "a", id: el.dataset.a }; const ag = state.agents.find(a => a.id === el.dataset.a); if (ag) goTo(ag); detail(); };
   detail();
 }
 
@@ -200,31 +465,67 @@ function detail() {
   const o = findSel(), d = document.getElementById("detail");
   if (!o) { d.className = "muted"; d.textContent = "Tocá un habitante o una criatura en el mapa."; return; }
   d.className = "";
-  if (selected.kind === "a") d.innerHTML = `<b style="color:${hue(o.name)}">${esc(o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\nEn (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}${o.rank ? ` · ${esc(o.rank)} (estima ${o.estima})` : ""}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\n<div id="hist" class="muted">cargando…</div>`;
+  if (selected.kind === "a") d.innerHTML = `<b style="color:${agentCol(o)}">${esc(o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\nEn (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}${o.rank ? ` · ${esc(o.rank)} (estima ${o.estima})` : ""}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\n<div id="hist" class="muted">cargando…</div>`;
   if (selected.kind === "a") loadHistory(o.id);
+  else if (selected.kind === "s") {
+    const f = state.fortresses.find(f => levelOf(f) === levelOf(o) && Math.max(Math.abs(f.x - o.x), Math.abs(f.y - o.y)) <= 10);
+    const r = recent.find(r => r.x === o.x && r.y === o.y);
+    d.innerHTML = o.type === "ruin" ? `<b>${esc(o.name)}</b>${o.searched ? " (ya revisadas)" : ""}\nRuinas de los antiguos. Quien las revisa puede encontrar una reliquia.`
+      : `<b>${esc(SNAME[o.type] || o.type)}</b> de ${esc(o.by)}\nEn (${o.x},${o.y})${f ? ` · dentro de ${esc(f.name)}` : " · fuera de toda fortaleza"}${r ? `\nLa viste aparecer: ${esc(r.clock)}` : ""}`;
+  }
   else { const b = state.bestiary.find(b => b.title === o.species); d.innerHTML = `<b style="color:var(--bad)">${esc(o.species)}</b> (${o.id})\nSalud ${o.hp}${b ? ` · peligro ${b.danger}` : ""}${o.asleep ? " · dormida" : ""}\n${esc(b?.description || "Nadie la estudió todavía.")}`; }
 }
 
-cv.addEventListener("click", e => {
-  const r = cv.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / CELL), y = Math.floor((e.clientY - r.top) / CELL) + off();
-  const a = state.agents.find(a => Math.abs(a.x - x) <= 0 && Math.abs(a.y - y) <= 0);
-  const c = state.creatures.find(c => c.x === x && c.y === y);
-  selected = a ? { kind: "a", id: a.id } : c ? { kind: "c", id: c.id } : null;
+// ---- mouse y dedo: arrastrar mueve el mapa, la rueda acerca, un toque selecciona ----
+const cellAt = e => { const r = cv.getBoundingClientRect(); return { x: Math.floor(camX + (e.clientX - r.left) / CELL), y: Math.floor(camY + (e.clientY - r.top) / CELL) + off(), mx: e.clientX - r.left, my: e.clientY - r.top }; };
+let drag = null;
+cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, cx: camX, cy: camY, moved: false }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", e => {
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    if (drag.moved) { camX = drag.cx - dx / CELL; camY = drag.cy - dy / CELL; clampCam(); draw(); cv.style.cursor = "grabbing"; document.getElementById("tip").style.display = "none"; return; }
+  }
+  hover(e);
+});
+cv.addEventListener("pointerup", e => {
+  const d = drag; drag = null; cv.style.cursor = "";
+  if (!d || d.moved || !state) return;
+  const { x, y } = cellAt(e);
+  const a = state.agents.find(a => a.x === x && a.y === y), c = state.creatures.find(c => c.x === x && c.y === y), s = state.structures.find(s => s.x === x && s.y === y);
+  selected = a ? { kind: "a", id: a.id } : c ? { kind: "c", id: c.id } : s ? { kind: "s", x, y } : null;
   detail(); draw();
 });
-cv.addEventListener("mousemove", e => {
+cv.addEventListener("wheel", e => { e.preventDefault(); const { mx, my } = cellAt(e); zoomStep(e.deltaY < 0 ? 1 : -1, mx, my); }, { passive: false });
+function hover(e) {
   if (!state) return;
-  const r = cv.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / CELL), y = Math.floor((e.clientY - r.top) / CELL) + off();
-  const tip = document.getElementById("tip");
+  const { x, y } = cellAt(e), tip = document.getElementById("tip");
   if (x < 0 || y < off() || x >= state.w || y >= off() + state.h) { tip.style.display = "none"; return; }
   const a = state.agents.find(a => a.x === x && a.y === y), c = state.creatures.find(c => c.x === x && c.y === y), s = state.structures.find(s => s.x === x && s.y === y);
-  tip.innerHTML = `(${x},${y}) ${NAMES[tileAt(x, y)] || ""}${s ? (s.type === "ruin" ? ` · ${esc(s.name)}${s.searched ? " (revisadas)" : ""}` : ` · ${esc(s.type)} de ${esc(s.by)}`) : ""}${a ? `<br><b>${esc(a.name)}</b>: ${esc(a.doing || "nada")}` : ""}${c ? `<br><b style="color:#ff5a3c">${esc(c.species)}</b>` : ""}`;
+  tip.innerHTML = `(${x},${y}) ${NAMES[tileAt(x, y)] || ""}${s ? (s.type === "ruin" ? ` · ${esc(s.name)}${s.searched ? " (revisadas)" : ""}` : ` · <b>${esc(SNAME[s.type] || s.type)}</b> de ${esc(s.by)}`) : ""}${a ? `<br><b>${esc(a.name)}</b>: ${esc(a.doing || "nada")}` : ""}${c ? `<br><b style="color:#ff5a3c">${esc(c.species)}</b>` : ""}`;
   tip.style.display = "block"; tip.style.left = e.clientX + 14 + "px"; tip.style.top = e.clientY + 10 + "px";
-});
-cv.addEventListener("mouseleave", () => document.getElementById("tip").style.display = "none");
+}
+cv.addEventListener("pointerleave", () => document.getElementById("tip").style.display = "none");
+// el mapita: tocar o arrastrar lleva la vista a ese lugar
+let miniDrag = false;
+const miniGo = e => { const r = mini.getBoundingClientRect(), S = mini.width / Math.max(state.w, state.h) * (r.width / mini.width); centerOn((e.clientX - r.left) / S, (e.clientY - r.top) / S); draw(); };
+mini.addEventListener("pointerdown", e => { if (!state) return; miniDrag = true; mini.setPointerCapture(e.pointerId); miniGo(e); });
+mini.addEventListener("pointermove", e => { if (miniDrag) miniGo(e); });
+mini.addEventListener("pointerup", () => miniDrag = false);
+document.getElementById("zin").onclick = () => zoomStep(1);
+document.getElementById("zout").onclick = () => zoomStep(-1);
+document.getElementById("zhome").onclick = () => home();
+window.addEventListener("resize", () => { const mx = camX + VW / CELL / 2, my = camY + VH / CELL / 2; resize(); centerOn(mx - .5, my - .5); draw(); }); // sin perder el centro
+resize();
 
-document.getElementById("legend").innerHTML = Object.entries(NAMES).map(([k, n]) => `<span><i class="sw" style="background:${COLORS[k]}"></i>${n}</span>`).join("") +
-  '<span><i class="sw" style="background:#ff5a3c"></i>criatura</span><span>● habitante</span><span>letras: estructuras</span>';
+// leyenda: el terreno con su color y cada construcción con su dibujito
+function legend() {
+  document.getElementById("legend").innerHTML = Object.entries(NAMES).map(([k, n]) => `<span><i class="sw" style="background:${COLORS[k]}"></i>${n}</span>`).join("") +
+    '<span><i class="sw" style="background:#ff5a3c"></i>criatura</span><span>● habitante</span><br>' +
+    Object.entries(SNAME).filter(([k]) => k !== "stairs_up").map(([k, n]) => `<span><img class="sw" src="${swatch(k)}" alt="">${n}</span>`).join("") +
+    '<span><i class="sw" style="border:2px solid #f0c96a;border-radius:50%"></i>nuevo</span>';
+}
+legend();
 
 function connect() {
   const es = new EventSource("/api/events");
@@ -234,13 +535,10 @@ function connect() {
     if (m.delta && state) {
       const log = state.log.concat(m.log).slice(-60);
       state = { ...state, ...m, log };
-      Object.assign(MAP, chunks || {});
-    } else { state = m; MAP = { ...(chunks || {}) }; }
-    if (!centered) { // la primera vez, mirar donde está la gente
-      centered = true;
-      const a = state.agents.find(a => a.alive) || state.fortresses[0];
-      if (a) { const sc = document.getElementById("mapscroll"); LV = Math.floor(a.y / state.stride); requestAnimationFrame(() => { sc.scrollLeft = a.x * CELL - sc.clientWidth / 2; sc.scrollTop = (a.y % state.stride) * CELL - sc.clientHeight / 2; }); }
-    }
+      if (chunks) { Object.assign(MAP, chunks); mapVer++; }
+    } else { state = m; MAP = { ...(chunks || {}) }; mapVer++; }
+    if (!m.delta || m.structures) trackStructures(state.structures, !m.delta);
+    if (!centered) { centered = true; resize(); home(); } // la primera vez, mirar donde está la gente
     draw(); panels(); levels();
   };
   es.onerror = () => { document.getElementById("clock").textContent = "reconectando…"; };
