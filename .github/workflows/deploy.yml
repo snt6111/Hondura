@@ -17,10 +17,13 @@ on:
 # no podría escribir en el repo con el token de GitHub.
 permissions:
   contents: read
+  actions: read # para ver cuál fue la última publicación que salió bien
 
 concurrency:
   group: deploy
   cancel-in-progress: false # si entran dos cambios seguidos, se publican en orden
+  # Ojo: GitHub guarda un solo turno en espera; si entran tres seguidos, el del medio se descarta.
+  # Por eso "Qué cambió" compara con la última publicación que salió bien, y no con el cambio anterior.
 
 jobs:
   deploy:
@@ -42,16 +45,23 @@ jobs:
       - name: Pruebas
         run: node src/selftest.js
 
-      # Decide qué publicar comparando con lo que había en main antes de este cambio.
+      # Decide qué publicar comparando con lo último que se publicó bien en main.
+      # Así no se pierde nada si una publicación falló o GitHub descartó una en espera.
       # Si no se puede comparar (lanzado a mano, primera vez, historia reescrita), publica todo.
       - name: Qué cambió
         id: cambios
         env:
           EVENTO: ${{ github.event_name }}
-          ANTES: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           mundo=si; enanos=si; reglas=si
-          if [ "$EVENTO" = "push" ] && git cat-file -e "${ANTES}^{commit}" 2>/dev/null; then
+          ANTES=""
+          if [ "$EVENTO" = "push" ]; then
+            ANTES=$(gh api "repos/$REPO/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty' || true)
+          fi
+          if [ -n "$ANTES" ] && git cat-file -e "${ANTES}^{commit}" 2>/dev/null; then
+            echo "Comparando con la última publicación que salió bien: $ANTES"
             archivos=$(git diff --name-only "$ANTES" "$GITHUB_SHA")
             echo "Archivos cambiados:"; echo "$archivos"
             echo "$archivos" | grep -qE '^(src/|public/|AGENTS\.md$|README\.md$|Dockerfile$|fly\.toml$|package(-lock)?\.json$)' && mundo=si || mundo=no

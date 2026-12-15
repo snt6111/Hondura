@@ -231,11 +231,7 @@ En el registro, el trabajo del capataz sale como `(capataz: …)` y se cuenta en
 
 ## PR pendientes (al 15/12/2026)
 
-Varias van en fila: cada una se arma encima de la anterior, así que se aprueban en este orden. Cuando se aprueba la primera de una fila, GitHub pasa la siguiente a `main` sola.
-
-- **Ahorro de gasto:** 16 (piloto automático) → 24 (costumbres) → 29 (memoria social). La 14 (caché compartida) va suelta.
-- **Mecánicas:** 15 (materiales) → 19 (criaturas) → 23 (pueblos vecinos) → 25 (ánimo) → 26 (clima y enfermedades) → 27 (narrador) → 28 (crónica del mundo) → 30 (líderes de pueblos). Después de la 28 y la 30 hay que cargar `NARRATOR_TOKEN` (ver [MUNDO.md](MUNDO.md), que llega con esas PR).
-- **Suelta:** 31 (mercado).
+Todas las anteriores (de la 14 a la 37) ya están unidas. Quedan seis, que se unen en este orden: 38 (ahorros y cifras) → 39 (derribar) → 40 (para qué sirve cada cosa) → 41 (refugio) → 42 (fichas del manual) → 43 (lecciones con votos). Ninguna pide cargar secretos ni tocar Fly: cada una se publica sola al unirla.
 
 La lista al día está en la pestaña **Pull requests** del repo.
 
