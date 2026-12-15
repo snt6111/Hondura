@@ -50,7 +50,7 @@ export function skillOfTask(t, recipes) {
   if (!t) return null;
   if (t.type === "gather") return GATHER_SKILL[t.resource] || null;
   if (t.type === "craft") return STATION_SKILL[recipes[t.recipe]?.station] || "carpinteria";
-  if (t.type === "build") return "construccion";
+  if (t.type === "build" || t.type === "demolish") return "construccion";
   if (t.type === "search") return "exploracion";
   if (t.type === "treat") return "medicina";
   if (t.type === "harvest") return "agricultura";

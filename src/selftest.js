@@ -1048,6 +1048,37 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.ok(f.members.includes(B2.id) && f.members.length === 2);
 }
 
+// derribar: nadie queda encerrado entre muros
+{
+  const g = World.create(4242);
+  const D = g.agents[g.join("Dora", "").id], O = g.agents[g.join("Otro", "").id];
+  const calm = () => { for (const k in g.creatures) delete g.creatures[k]; D.health = 100; D.hunger = 0; D.energy = 100; };
+  const free = (x, y) => g.passable(x, y) && !g.structureAt(x, y) && !g.occupied(x, y);
+  const c = g.nearest(g.spawn, (x, y) => { for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (!free(x + dx, y + dy)) return false; return true; }, false, 30);
+  assert.ok(c, "hay un lugar abierto");
+  D.x = c.x; D.y = c.y; O.x = c.x + 6; O.y = c.y;
+  assert.equal(g.observe(D).you.enclosed, undefined, "al aire libre no está encerrada");
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) g.structures[g.key(c.x + dx, c.y + dy)] = { type: "wall", by: "Otro", tick: 0, hp: 60 };
+  assert.match(g.observe(D).you.enclosed, /demolish/, "encerrada, la percepción le dice cómo salir");
+  // un muro ajeno lejos, fuera de su fortaleza: no
+  g.structures[g.key(c.x + 4, c.y + 4)] = { type: "wall", by: "Otro", tick: 0, hp: 60 };
+  assert.ok(!g.act(D, "demolish", { x: c.x + 4, y: c.y + 4 }).ok, "lo ajeno que no la encierra no se toca");
+  // uno de los que la encierran: sí, y recupera la mitad
+  calm(); let r = g.act(D, "demolish", { x: c.x + 1, y: c.y }); assert.ok(r.ok, r.message);
+  for (let i = 0; i < 10 && D.task; i++) { calm(); g.step(); }
+  assert.ok(!g.structureAt(c.x + 1, c.y), "el muro cayó");
+  assert.equal(D.inventory.stone || 0, 1, "devuelve la mitad de la piedra");
+  assert.equal(g.observe(D).you.enclosed, undefined, "ya no está encerrada");
+  // lo propio, aunque no encierre: sí
+  g.structures[g.key(c.x - 2, c.y - 2)] = { type: "bed", by: "Dora", tick: 0, hp: 15 };
+  calm(); r = g.act(D, "demolish", { x: c.x - 2, y: c.y - 2 }); assert.ok(r.ok, r.message);
+  // escaleras y cofres con cosas: no
+  g.structures[g.key(c.x + 2, c.y - 2)] = { type: "chest", by: "Dora", tick: 0, hp: 20 }; g.chests[g.key(c.x + 2, c.y - 2)] = { wood: 3 };
+  assert.ok(!g.act(D, "demolish", { x: c.x + 2, y: c.y - 2 }).ok, "un cofre con cosas no se derriba");
+  g.structures[g.key(c.x + 2, c.y + 2)] = { type: "stairs", by: "Dora", tick: 0, hp: 9999 };
+  assert.ok(!g.act(D, "demolish", { x: c.x + 2, y: c.y + 2 }).ok, "las escaleras no se derriban");
+}
+
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);
 console.log("Crónica de Piedrahonda:"); for (const e of f.chronicle) console.log("  ", e.clock, e.text);
