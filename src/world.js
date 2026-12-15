@@ -7,6 +7,7 @@ import { makeSpecies, extraLoot, COVER_IDS } from "./creatures.js";
 import { TAME_FOOD, PEN_RANGE, MAX_PEN, BEAST_RENOWN, tameChance, trophyOf } from "./animals.js";
 import { SEASON_TEMP, UNDERGROUND_TEMP, HEAT, COLD, HOT, DISEASES, IMMUNE_TICKS, CHANCE, tempWord, diseaseFactor, sickView } from "./health.js";
 import { MOOD_START, GOOD_FOOD, DEMANDS, moodWord, moodFactor, feel, moodTarget } from "./mood.js";
+import { EVENT_CHANCE, COLD_SNAP_DAYS, COLD_SNAP_DROP, REQUEST_EVERY, REQUEST_DAYS, REQUEST_HONOR, REQUESTS, howWell, pickEvent, makePrehistory, ruinLore } from "./director.js";
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash } from "./terrain.js";
@@ -272,6 +273,7 @@ export class World {
     w.ensureSpecies(rnd);
     w.ensureCivs();
     w.addRegions();
+    w.ensureHistory();
     // claro para aparecer, cerca del centro, sobre tierra firme
     const c = W >> 1;
     let best = { x: c, y: c, score: -1 };
@@ -438,7 +440,7 @@ export class World {
       const [x, y] = k.split(",").map(Number);
       if (colDist(f, { x, y }) <= FORT_RADIUS) p += STRUCTURES[s.type].value * (FORTRESS_TYPES[f.type]?.prestige?.includes(s.type) ? 2 : 1);
     }
-    return p + f.slain * 5 + f.dug * 0.5 + f.members.length * 3 + this.wealthBonus(f);
+    return p + f.slain * 5 + f.dug * 0.5 + f.members.length * 3 + this.wealthBonus(f) + (f.honor || 0);
   }
 
   // Riqueza guardada en los cofres del territorio: cada 25 piezas de valor suma 1 de prestigio (hasta 200).
@@ -706,6 +708,7 @@ export class World {
     this.ensureSpecies();
     this.ensureCivs();
     this.addRegions();
+    this.ensureHistory();
     this.trades ||= []; this.nextTrade ||= 1;
     // especies de antes: se deduce la cubierta por la descripción y se suma lo que deja (escamas, pelaje, cuernos…)
     for (const sp of this.species) {
@@ -1419,7 +1422,7 @@ export class World {
     }
     this.creaturesStep();
     this.maybeRaid();
-    if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); this.animalsDay(); this.civsDay(); this.moodDay(); }
+    if (this.tick % TICKS_PER_DAY === 0) { this.rustSkills(); this.rotFood(season); this.animalsDay(); this.civsDay(); this.moodDay(); this.directorDay(); }
     if (this.tick % 6 === 0) { this.growPlots(season); for (const a of Object.values(this.agents)) if (a.alive) { this.healthStep(a); this.moodStep(a); } }
     if (this.tick % 5 === 0) for (const a of Object.values(this.agents)) if (a.alive) this.updateGoals(a);
     for (const t of (this.trades || []).filter(t => this.tick - t.tick >= OFFER_TICKS)) this.closeTrade(t, "venció");
@@ -1730,7 +1733,7 @@ export class World {
   // y un piso de tablones (floor) en la superficie abriga a medias (un cuarto techado).
   tempAt(x, y) {
     const lvl = levelOfY(y);
-    let t = lvl ? UNDERGROUND_TEMP + 2 * lvl : SEASON_TEMP[this.season.id] - (this.isNight ? 4 : 0);
+    let t = lvl ? UNDERGROUND_TEMP + 2 * lvl : SEASON_TEMP[this.season.id] - (this.isNight ? 4 : 0) - (this.coldSnapAt(x, y) ? COLD_SNAP_DROP : 0);
     if (!lvl && this.structureAt(x, y)?.type === "floor") t += (15 - t) / 2;
     let heat = 0;
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const s = this.structureAt(x + dx, y + dy); if (s && HEAT[s.type]) heat += HEAT[s.type]; }
@@ -1859,6 +1862,115 @@ export class World {
     this.emit("burial", `${by.name} enterró a ${d.name} en (${x},${y}).`, { agent: by.id });
   }
 
+  // ---------- historia previa, narrador de eventos y pedidos del cabecilla ----------
+  ensureHistory() {
+    this.prehistory ||= makePrehistory(mulberry32((this.seed || 1) + 21), placeName, this.civs.map(c => ({ name: c.name, desc: kindOf(c).desc })), this.regions);
+  }
+  coldSnapAt(x, y) { const f = this.fortressAt(x, y); return !!f && (f.coldSnapUntil || 0) > this.tick; }
+  fortressMembers(f) { return f.members.map(id => this.agents[id]).filter(a => a?.alive); }
+  // Qué tan bien va: ánimo medio, prestigio y muertes de los últimos 10 días.
+  howWellOf(f) {
+    const m = this.fortressMembers(f);
+    const mood = m.length ? m.reduce((s, a) => s + (a.mood ?? MOOD_START), 0) / m.length : MOOD_START;
+    const deaths = Object.values(this.agents).filter(d => !d.alive && d.diedIn === f.key && this.tick - (d.diedAt || 0) < 10 * TICKS_PER_DAY).length;
+    return howWell({ mood, prestige: this.prestige(f), deaths });
+  }
+  plotsOf(f) {
+    return Object.entries(this.structures).filter(([k, s]) => { if (s.type !== "plot" || !s.crop) return false; const [x, y] = k.split(",").map(Number); return colDist(f, { x, y }) <= FORT_RADIUS; }).map(([, s]) => s);
+  }
+  countBuilt(f, type) {
+    let n = 0;
+    for (const [k, s] of Object.entries(this.structures)) { if (s.type !== type) continue; const [x, y] = k.split(",").map(Number); if (colDist(f, { x, y }) <= FORT_RADIUS) n++; }
+    return n;
+  }
+  directorNote(f, text) { (this.directorLog ||= []).push({ day: Math.floor(this.tick / TICKS_PER_DAY), fortress: f.name, text }); this.directorLog = this.directorLog.slice(-20); }
+  // Una vez por día: desde el día 3, a veces un suceso para una fortaleza, más duro cuanto mejor le va; y los pedidos del cabecilla.
+  directorDay(rnd = Math.random) {
+    const forts = Object.values(this.fortresses).filter(f => this.fortressMembers(f).length);
+    for (const f of forts) this.requestDay(f, rnd);
+    if (this.tick < 3 * TICKS_PER_DAY || !forts.length || rnd() >= EVENT_CHANCE) return null;
+    const f = forts[Math.floor(rnd() * forts.length)];
+    return this.runEvent(f, pickEvent(this.howWellOf(f), rnd), rnd);
+  }
+  runEvent(f, id, rnd = Math.random) {
+    const members = this.fortressMembers(f), plots = this.plotsOf(f);
+    if (id === "plaga" && !plots.length) id = "manada";
+    let text;
+    if (id === "ola_de_frio") {
+      f.coldSnapUntil = this.tick + COLD_SNAP_DAYS * TICKS_PER_DAY;
+      text = `Una ola de frío cae sobre ${f.name} por ${COLD_SNAP_DAYS} días: afuera hace ${COLD_SNAP_DROP} grados menos.`;
+    } else if (id === "plaga") {
+      for (const p of plots) p.progress = (p.progress || 0) / 2;
+      text = `Una plaga ataca los cultivos de ${f.name}: perdieron la mitad de lo que habían crecido.`;
+    } else if (id === "manada") {
+      if (!this.sendRaid(f, true, undefined, true)) return null;
+      text = `Una manada hambrienta baja hacia ${f.name}.`;
+    } else if (id === "juglar") {
+      const last = (this.directorLog || []).filter(e => e.fortress === f.name && e.text === "juglar").at(-1);
+      if (last && Math.floor(this.tick / TICKS_PER_DAY) - last.day < 5) return null; // no vuelve tan seguido
+      for (const a of members) feel(a, "vino un juglar", 8, this.tick + 2 * TICKS_PER_DAY);
+      text = `Un juglar de paso cantó en ${f.name}; todos quedaron de buen humor.`;
+    } else if (id === "buena_racha") {
+      if (!plots.length) return null;
+      for (const p of plots) p.progress = Math.min(1, (p.progress || 0) + 0.3);
+      text = `Lluvias justas en ${f.name}: los cultivos crecieron de golpe.`;
+    } else if (id === "caravana_extra") {
+      if (!this.sendCaravan(f, 0, rnd)) return this.runEvent(f, "juglar", rnd);
+      text = null; // sendCaravan ya avisa
+    }
+    if (text) { this.tellFortress(f, text); this.fortressLog(f, text); this.emit("event", text); }
+    this.directorNote(f, id);
+    return id;
+  }
+  // Cada REQUEST_EVERY días el cabecilla pide un objeto (en los cofres del territorio) o una obra; tienen REQUEST_DAYS días.
+  requestDay(f, rnd = Math.random) {
+    const day = Math.floor(this.tick / TICKS_PER_DAY);
+    const r = f.request;
+    if (r) {
+      if (this.requestMet(f, r)) {
+        if (r.item) this.takeFromChests(f, r.item, r.qty);
+        f.honor = (f.honor || 0) + REQUEST_HONOR;
+        const lead = this.fortressMembers(f).find(a => f.roles[a.id] === "cabecilla");
+        if (lead) lead.renown += 2;
+        for (const a of this.fortressMembers(f)) feel(a, "cumplimos el pedido del cabecilla", 5, this.tick + 2 * TICKS_PER_DAY);
+        this.fortressLog(f, `Se cumplió el pedido del cabecilla: ${this.requestView(f)}.`);
+        this.tellFortress(f, `Se cumplió el pedido del cabecilla (${this.requestView(f)}): ${f.name} gana ${REQUEST_HONOR} de prestigio.`);
+        f.request = null; f.nextRequest = day + REQUEST_EVERY;
+      } else if (this.tick >= r.due) {
+        for (const a of this.fortressMembers(f)) feel(a, "no cumplimos el pedido del cabecilla", -5, this.tick + 2 * TICKS_PER_DAY);
+        this.tellFortress(f, `No se cumplió a tiempo el pedido del cabecilla (${this.requestView(f)}).`);
+        f.request = null; f.nextRequest = day + REQUEST_EVERY;
+      }
+      return;
+    }
+    f.nextRequest ??= day + REQUEST_EVERY;
+    if (day < f.nextRequest) return;
+    const q = REQUESTS[Math.floor(rnd() * REQUESTS.length)];
+    f.request = { ...q, ...(q.build && { base: this.countBuilt(f, q.build) }), due: this.tick + REQUEST_DAYS * TICKS_PER_DAY };
+    this.tellFortress(f, `El cabecilla de ${f.name} pide ${this.requestView(f)}. Cumplirlo da prestigio; no cumplirlo baja el ánimo.`);
+  }
+  requestMet(f, r) {
+    if (r.build) return this.countBuilt(f, r.build) > r.base;
+    let n = 0;
+    for (const [k, items] of Object.entries(this.chests)) { const [x, y] = k.split(",").map(Number); if (colDist(f, { x, y }) <= FORT_RADIUS) n += items[r.item] || 0; }
+    return n >= r.qty;
+  }
+  takeFromChests(f, item, qty) {
+    for (const [k, items] of Object.entries(this.chests)) {
+      if (qty <= 0) break;
+      const [x, y] = k.split(",").map(Number);
+      if (colDist(f, { x, y }) > FORT_RADIUS || !items[item]) continue;
+      const n = Math.min(qty, items[item]); items[item] -= n; qty -= n;
+      if (!items[item]) { delete items[item]; delete this.chestQuality?.[k]?.[item]; }
+    }
+  }
+  requestView(f) {
+    const r = f.request;
+    if (!r) return null;
+    const what = r.build ? `construir un ${r.build}` : `${r.qty} ${r.item} en un cofre del territorio`;
+    return `${what}, hasta el día ${Math.floor(r.due / TICKS_PER_DAY) + 1}`;
+  }
+
   // ---------- pueblos vecinos (por reglas) ----------
   ensureCivs() {
     if (!this.civs?.length) this.civs = makeCivs(mulberry32((this.seed || 1) + 9));
@@ -1875,15 +1987,7 @@ export class World {
   // y un pedido de tributo de los pueblos belicosos que se llevan mal con ella o la ven rica.
   civsSeason(rnd = Math.random) {
     for (const f of Object.values(this.fortresses)) {
-      const civs = this.civs.filter(c => this.relation(f, c) >= 30);
-      if (civs.length && !f.caravan) {
-        const civ = civs[Math.floor(rnd() * civs.length)], k = kindOf(civ);
-        const goods = Object.fromEntries(Object.entries(k.sells).map(([it, n]) => [it, Math.max(1, Math.round(n * (0.5 + rnd())))]));
-        f.caravan = { civ: civ.id, until: this.tick + CARAVAN_DAYS * TICKS_PER_DAY, goods };
-        const msg = `Llegó a ${f.name} una caravana de ${civ.name} (${k.desc}) por ${CARAVAN_DAYS} días: vende ${fmtInv(goods)} y le gusta ${k.buys.join(", ")}. Se negocia con offer_trade a "${civ.name}".`;
-        this.tellFortress(f, msg); this.fortressLog(f, `Llegó una caravana de ${civ.name}.`);
-        this.emit("caravan", `Una caravana de ${civ.name} llegó a ${f.name}.`);
-      }
+      this.sendCaravan(f, 30, rnd);
       if (f.tribute) continue;
       const wealth = this.wealth(f);
       const civ = this.civs.find(c => kindOf(c).warlike && (this.relation(f, c) < 30 || (wealth > 300 && this.relation(f, c) < 60)));
@@ -1893,6 +1997,18 @@ export class World {
       this.fortressLog(f, `${civ.name} exigió un tributo de ${f.tribute.value}.`);
       this.emit("tribute", `${civ.name} exige tributo a ${f.name}.`);
     }
+  }
+  // Una caravana del pueblo (con relación minRel o más) a una fortaleza, si no hay otra.
+  sendCaravan(f, minRel = 30, rnd = Math.random) {
+    const civs = this.civs.filter(c => this.relation(f, c) >= minRel);
+    if (!civs.length || f.caravan) return false;
+    const civ = civs[Math.floor(rnd() * civs.length)], k = kindOf(civ);
+    const goods = Object.fromEntries(Object.entries(k.sells).map(([it, n]) => [it, Math.max(1, Math.round(n * (0.5 + rnd())))]));
+    f.caravan = { civ: civ.id, until: this.tick + CARAVAN_DAYS * TICKS_PER_DAY, goods };
+    const msg = `Llegó a ${f.name} una caravana de ${civ.name} (${k.desc}) por ${CARAVAN_DAYS} días: vende ${fmtInv(goods)} y le gusta ${k.buys.join(", ")}. Se negocia con offer_trade a "${civ.name}".`;
+    this.tellFortress(f, msg); this.fortressLog(f, `Llegó una caravana de ${civ.name}.`);
+    this.emit("caravan", `Una caravana de ${civ.name} llegó a ${f.name}.`);
+    return true;
   }
   // Una vez por día: se van las caravanas y se cobra (o se ataca) por los tributos vencidos.
   civsDay() {
@@ -2035,16 +2151,22 @@ export class World {
     const walkers = Object.values(this.agents).filter(a => a.alive && levelOfY(a.y) === 0);
     const tf = forts.length ? forts[Math.floor(Math.random() * forts.length)] : walkers[Math.floor(Math.random() * walkers.length)];
     if (!tf) return;
+    this.sendRaid(tf, forts.length > 0, hostile);
+  }
+  // Una criatura (o una manada) de afuera que aparece a 25–35 casillas y, si goal, va hacia ese lugar.
+  sendRaid(tf, goal = true, hostile = this.species.map((s, i) => ({ s, i })).filter(o => o.s.habitat === "superficie" && o.s.aggro >= 1), pack = false) {
+    if (!hostile.length) return 0;
     const { s, i } = hostile[Math.floor(Math.random() * hostile.length)];
     const p = this.randomNear({ x: tf.x, y: tf.y % STRIDE }, 35, Math.random, 25);
-    if (!p) return;
-    const n = s.pack ? 3 : 1;
+    if (!p) return 0;
+    const n = s.pack || pack ? 3 : 1;
     for (let k = 0; k < n; k++) {
       const q = k ? this.randomNear(p) : p;
-      if (q) { const c = this.spawnCreature(i, q.x, q.y); if (forts.length) c.goal = { x: tf.x, y: tf.y }; }
+      if (q) { const c = this.spawnCreature(i, q.x, q.y); if (goal) c.goal = { x: tf.x, y: tf.y }; }
     }
     this.discover(i);
     this.emit("raid", `Se oyen ruidos a lo lejos, por (${p.x},${p.y}): ${n > 1 ? "una manada de " : ""}${s.title} se acerca.`);
+    return n;
   }
 
   advanceTask(a) {
@@ -2165,7 +2287,9 @@ export class World {
         this.gainXp(a, "exploracion", 8);
         this.chronicle(a, `Encontró ${ruin.relic.title} entre ${ruin.name}.`);
         this.emit("relic", `${a.name} encontró ${ruin.relic.title} entre ${ruin.name}.`, { agent: a.id });
-        a.task = null; a.lastResult = `Encontraste ${ruin.relic.title}: ${ruin.relic.desc}`;
+        const lore = ruinLore(ruin.name, this.prehistory);
+        if (this.prehistory && !this.prehistory.events.some(e => e.text === lore.text)) { this.prehistory.events.push(lore); this.prehistory.events.sort((p, q) => p.year - q.year); }
+        a.task = null; a.lastResult = `Encontraste ${ruin.relic.title}: ${ruin.relic.desc} ${lore.text}`;
         return;
       }
       case "tame": {
@@ -2301,6 +2425,7 @@ export class World {
       if (cv) myFortress.caravan = { from: cv.name, sells: f.caravan.goods, likes: kindOf(cv).buys, leaves_day: Math.floor(f.caravan.until / TICKS_PER_DAY) + 1 };
       const tc = f.tribute && this.civs.find(c => c.id === f.tribute.civ);
       if (tc) myFortress.tribute = { to: tc.name, value: f.tribute.value, paid: f.tribute.paid, due_day: Math.floor(f.tribute.due / TICKS_PER_DAY) + 1 };
+      if (f.request) myFortress.request = this.requestView(f);
       if (role === "cabecilla") myFortress.neighbors = this.civs.map(c => `${c.name} (${c.kind}): ${relationWord(this.relation(f, c))}`).join("; ");
       if (role === "cabecilla" || role === "intendente") {
         myFortress.stock = Object.entries(this.chests).filter(([k]) => { const [x, y] = k.split(",").map(Number); return colDist(f, { x, y }) <= FORT_RADIUS; }).map(([k, items]) => ({ chest: k, items }));
@@ -2340,7 +2465,7 @@ export class World {
   // Cuadro liviano para el observador en vivo: lo que cambia en cada tick.
   // Mapa, estructuras y bestiario van solo si cambiaron; la crónica, solo los eventos nuevos.
   // El mapa va por zonas: solo las que cambiaron desde el último cuadro.
-  liveFrame(since = { mapVer: 0, structKey: null, lastEvent: 0, bestiary: -1 }) {
+  liveFrame(since = { mapVer: 0, structKey: null, lastEvent: 0, bestiary: -1, history: -1 }) {
     const structures = Object.entries(this.structures).map(([k, s]) => { const [x, y] = k.split(",").map(Number); return { x, y, type: s.type, by: s.by, name: s.name, searched: !!s.looted, ch: STRUCTURES[s.type].ch }; });
     const structKey = JSON.stringify(structures);
     const frame = {
@@ -2363,7 +2488,9 @@ export class World {
     if (this.grid.version !== since.mapVer) frame.chunks = this.grid.changedSince(since.mapVer || 0, CH_OF);
     if (structKey !== since.structKey) frame.structures = structures;
     if (this.discovered.length !== since.bestiary) frame.bestiary = this.snapshot().bestiary;
-    return { frame, since: { mapVer: this.grid.version, structKey, lastEvent: this.log.at(-1)?.id || since.lastEvent, bestiary: this.discovered.length } };
+    const hist = this.prehistory?.events.length || 0;
+    if (hist !== since.history) frame.history = this.prehistory?.events || [];
+    return { frame, since: { mapVer: this.grid.version, structKey, lastEvent: this.log.at(-1)?.id || since.lastEvent, bestiary: this.discovered.length, history: hist } };
   }
 
   snapshot() {
@@ -2388,6 +2515,8 @@ export class World {
         members: o.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: o.roles[m.id] || "miembro" })),
         orders: o.orders.slice(-3), chronicle: o.chronicle.slice(-8),
       })),
+      history: this.prehistory?.events || [],
+      director: (this.directorLog || []).slice(-10),
       bestiary: this.discovered.map(i => ({ title: this.species[i].title, description: this.species[i].description, danger: this.species[i].danger, habitat: this.species[i].habitat })),
       log: this.log.slice(-60),
     };
