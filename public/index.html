@@ -106,8 +106,9 @@ const COLORS = {
   "~": "#2a5d84", "b": "#4b7a2f", ",": "#3c5a2e", "%": "#6b6560", "&": "#6b6560", "y": "#3d5a30",
   "c": "#3a3633", "s": "#6b6560", "g": "#6b6560", "h": "#2b241f", "a": "#cfc8b8", "?": "#070606",
   ";": "#3b2e1e", "'": "#7a7468", "w": "#3e4d33", "q": "#3d5f6e", "r": "#4f5a5e", "!": "#c8471c", "j": "#6d4a7a",
+  "-": "#5b7a99", "u": "#56703f", "e": "#6f9a4c", "n": "#e8eef0",
 };
-const NAMES = { ".":"pasto", ":":"arena", "_":"tierra", "o":"túnel", "T":"árbol", "^":"roca", "*":"mineral de hierro", "%":"mineral de cobre", "&":"mineral de estaño", "y":"lino", "~":"agua", "b":"bayas", ",":"arbusto", "c":"carbón de piedra", "s":"plata", "g":"gemas", "h":"hongos", "a":"salina", ";":"tierra negra", "'":"pedregal", "w":"pantano", "q":"charco", "r":"roca húmeda", "!":"magma", "j":"árbol de hongos", "?":"sin explorar" };
+const NAMES = { ".":"pasto", ":":"arena", "_":"tierra", "o":"túnel", "T":"árbol", "^":"roca", "*":"mineral de hierro", "%":"mineral de cobre", "&":"mineral de estaño", "y":"lino", "~":"agua", "b":"bayas", ",":"arbusto", "c":"carbón de piedra", "s":"plata", "g":"gemas", "h":"hongos", "a":"salina", ";":"tierra negra", "'":"pedregal", "w":"pantano", "q":"charco", "r":"roca húmeda", "!":"magma", "j":"árbol de hongos", "-":"cielo", "u":"pasto de altura", "e":"hierbas", "n":"nieve", "?":"sin explorar" };
 // nombre de cada construcción para quien mira (el servidor las nombra en inglés)
 const SNAME = { wall: "muro", brick_wall: "muro de ladrillo", door: "puerta", window: "ventana", floor: "piso de madera", campfire: "fogón", bed: "cama", chest: "cofre",
   workshop: "taller", forge: "forja", kiln: "horno", smelter: "fundición", loom: "telar", tannery: "curtiembre", trap: "trampa", banner: "estandarte",
@@ -124,13 +125,15 @@ function tileAt(x, y) {
   if (y % state.stride >= state.h) return " ";
   return z ? z[(y % C) * C + (x % C)] : "?";
 }
-const DEPTH = ["Superficie", "Piso -1 · galerías", "Piso -2 · cavernas hondas", "Piso -3 · raíces de la montaña"];
+const DEPTH = ["Superficie", "Piso -1 · galerías", "Piso -2 · cavernas hondas", "Piso -3 · raíces de la montaña", "Ladera · +1", "Cumbre · +2"];
 const off = () => LV * (state.stride || 0);
 const levelOf = o => state.stride ? Math.floor(o.y / state.stride) : 0;
 const here = o => o.y >= off() && o.y < off() + state.h; // ¿está en el piso que se mira?
 function levels() {
-  const n = (state.depths || 0) + 1;
-  document.getElementById("levels").innerHTML = n < 2 ? "" : Array.from({ length: n }, (_, i) => {
+  const d = state.depths || 0, n = d + 1 + (state.highs || 0);
+  // de arriba para abajo: cumbre, ladera, superficie y después los pisos hondos
+  const order = [...Array.from({ length: n - d - 1 }, (_, k) => n - 1 - k), ...Array.from({ length: d + 1 }, (_, i) => i)];
+  document.getElementById("levels").innerHTML = n < 2 ? "" : order.map(i => {
     const people = state.agents.filter(a => a.alive && levelOf(a) === i).length;
     return `<button class="${i === LV ? "on" : ""}" onclick="setLevel(${i})">${DEPTH[i]}${people ? ` · ${people}` : ""}</button>`;
   }).join("");

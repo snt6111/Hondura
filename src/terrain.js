@@ -38,7 +38,7 @@ export const BIOMES = ["laguna", "cumbre", "pantano", "vega", "bosque", "pradera
 // Superficie: lagunas, ríos con su vega de tierra negra, pantanos, bosques, praderas, matorrales secos
 // de pedregal y montañas con vetas. Bajo tierra: roca con túneles y cavernas, vetas más ricas cuanto
 // más hondo (y bajo las montañas), charcos, árboles de hongos, roca húmeda bajo el agua y magma abajo de todo.
-export function makeTerrain(seed) {
+export function makeTerrain(seed, depths = 3) {
   const S = (seed | 0) || 1;
   const height = (x, y) => fbm(x / 48, y / 48, S + 1);
   const moist = (x, y) => fbm(x / 32, y / 32, S + 2);
@@ -121,8 +121,28 @@ export function makeTerrain(seed) {
     return wet ? "wet_rock" : "rock";
   }
 
+  // Zonas altas: la montaña vista desde arriba. La ladera (k=1) es suelo donde la superficie pasa de 0.64
+  // y la cumbre (k=2) donde pasa de 0.70; más adentro de cada una hay roca maciza que se puede cavar
+  // (con vetas), y donde la montaña no llega a esa altura hay cielo: no se pisa.
+  const LADERA = 0.64, CUMBRE = 0.7, STEP = 0.06;
+  function high(x, y, k) {
+    const e = height(x, y), floor = k === 1 ? LADERA : CUMBRE;
+    if (e <= floor) return "sky";
+    const h = hash(x, y, S + 60 + k);
+    if (e > floor + STEP) { // adentro de la montaña
+      const v = valueNoise(x / 4, y / 4, S + 61 + k);
+      if (v > 0.78) return k === 2 && v > 0.9 ? "silver_ore" : oreKind(x, y, 4 + k);
+      if (k === 1 && valueNoise(x / 5, y / 5, S + 63) > 0.84) return "coal_seam";
+      return "rock";
+    }
+    if (k === 1) return h < 0.14 ? "tree" : h < 0.52 ? "alpine_grass" : h < 0.58 ? "herb" : h < 0.8 ? "gravel" : "rock";
+    return h < 0.45 ? "snow" : h < 0.62 ? "alpine_grass" : h < 0.66 ? "herb" : h < 0.9 ? "gravel" : "rock";
+  }
+
   return {
-    tile(x, lx, ly, lvl) { return lvl === 0 ? surface(x, ly) : underground(x, ly, lvl); },
+    tile(x, lx, ly, lvl) { return lvl === 0 ? surface(x, ly) : lvl > depths ? high(x, ly, lvl - depths) : underground(x, ly, lvl); },
+    // ¿hay suelo de ladera (k=1) o de cumbre (k=2) en este punto? Ahí suben las sendas.
+    highGround(x, y, k) { const e = height(x, y), f = k === 1 ? LADERA : CUMBRE; return e > f && e <= f + STEP; },
     biomeAt,
     height,
     // paisaje que domina cerca de un punto (para ponerle nombre y efecto a las regiones)
@@ -143,12 +163,13 @@ export function makeTerrain(seed) {
 }
 
 // ---------- la grilla por zonas ----------
-// Guarda los pisos uno debajo del otro, como siempre: el piso n empieza en y = n * stride.
+// Guarda los pisos uno debajo del otro, como siempre: el piso n empieza en y = n * stride. Los pisos hondos
+// van primero (1, 2, 3…) y después los de altura, que en el mundo están arriba de la superficie.
 // Entre piso y piso hay roca maciza ("bedrock") que no se guarda en ningún lado.
 export class Grid {
-  constructor({ seed, w, h, stride, levels, palette, onNew }) {
+  constructor({ seed, w, h, stride, levels, depths, palette, onNew }) {
     Object.assign(this, { seed, w, h, stride, levels });
-    this.terrain = makeTerrain(seed);
+    this.terrain = makeTerrain(seed, depths ?? levels - 1); // los pisos después de los hondos son de altura
     this.palette = palette;
     this.code = Object.fromEntries(palette.map((t, i) => [t, i]));
     this.chunks = new Map(); // "cx,cy" → Uint8Array con el código de cada casilla
