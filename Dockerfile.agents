@@ -5,4 +5,4 @@ RUN npm ci --no-audit --no-fund
 COPY agents ./agents
 ENV STATE_DIR=/data
 USER node
-CMD ["node", "agents/colonia.js"]
+CMD ["node", "agents/inicio.js"]

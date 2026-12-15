@@ -66,6 +66,8 @@
     <section><h2>Nacimientos esperando un agente</h2><div id="births" class="muted"></div></section>
     <section><h2>Crónica</h2><div id="log"></div></section>
     <section><h2>Bestiario</h2><div id="bestiary" class="muted"></div></section>
+    <section><h2>Crónica del mundo</h2><div id="wchron" class="muted"></div></section>
+    <section><h2>Obras maestras</h2><div id="mworks" class="muted"></div></section>
     <section><h2>Historia del mundo</h2><div id="history" class="muted"></div></section>
   </aside>
 </main>
@@ -178,6 +180,8 @@ function panels() {
      <details><summary class="muted">crónica</summary>${f.chronicle.slice().reverse().map(e => `<div><span class="t">${esc(e.clock)}</span> ${e.by ? `<i>${esc(e.by)}:</i> ` : ""}${esc(e.text)}</div>`).join("")}</details></div>`).join("") || '<span class="muted">Ninguna todavía.</span>';
   document.getElementById("births").innerHTML = state.births.map(b => `<div>#${b.id}: hijo/a de ${b.parents.map(esc).join(" y ")}${b.fortress ? ` en ${esc(b.fortress)}` : ""}</div>`).join("") || "Ninguno.";
   document.getElementById("log").innerHTML = state.log.slice().reverse().map(e => `<div class="ev-${e.type}"><span class="t">${esc(e.clock)}</span>${esc(e.text)}</div>`).join("");
+  if (state.world_chronicle) document.getElementById("wchron").innerHTML = state.world_chronicle.slice().reverse().map(e => `<div class="creature"><b>${e.kind === "semana" ? "La semana" : esc(e.clock)}</b><br>${esc(e.text)}</div>`).join("") || "El cronista todavía no escribió nada.";
+  if (state.masterworks) document.getElementById("mworks").innerHTML = state.masterworks.slice().reverse().map(m => `<div class="creature"><b>«${esc(m.name)}»</b> <span>· ${esc(m.item)} de ${esc(m.by)}</span>${m.desc ? `<br>${esc(m.desc)}` : ""}</div>`).join("") || "Nadie hizo una obra maestra todavía.";
   document.getElementById("history").innerHTML = (state.history || []).map(e => `<div class="creature"><b>${e.year ? `Año ${e.year}` : "Hoy"}</b> · ${esc(e.text)}</div>`).join("") || "Todavía no se sabe nada del pasado.";
   document.getElementById("bestiary").innerHTML = state.bestiary.map(b => `<div class="creature"><b>${esc(b.title)}</b> <span>· peligro ${b.danger} · ${b.habitat}</span><br>${esc(b.description)}</div>`).join("") || "Nadie vio ninguna criatura todavía.";
   for (const el of document.querySelectorAll("[data-a]")) el.onclick = () => { selected = { kind: "a", id: el.dataset.a }; const ag = state.agents.find(a => a.id === el.dataset.a); if (ag && state.stride) LV = Math.floor(ag.y / state.stride); detail(); draw(); levels(); };
