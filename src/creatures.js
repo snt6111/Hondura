@@ -1,5 +1,6 @@
 // Generador de criaturas: cada especie sale de combinar rasgos al azar.
 // Todo el contenido (rasgos, nombres, descripciones) es propio de este juego.
+import { COVER_DROPS, HORNED } from "./materials.js";
 
 const SYL_A = ["gr", "v", "th", "k", "m", "sk", "dr", "z", "bl", "qu", "h", "n", "rr", "x", "ch", "ñ"];
 const SYL_V = ["a", "o", "u", "e", "i", "au", "ae", "ui", "ó", "ú"];
@@ -26,13 +27,13 @@ const SIZES = [
 ];
 
 const COVERINGS = [
-  { desc: "cubierta de escamas color pizarra", def: 2 },
-  { desc: "de pelaje grasiento y apelmazado", def: 1 },
-  { desc: "de piel translúcida que deja ver sus órganos", def: 0 },
-  { desc: "con caparazón de cuarzo opaco", def: 4 },
-  { desc: "con musgo vivo creciéndole en el lomo", def: 1, regen: 0.3 },
-  { desc: "de cuero arrugado lleno de cicatrices", def: 2 },
-  { desc: "cubierta de púas finas como agujas", def: 2, thorns: 1 },
+  { id: "escamas", desc: "cubierta de escamas color pizarra", def: 2 },
+  { id: "pelaje", desc: "de pelaje grasiento y apelmazado", def: 1 },
+  { id: "piel", desc: "de piel translúcida que deja ver sus órganos", def: 0 },
+  { id: "caparazon", desc: "con caparazón de cuarzo opaco", def: 4 },
+  { id: "musgo", desc: "con musgo vivo creciéndole en el lomo", def: 1, regen: 0.3 },
+  { id: "cuero", desc: "de cuero arrugado lleno de cicatrices", def: 2 },
+  { id: "puas", desc: "cubierta de púas finas como agujas", def: 2, thorns: 1 },
 ];
 
 const FEATURES = [
@@ -95,18 +96,30 @@ export function makeSpecies(rnd, habitat) {
     regen: sum("regen"), venom: sum("venom"), thorns: sum("thorns"),
     aggro: temper.aggro, flees: feats.some(f => f.flee), pack: feats.some(f => f.pack),
     eatsWood: feats.some(f => f.eatsWood), bash: feats.some(f => f.bash) || temper.aggro === 3,
-    loot: lootFor(size.id, rnd),
+    cover: cover.id,
+    loot: lootFor(size.id, rnd, cover.id, body.id),
   };
   species.danger = Math.round((hp / 10 + atk + def) * (1 + temper.aggro / 3));
   return species;
 }
 
-function lootFor(size, rnd) {
+// Lo que deja al morir: carne y cuero siempre; huesos casi siempre desde mediana; lo de su cubierta; cuernos según el cuerpo.
+export function lootFor(size, rnd, cover, body) {
   const base = { diminuta: 1, pequeña: 1, mediana: 2, grande: 3, enorme: 5 }[size];
   const loot = { meat: base, hide: Math.max(1, base - 1) };
-  if (rnd() < 0.4) loot.bone = base;
+  if (base >= 2 || rnd() < 0.4) loot.bone = base;
   if (size === "grande" || size === "enorme") loot.trophy = 1;
-  return loot;
+  return { ...loot, ...extraLoot(base, cover, body, loot) };
 }
+
+// Lo que agregan la cubierta y el cuerpo (sirve también para las especies de mundos guardados antes).
+export function extraLoot(base, cover, body, loot = {}) {
+  const out = {};
+  for (const [k, per] of Object.entries(COVER_DROPS[cover] || {})) out[k] = (loot[k] || 0) + Math.max(1, Math.round(base * per));
+  if (HORNED.includes(body) && base >= 2) out.horn = base >= 3 ? 2 : 1;
+  return out;
+}
+
+export const COVER_IDS = COVERINGS.map(c => [c.id, c.desc]);
 
 function cap(s) { return s[0].toUpperCase() + s.slice(1); }

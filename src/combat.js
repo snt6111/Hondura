@@ -1,3 +1,5 @@
+import { QUALITY, QUALITY_ARMOR } from "./materials.js";
+
 // Armas, escudos y protecciones. Cada arma pertenece a una familia con su propia habilidad
 // y su ventaja o desventaja según cómo es la criatura (cubierta, cuerpo, tamaño).
 
@@ -26,9 +28,9 @@ export const FAMILIES = {
 };
 
 // block: probabilidad base de parar un golpe entero. armor: lo que resta al daño cuando no para.
-export const SHIELDS = { wood_shield: { block: 0.15, armor: 1 }, iron_shield: { block: 0.25, armor: 2 } };
-export const ARMORS = { steel_armor: 9, iron_armor: 6, leather_armor: 4, hide_armor: 3 };
-export const HELMETS = { iron_helm: 2, hide_cap: 1 };
+export const SHIELDS = { wood_shield: { block: 0.15, armor: 1 }, shell_shield: { block: 0.2, armor: 2 }, iron_shield: { block: 0.25, armor: 2 } };
+export const ARMORS = { steel_armor: 9, iron_armor: 6, scale_armor: 5, leather_armor: 4, hide_armor: 3 };
+export const HELMETS = { iron_helm: 2, horn_helm: 2, hide_cap: 1 };
 
 export const BLOCK_PER_LEVEL = 0.05;
 export const MAX_BLOCK = 0.6;
@@ -55,7 +57,8 @@ export function shieldOf(a) {
 export function armorValue(a) {
   const body = bestOf(a.inventory, ARMORS, v => v);
   const head = bestOf(a.inventory, HELMETS, v => v);
-  return (ARMORS[body] || 0) + (HELMETS[head] || 0);
+  const q = it => QUALITY_ARMOR[a.quality?.[it]] || 0;
+  return (ARMORS[body] || 0) + (HELMETS[head] || 0) + (body ? q(body) : 0) + (head ? q(head) : 0);
 }
 
 // Familia de pelea de un habitante: la de su arma; sin arma pelea a golpes de puño.
@@ -86,7 +89,7 @@ export function describeEquipment(a) {
   const w = weaponOf(a), sh = shieldOf(a);
   const wd = WEAPONS[w];
   return {
-    weapon: w ? `${w} (${wd.family}${wd.ammo ? `, munición ${wd.ammo}: ${a.inventory[wd.ammo] || 0}` : ""})` : "puños (golpe)",
+    weapon: w ? `${w} (${wd.family}${a.quality?.[w] ? `, ${QUALITY[a.quality[w]]}` : ""}${wd.ammo ? `, munición ${wd.ammo}: ${a.inventory[wd.ammo] || 0}` : ""})` : "puños (golpe)",
     shield: sh || null,
     armor: armorValue(a),
   };
