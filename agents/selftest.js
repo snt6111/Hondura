@@ -3,13 +3,14 @@
 import assert from "node:assert/strict";
 import { World, FOOD, RECIPES } from "../src/world.js";
 import { WEAPONS } from "../src/combat.js";
-import { Costumbres, needsOf } from "./costumbres.js";
+import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, goalCond, DEFAULT_PRIO } from "./capataz.js";
+import { rules } from "../src/actions.js";
 import { Vinculos, relationLabel } from "./social.js";
 import { Memoria, importantEntry } from "./memoria.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pilot, newPilotState, rememberOrder, askedAbout, repeatable, orderWorked, fleeTarget, fleeFailed } from "./piloto.js";
+import { pilot, newPilotState, askedAbout, fleeTarget, fleeFailed } from "./piloto.js";
 
 const w = World.create(321);
 const place = (a, x, y) => { a.x = x; a.y = y; };
@@ -24,7 +25,7 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const look = () => w.observe(P);
   const ctx = (o = {}) => ({ now: 1e9, food: FOOD, weapons: WEAPONS, canThink: true, canUrge: true, thinkDue: false, ...o });
   let ps = newPilotState();
-  assert.equal(pilot(look(), ps, ctx()), null, "tranquilo y sin orden: nada");
+  assert.deepEqual(pilot(look(), ps, ctx()), { work: true }, "tranquilo y libre: trabaja con su capataz");
   assert.deepEqual(pilot(look(), ps, ctx({ thinkDue: true })), { think: "ritmo" }, "si le toca, piensa");
   // comer con hambre y comida
   P.hunger = 70; P.inventory = { berries: 2, stew: 1 };
@@ -39,7 +40,7 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   P.energy = 50;
   const night = { ...look(), time: { ...look().time, night: true } };
   assert.equal(pilot(night, ps, ctx()).act, "sleep");
-  assert.equal(pilot(look().time.night ? { ...look(), time: { ...look().time, night: false } } : look(), ps, ctx()), null);
+  assert.deepEqual(pilot(look().time.night ? { ...look(), time: { ...look().time, night: false } } : look(), ps, ctx()), { work: true });
   P.energy = 10;
   assert.equal(pilot(look(), ps, ctx()).act, "sleep", "muy cansado duerme siempre");
   P.energy = 90;
@@ -66,25 +67,6 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
     assert.equal(pilot(look(), newPilotState(), ctx()).act, "move_to", "herido huye aunque esté armado");
     delete w.creatures[cr.id]; P.health = 100; P.inventory = {};
   }
-  // seguir con la orden: solo gather/craft, solo si salió bien, y con tope de repeticiones
-  assert.ok(repeatable("gather", { resource: "wood", amount: 3 }));
-  assert.ok(repeatable("plan", { steps: [{ action: "gather", args: { resource: "wood" } }, { action: "craft", args: { recipe: "plank" } }] }));
-  assert.ok(!repeatable("plan", { steps: [{ action: "build", args: {} }] }));
-  assert.ok(!repeatable("move_to", { x: 1, y: 1 }));
-  assert.equal(orderWorked("Juntaste 3 wood."), true);
-  assert.equal(orderWorked("Tu orden larga se cortó en el paso 2 de 3 (craft pickaxe): te falta stone"), false);
-  ps = newPilotState();
-  rememberOrder(ps, "gather", { resource: "wood", amount: 3 });
-  P.lastResult = "Juntaste 3 wood.";
-  const r1 = pilot(look(), ps, ctx());
-  assert.equal(r1.act, "gather", "repite la orden mientras no le toca pensar");
-  pilot(look(), ps, ctx());
-  assert.equal(pilot(look(), ps, ctx()), null, "con tope, la repite 2 veces y espera");
-  assert.equal(pilot(look(), ps, ctx({ canThink: false })).act, "gather", "sin tope del día sigue un rato más");
-  rememberOrder(ps, "say", { message: "hola" }); assert.ok(ps.order, "hablar no borra la orden");
-  rememberOrder(ps, "build", {}); assert.equal(ps.order, null, "otra orden sí");
-  P.lastResult = "No pudiste terminar: te falta stone."; rememberOrder(ps, "gather", { resource: "stone" });
-  assert.equal(pilot(look(), ps, ctx()), null, "si falló, no la repite");
   assert.equal(fleeTarget({ you: { x: 0, y: 0 }, map: {} }, { x: 1, y: 0 }), null);
   // huida sin camino: no repite la misma casilla, y con 2 fallas deja que decida el modelo
   const fo = { you: { x: 1, y: 1, health: 30, inventory: {}, doing: null }, map: { top_left: { x: 0, y: 0 }, rows: ["...", "...", "..."] }, time: {} };
@@ -106,36 +88,95 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   delete w.agents[P.id];
 }
 
-// costumbres de los enanos (agents/costumbres.js): repetir sin modelo los planes que salieron bien
+// capataz (agents/capataz.js): el enano trabaja solo entre decisiones del modelo, siguiendo su encargo
 {
-  const fake = (goal, level = "superficie", inv = {}) => ({ you: { goal: goal ? { text: goal } : null, level, inventory: inv } });
-  const plan = { steps: [{ action: "gather", args: { resource: "wood" }, times: 2 }, { action: "craft", args: { recipe: "plank" }, times: 2 }] };
-  assert.deepEqual(needsOf("plan", plan, RECIPES), {}, "la madera la junta el mismo plan");
-  assert.deepEqual(needsOf("craft", { recipe: "pickaxe" }, RECIPES), { wood: 2, stone: 2 }, "fabricar solo pide los insumos");
-  const list = [];
-  const hb = new Costumbres(list, RECIPES);
-  const o = fake("Juntá 10 plank");
-  assert.equal(hb.started(o, "build", { structure: "wall", x: 1, y: 1 }), null, "construir en un lugar no se vuelve costumbre");
-  let pend = hb.started(o, "plan", plan);
-  assert.equal(hb.settle(pend, "Tu orden larga se cortó en el paso 1 de 2 (gather wood): no hay wood cerca"), null, "lo que falla la primera vez no se guarda");
-  assert.equal(list.length, 0);
-  assert.equal(hb.settle(pend, "Fabricaste 2 plank. Terminaste tu orden larga."), "aprendida");
-  assert.equal(hb.settle(pend, "Juntaste 2 wood. Terminaste tu orden larga."), "reforzada");
-  assert.equal(hb.pick(o)?.sig, pend.sig, "mismo encargo y piso: la usa");
-  assert.equal(hb.pick(fake("Otro encargo")), null, "otro encargo: no");
-  assert.equal(hb.pick(fake("Juntá 10 plank", "piso -1 (galerías)")), null, "otro piso: no");
-  // condición: fabricar un pico necesita los materiales encima
-  pend = hb.started(o, "craft", { recipe: "pickaxe" });
-  hb.settle(pend, "Fabricaste 1 pickaxe."); hb.settle(pend, "Fabricaste 1 pickaxe."); hb.settle(pend, "Fabricaste 1 pickaxe.");
-  assert.equal(hb.pick(fake("Juntá 10 plank", "superficie", {}))?.action, "plan", "sin materiales, la otra");
-  assert.equal(hb.pick(fake("Juntá 10 plank", "superficie", { wood: 2, stone: 2 }))?.action, "craft", "con materiales, la que más veces salió bien");
-  // dos fallas seguidas la olvidan
-  assert.equal(hb.settle(pend, "No pudiste terminar: te falta stone."), "falló");
-  assert.equal(hb.settle(pend, "No pudiste terminar: te falta stone."), "olvidada");
-  assert.ok(!list.some(h => h.action === "craft"));
-  // tope de costumbres guardadas
-  for (let i = 0; i < 30; i++) hb.settle(hb.started(fake(`encargo ${i}`), "gather", { resource: "wood", amount: 2 }), "Juntaste 2 wood.");
-  assert.equal(list.length, 16);
+  const K = prepare(rules());
+  const C = w.agents[w.join("Capa", "", { vocation: "constructor" }).id];
+  const spot = w.randomNear(w.spawn, 25);
+  place(C, spot.x, spot.y);
+  for (const c of Object.values(w.creatures)) delete w.creatures[c.id]; // sin bestias: se prueba el trabajo
+  C.task = null; C.plan = null; C.hunger = 0; C.energy = 100; C.health = 100; C.inventory = { berries: 6 };
+  const cs = newCapatazState();
+  // prioridades: se queda con lo que entiende
+  assert.deepEqual(setPriorities(newCapatazState(), ["Encargo", "bailar", "construir:bed", "encargo"]), ["encargo", "construir:bed"]);
+  assert.deepEqual(setPriorities(newCapatazState(), []), DEFAULT_PRIO, "lista vacía: quedan las de siempre");
+  // el encargo se reconoce por su texto
+  let o = w.observe(C);
+  const goal = goalCond(K, o);
+  assert.ok(goal, `reconoce el encargo: ${o.you.goal?.text}`);
+  // encargo de construir una cama (constructor, primer encargo, o fundar si es el único suelto): arma los pasos hacia atrás
+  C.goal = { i: 0, base: { stats: { ...C.stats }, made: { ...(C.made || {}) }, visited: 0 } };
+  w.act(C, "found_fortress", { name: "Capatacia", type: "forja" });
+  o = w.observe(C);
+  assert.equal(goalCond(K, o)?.type, "home", "en la fortaleza, el encargo es de la casa");
+  const j = nextJob(K, o, cs, 1e9);
+  assert.equal(j.act, "plan");
+  assert.match(j.why, /hogar \(fogon\)/);
+  assert.deepEqual(j.args.steps.map(st => st.action), ["gather", "build"], `fogón: juntar madera y construir (${JSON.stringify(j.args.steps)})`);
+  assert.equal(j.args.steps[0].times, 3);
+  assert.ok(!w.act(C, "plan", j.args).error, "el mundo acepta el plan");
+  // una cama: madera, tablones y construir en la fortaleza
+  C.task = null; C.plan = null;
+  const bed = nextJob(K, { ...o, you: { ...o.you, goal: { text: K.home.find(h => h.key === "camas").text, progress: "0/1" } } }, newCapatazState(), 1e9);
+  assert.deepEqual(bed.args.steps.map(st => `${st.action}${st.times ? "×" + st.times : ""}`), ["gather×2", "craft×2", "build"], JSON.stringify(bed.args.steps));
+  const b = bed.args.steps.at(-1).args;
+  assert.ok(Math.max(Math.abs(b.x - o.my_fortress.center.x), Math.abs(b.y - o.my_fortress.center.y)) <= 6, "dentro de la fortaleza");
+  // una receta con estación que no está a la vista: no la inventa
+  const ingot = nextJob(K, { ...o, my_fortress: null, nearby_structures: [], you: { ...o.you, goal: { text: K.chains.herrero[4].text, progress: "0/1" } } }, newCapatazState(), 1e9);
+  assert.ok(!/encargo/.test(ingot?.why || ""), "sin forja a la vista, el encargo de fundir no se arma");
+  // un trabajo que falla queda de lado y pasa al siguiente
+  const cs2 = newCapatazState();
+  const first = nextJob(K, o, cs2, 1e9);
+  const second = nextJob(K, { ...o, last_result: "Tu orden larga se cortó en el paso 1 de 2 (gather wood): No encontrás wood a tu alcance." }, cs2, 1e9 + 1000);
+  assert.ok(cs2.fails[first.key], "el que falló queda anotado");
+  assert.notEqual(second.key, first.key, "y prueba otro");
+  jobRefused(cs2, second.key, 1e9);
+  assert.notEqual(nextJob(K, o, cs2, 1e9 + 2000)?.key, second.key);
+  assert.equal(nextJob(K, o, cs2, 1e9 + 60 * 60_000)?.key, first.key, "pasado un rato lo vuelve a intentar");
+  // unirse: ir y entrar
+  const jj = nextJob(K, { ...o, my_fortress: null, you: { ...o.you, goal: { text: "Unite a la fortaleza Salada: andá a (10,20) y usá join_fortress.", progress: "0/1" } } }, newCapatazState(), 1e9);
+  assert.deepEqual(jj.args.steps, [{ action: "move_to", args: { x: 10, y: 20 } }, { action: "join_fortress", args: { name: "Salada" } }]);
+  // sin comida de reserva, primero junta comida
+  assert.equal(nextJob(K, { ...o, you: { ...o.you, inventory: {} } }, newCapatazState(), 1e9).why, "comida de reserva");
+  // lleno de cosas y con cofre en la fortaleza: las guarda
+  const ch = w.randomNear(o.my_fortress.center, 2);
+  w.structures[w.key(ch.x, ch.y)] = { type: "chest", by: C.name, tick: w.tick, hp: 20 };
+  const full = w.observe(C);
+  const haul = nextJob(K, { ...full, you: { ...full.you, inventory: { berries: 6, stone: 9, wood: 7 } } }, setPriorities(newCapatazState(), ["guardar"]) && Object.assign(newCapatazState(), { prio: ["guardar"] }), 1e9);
+  assert.equal(haul.key, "guardar");
+  assert.deepEqual(haul.args.steps.slice(1).map(st => st.args.item), ["stone", "wood"]);
+  delete w.structures[w.key(ch.x, ch.y)];
+
+  // Sin modelo, unos días de juego: el enano casi nunca queda parado y avanza en la casa.
+  C.task = null; C.plan = null; C.inventory = { berries: 6 }; C.hunger = 0; C.energy = 100;
+  const ps = newPilotState(), csim = newCapatazState();
+  let idle = 0, jobs = 0, t0 = 1e9;
+  const T = 1500;
+  for (let i = 0; i < T; i++) {
+    for (const c of Object.values(w.creatures)) if (dist2(c, C) <= 12) delete w.creatures[c.id];
+    if (!C.alive) break;
+    const ob = w.observe(C);
+    const pp = pilot(ob, ps, { now: t0 + i * 1000, food: FOOD, weapons: WEAPONS, canThink: true, canUrge: true, thinkDue: false });
+    if (pp?.act) w.act(C, pp.act, pp.args);
+    else if (pp?.work) {
+      const jb = nextJob(K, ob, csim, t0 + i * 1000);
+      if (jb) { const r = w.act(C, jb.act, jb.args); jobs++; if (r.ok) ps.source = "capataz"; else jobRefused(csim, jb.key, t0 + i * 1000); }
+    }
+    if (!C.task && !C.plan) idle++;
+    w.step();
+  }
+  const done = w.fortresses[C.fortress]?.homeDone || [];
+  if (process.env.CAPATAZ_DEBUG) console.log(`capataz: parado ${idle}/${T}, ${jobs} trabajos, casa: ${done.join(", ")}, encargo: ${w.goalOf(C)?.text}`);
+  assert.ok(C.alive, "sigue vivo");
+  assert.ok(idle / T < 0.15, `parado ${idle} de ${T} ticks`);
+  assert.ok(done.includes("fogon") && done.includes("camas"), `la casa avanzó solo con el capataz: ${done.join(", ")} (${jobs} trabajos)`);
+  // con el capataz trabajando, cuando le toca pensar se llama al modelo aunque esté ocupado; con una orden del modelo, no
+  const ob = w.observe(C);
+  const busyO = { ...ob, you: { ...ob.you, doing: "juntar wood (orden larga)" } };
+  assert.deepEqual(pilot(busyO, { ...newPilotState(), source: "capataz" }, { now: 1, canThink: true, canUrge: true, thinkDue: true }), { think: "ritmo" });
+  assert.equal(pilot(busyO, { ...newPilotState(), source: "modelo" }, { now: 1, canThink: true, canUrge: true, thinkDue: true }), null);
+  assert.deepEqual(pilot({ ...ob, you: { ...ob.you, doing: null, hunger: 0, energy: 100 } }, newPilotState(), { now: 1, canThink: false, canUrge: false, thinkDue: true }), { work: true }, "sin tope del día, trabaja igual");
+  delete w.agents[C.id];
 }
 
 // memoria social (agents/social.js): quién te ayudó y cómo te llevás, con los avisos reales del mundo
@@ -193,4 +234,4 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-console.log("Enanos: piloto, costumbres y memoria social bien ✔");
+console.log("Enanos: piloto, capataz y memoria social bien ✔");

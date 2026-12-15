@@ -4,6 +4,7 @@ import { ZONES, KINDS, SCARS } from "./wounds.js";
 import { VALUE, QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE } from "./materials.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from "./skills.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, CHAINS, trainCost, trainGain } from "./merits.js";
+import { HOME_STEPS } from "./hogar.js";
 
 const str = (description, extra = {}) => ({ type: "string", description, ...extra });
 const integer = description => ({ type: "integer", description });
@@ -116,5 +117,8 @@ export function rules() {
       train: LEVELS.slice(0, -1).map((name, l) => ({ from: name, cost: trainCost(l), xp: trainGain(l) })),
       ranks: RANKS, goals_by_vocation: Object.fromEntries(Object.entries(CHAINS).map(([k, c]) => [k, c.map(x => x.text)])),
     },
+    // Encargos con su condición, para que un cliente pueda trabajar en ellos por reglas (ver agents/capataz.js).
+    // No va en lo que percibe cada habitante: así no encarece cada turno.
+    goals: { chains: CHAINS, home: HOME_STEPS.map(h => ({ key: h.key, text: h.text })) },
   };
 }
