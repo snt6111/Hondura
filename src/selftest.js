@@ -8,6 +8,7 @@ import "../agents/selftest.js"; // pruebas de los enanos (piloto automático y l
 import { weaponOf, shieldOf, edge, weaponHint } from "./combat.js";
 import "./selftest-mercado.js"; // pruebas del mercado (libro de órdenes, impuestos y desgaste)
 import "./selftest-terreno.js"; // pruebas del terreno (generador, zonas altas y para qué sirve cada casilla)
+import "./selftest-objetos.js"; // para qué sirve cada objeto y cómo se consigue lo que falta (regla de función)
 
 const w = World.create(123);
 const A = w.agents[w.join("Ama", "", { vocation: "constructor" }).id];
@@ -402,7 +403,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
 // Así ninguna mecánica nueva (mapa, oficios, puntos…) puede subir el gasto en Anthropic sin que se note.
 {
   const PERCEPTION_MAX = 6000; // caracteres de lo que percibe en cada turno (sin la leyenda, que va en la parte fija)
-  const FIXED_MAX = 7000; // recetas + estructuras + leyenda, que van en la parte fija (cacheada) de cada enano
+  const FIXED_MAX = 7000; // recetas + objetos + estructuras + leyenda, que van en la parte fija (cacheada) de cada enano
   const { rules } = await import("./actions.js");
   for (const a of Object.values(w.agents).filter(a => a.alive)) {
     const o = w.observe(a); delete o.map.legend;
@@ -410,8 +411,8 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
     assert.ok(n <= PERCEPTION_MAX, `lo que percibe ${a.name} pesa ${n} caracteres (tope ${PERCEPTION_MAX})`);
   }
   const r = rules();
-  const { structuresBrief } = await import("../agents/catalogo.js"); // lo mismo que los enanos ponen en su parte fija
-  const fixed = JSON.stringify(r.recipes).length + structuresBrief(r.structures).length + JSON.stringify(LEGEND).length;
+  const { structuresBrief, recipesBrief, itemsBrief } = await import("../agents/catalogo.js"); // lo mismo que los enanos ponen en su parte fija
+  const fixed = recipesBrief(r.recipes).length + itemsBrief(r).length + structuresBrief(r.structures).length + JSON.stringify(LEGEND).length;
   assert.ok(fixed <= FIXED_MAX, `la parte fija pesa ${fixed} caracteres (tope ${FIXED_MAX})`);
   for (const [k, st] of Object.entries(STRUCTURES)) assert.ok(st.use, `${k} dice para qué sirve`);
   assert.match(structuresBrief(r.structures), /door \(plank 2\): pasan habitantes, no criaturas/, "la puerta explica que frena a las criaturas");

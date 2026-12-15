@@ -17,6 +17,7 @@ import { marketAct, marketView, wearTool, wornTools } from "./market.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
 import { CROPS, WILD_SEEDS, SEASONS, seasonOf, rotInventory } from "./farming.js";
+import { howToGet } from "./objetos.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, RUST_AFTER_DAYS, RUST_PER_DAY, TALENT, skillOfTask, levelOf, skillLevel, skillsView, bestSkill, describeSkill } from "./skills.js";
 import { HOME_STEPS, HOME_HONOR, FOUND_MERITS, JOIN_MERITS, HOME_FOOD, HOME_BED_ENERGY, HOME_SLEEP_MOOD, NO_HOME } from "./hogar.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, trainCost, trainGain, estimaOf, rankOf, titleOf, baseOf, progressOf, currentGoal, isLastOfChain } from "./merits.js";
@@ -1476,7 +1477,7 @@ export class World {
         const r = RECIPES[args.recipe];
         if (!r) return fail(`Receta desconocida. Opciones: ${Object.keys(RECIPES).join(", ")}.`);
         const magma = this.magmaStation(agent, r);
-        const missing = lacks(inv, magma ? noCharcoal(r.in) : r.in);
+        const missing = lacksHow(inv, magma ? noCharcoal(r.in) : r.in);
         if (missing) return fail(`Te falta: ${missing}.`);
         if (r.station && !this.nearStructure(agent, r.station, 2)) return fail(`Necesitás estar a 2 casillas o menos de un ${r.station}.`);
         agent.task = { type: "craft", recipe: args.recipe, work: r.ticks, magma: magma || undefined, label: `fabricar ${args.recipe}` };
@@ -1497,7 +1498,7 @@ export class World {
           if (this.structureAt(x, by)) return fail("Justo abajo ya hay algo construido.");
           if (isHigh(levelOfY(y)) && !this.passable(x, by) && !DIGGABLE[this.tile(x, by)]) return fail("Justo abajo no hay dónde pisar.");
         }
-        const missing = lacks(inv, s.cost);
+        const missing = lacksHow(inv, s.cost);
         if (missing) return fail(`Te falta: ${missing}.`);
         const p = this.path(agent, { x, y }, true);
         if (!p) return fail("No hay camino hasta ahí.");
@@ -1758,6 +1759,7 @@ export class World {
     const home = this.inOwnTerritory(a);
     const guard = (home && FORTRESS_TYPES[home.type]?.armor || 0) + (home && this.roleOf(a) === "guardia" ? 2 : 0);
     const dmg = Math.max(1, s.atk + Math.floor(Math.random() * 3) - armorValue(a) - (shield ? SHIELDS[shield].armor + (QUALITY_ARMOR[a.quality?.[shield]] || 0) : 0) - guard - (a.inventory.bone_charm ? 1 : 0));
+    if (a.inventory.bone_charm) this.tstat("objetos", "amuleto: golpe aliviado");
     a.health -= dmg;
     if (s.venom) a.poison = (a.poison || 0) + 5 * s.venom;
     const wound = woundFromHit(dmg, this.tick);
@@ -1784,10 +1786,11 @@ export class World {
     for (const a of Object.values(this.agents)) {
       if (!a.alive) continue;
       const lost = rotInventory(a.inventory, season.rot * (a.inventory.jar ? 0.5 : 1) * this.rotTemp(a.x, a.y));
+      if (a.inventory.jar && Object.keys(a.inventory).some(k => FOOD[k])) this.tstat("objetos", "frasco: comida a medio pudrir");
       if (Object.keys(lost).length) this.notify(a, `Se te pudrió: ${fmtInv(lost)}.`);
     }
     for (const [k, store] of Object.entries(this.chests)) {
-      if (store.barrel) continue; // en un cofre con barril no se pudre nada
+      if (store.barrel) { if (Object.keys(store).some(k => FOOD[k])) this.tstat("objetos", "barril: cofre sin pudrir"); continue; } // en un cofre con barril no se pudre nada
       const [x, y] = k.split(",").map(Number);
       rotInventory(store, season.rot * (store.jar ? 0.5 : 1) * this.rotTemp(x, y));
     }
@@ -2016,6 +2019,7 @@ export class World {
   }
   // Mediciones del terreno, para ver cada semana si los enanos aprovechan las diferencias:
   // dónde siembran, qué los enferma, dónde pescan, cuánto usan el pozo y el pasto.
+  // También "objetos": cuántas veces actuó un objeto que sirve llevado encima (amuleto, kit, frasco, barril).
   tstat(kind, key) {
     const t = (this.terrainStats ||= {});
     (t[kind] ||= {})[key] = (t[kind][key] || 0) + 1;
@@ -2778,9 +2782,10 @@ export class World {
       case "craft": {
         if ((t.work -= this.workRate(a, t)) > 0) return;
         const r = RECIPES[t.recipe], need = t.magma ? noCharcoal(r.in) : r.in;
-        const missing = lacks(inv, need);
+        const missing = lacksHow(inv, need);
         if (missing) { a.task = null; a.lastResult = `No pudiste terminar: te falta ${missing}.`; return; }
         take(inv, need); put(inv, r.out); a.stats.crafted++;
+        if (inv.tools_kit) this.tstat("objetos", "kit: fabricó más rápido");
         if (t.magma && r.in.charcoal) this.tstat("magma", "sin carbón");
         const made = Object.keys(r.out)[0];
         let quality = 0;
@@ -2806,9 +2811,10 @@ export class World {
         if ((t.work -= this.workRate(a, t)) > 0) return;
         const s = STRUCTURES[t.structure];
         if (this.structureAt(t.tx, t.ty) || (!s.passable && this.agentAt(t.tx, t.ty))) { a.task = null; a.lastResult = "El lugar quedó ocupado; no construiste."; return; }
-        const missing = lacks(inv, s.cost);
+        const missing = lacksHow(inv, s.cost);
         if (missing) { a.task = null; a.lastResult = `No pudiste terminar: te falta ${missing}.`; return; }
         take(inv, s.cost);
+        if (inv.tools_kit) this.tstat("objetos", "kit: construyó más rápido");
         this.structures[this.key(t.tx, t.ty)] = { type: t.structure, by: a.name, tick: this.tick, hp: s.hp };
         (a.made ||= {})["build:" + t.structure] = (a.made["build:" + t.structure] || 0) + 1;
         this.gainXp(a, "construccion", s.ticks);
@@ -3167,6 +3173,13 @@ function int(v) { return Math.trunc(Number(v)); }
 export function fmtInv(inv) { return Object.entries(inv).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(", "); }
 function lacks(inv, need) {
   const m = Object.entries(need).filter(([k, n]) => (inv[k] || 0) < n).map(([k, n]) => `${n - (inv[k] || 0)} ${k}`);
+  return m.length ? m.join(", ") : null;
+}
+// Lo mismo, diciendo cómo se consigue cada cosa que falta: "2 plank (craft plank), 1 ingot (craft ingot junto a forge)".
+// Para fabricar y construir, que es donde el enano tiene que saber qué hacer después (regla de función: la causa y qué hacer).
+const HOW = { recipes: RECIPES, resources: RESOURCES, crops: CROPS, seeds: WILD_SEEDS };
+function lacksHow(inv, need) {
+  const m = Object.entries(need).filter(([k, n]) => (inv[k] || 0) < n).map(([k, n]) => { const h = howToGet(k, HOW); return `${n - (inv[k] || 0)} ${k}${h ? ` (${h})` : ""}`; });
   return m.length ? m.join(", ") : null;
 }
 function take(inv, items) { for (const [k, n] of Object.entries(items)) { inv[k] -= n; if (inv[k] <= 0) delete inv[k]; } }

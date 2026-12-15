@@ -231,7 +231,7 @@ En el registro, el trabajo del capataz sale como `(capataz: …)` y se cuenta en
 
 ## PR pendientes (al 15/12/2026)
 
-Todas las anteriores (de la 14 a la 37) ya están unidas. Quedan seis, que se unen en este orden: 38 (ahorros y cifras) → 39 (derribar) → 40 (para qué sirve cada cosa) → 41 (refugio) → 42 (fichas del manual) → 43 (lecciones con votos). Ninguna pide cargar secretos ni tocar Fly: cada una se publica sola al unirla.
+De la 14 a la 46 ya están todas unidas. Queda la de para qué sirve cada objeto, que no pide cargar secretos ni tocar Fly: se publica sola al unirla.
 
 La lista al día está en la pestaña **Pull requests** del repo.
 

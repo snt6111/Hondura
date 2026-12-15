@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
 import { Vinculos } from "./social.js";
-import { structuresBrief } from "./catalogo.js";
+import { structuresBrief, recipesBrief, itemsBrief } from "./catalogo.js";
 import { pilot, newPilotState, fleeFailed, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
 import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, setMeta, metaView, WORKS, META_MAX } from "./capataz.js";
 import { fichasFor, fichasText } from "./fichas.js"; // consejos cortos según la situación
@@ -220,7 +220,10 @@ La fortaleza es la casa de tu gente (you.home): adentro dormís mejor, los que t
 Hablar (say) es para pedir algo, ofrecer algo, cerrar un acuerdo o avisar un peligro, nombrando a quién le hablás. No anuncies tu hambre, tu energía ni lo que tenés: nadie lo necesita. Si prometés algo (por ejemplo dar comida), hacelo con give. Si le hablás a alguien que está ocupado, te contesta cuando termine lo que está haciendo: no repitas el pedido.
 Leyenda del mapa: ${JSON.stringify(rules.legend || {})}
 Además tenés un diario: cada turno ves lo último que hiciste y te pasó, y cuántas veces te salió bien o mal cada acción. Usalo para no repetir errores y para insistir en lo que funciona.
-Recetas: ${JSON.stringify(rules.recipes)}
+Recetas (lo que entra → lo que sale, @estación a 2 casillas o menos):
+${recipesBrief(rules.recipes)}
+Objetos (para qué sirven):
+${itemsBrief(rules)}
 Estructuras (nombre, costo y para qué sirve):
 ${structuresBrief(rules.structures)}
 
