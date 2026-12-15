@@ -19,9 +19,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
 import { Vinculos } from "./social.js";
-import { fichasFor, fichasText } from "./fichas.js";
 import { pilot, newPilotState, fleeFailed, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
 import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, setMeta, metaView, WORKS, META_MAX } from "./capataz.js";
+import { fichasFor, fichasText } from "./fichas.js"; // consejos cortos según la situación
 
 const BASE = process.env.HONDURA_URL || "http://localhost:8080";
 const MODEL = process.env.HONDURA_MODEL || "claude-haiku-5-5";
