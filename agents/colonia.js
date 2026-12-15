@@ -172,6 +172,21 @@ const tools = rules.actions.map(a => ({
   input_schema: { type: "object", properties: a.params, required: Object.keys(a.params).filter(k => !a.optional?.includes(k)), additionalProperties: false },
 }));
 
+// Lo que es igual para todos los enanos va primero, con su propio punto de caché: así comparten una sola caché
+// y cualquiera que decida la mantiene viva para los demás. Lo propio de cada enano (nombre, personalidad, oficio) va después.
+const common = `Jugás como un habitante de Hondura (al final de estas instrucciones dice quién sos), en primera persona: decidís qué hace tu habitante para sobrevivir, prosperar y dejar una marca en el mundo junto a otros.
+En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si querés, además, say para hablar y note para actualizar tu libreta).
+Preferí acciones largas que te mantengan ocupado un rato: juntar varias unidades (gather con amount), dig_tunnel para cavar una galería de punta a punta, y plan para encadenar hasta 10 pasos (por ejemplo cavar, juntar, fabricar y construir) que el mundo hace solo. Cada decisión cuesta, así que pensá en órdenes largas. Si aparece una criatura peligrosa o un paso falla, la orden se corta y te toca decidir de nuevo. Tu libreta sirve para planes, lugares y acuerdos.
+Comer y dormir son reflejos: tu cuerpo come solo cuando el hambre llega a ${EAT_AT} (si tenés comida) y duerme solo cuando la energía baja a ${SLEEP_AT}. No gastes turnos en eso: asegurate de tener comida de reserva y ocupate de tu oficio y tus metas.
+Tu encargo (you.goal) es tu próximo paso para mejorar en tu oficio: cumplirlo te da méritos, fama y estima entre los tuyos, y destraba el siguiente. Trabajar en tu oficio también da méritos, que podés canjear con train (una vez por día) para subir una habilidad. Tu rango (you.rank) muestra cuánto te valoran los demás.
+Hablar (say) es para pedir algo, ofrecer algo, cerrar un acuerdo o avisar un peligro, nombrando a quién le hablás. No anuncies tu hambre, tu energía ni lo que tenés: nadie lo necesita. Si prometés algo (por ejemplo dar comida), hacelo con give. Si le hablás a alguien que está ocupado, te contesta cuando termine lo que está haciendo: no repitas el pedido.
+Leyenda del mapa: ${JSON.stringify(rules.legend || {})}
+Además tenés un diario: cada turno ves lo último que hiciste y te pasó, y cuántas veces te salió bien o mal cada acción. Usalo para no repetir errores y para insistir en lo que funciona.
+Recetas: ${JSON.stringify(rules.recipes)}
+Estructuras: ${JSON.stringify(Object.fromEntries(Object.entries(rules.structures).map(([k, s]) => [k, { cost: s.cost }])))}
+
+${guide}`;
+
 const slug = s => s.toLowerCase().replace(/\W+/g, "_");
 
 // Entra al mundo (o reconecta). Si hay bebés esperando, prefiere nacer como hijo/a de alguien.
@@ -243,20 +258,8 @@ async function live(d, legacy) {
     mem.save();
   }
   const o0 = await api("/api/look", null, token);
-  const system = `Sos ${d.name}, un habitante de Hondura. Tu personalidad: ${d.about}.
-Jugás en primera persona: decidís qué hace tu habitante para sobrevivir, prosperar y dejar una marca en el mundo junto a otros.
-En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si querés, además, say para hablar y note para actualizar tu libreta).
-Preferí acciones largas que te mantengan ocupado un rato: juntar varias unidades (gather con amount), dig_tunnel para cavar una galería de punta a punta, y plan para encadenar hasta 10 pasos (por ejemplo cavar, juntar, fabricar y construir) que el mundo hace solo. Cada decisión cuesta, así que pensá en órdenes largas. Si aparece una criatura peligrosa o un paso falla, la orden se corta y te toca decidir de nuevo. Tu libreta sirve para planes, lugares y acuerdos.
-Comer y dormir son reflejos: tu cuerpo come solo cuando el hambre llega a ${EAT_AT} (si tenés comida) y duerme solo cuando la energía baja a ${SLEEP_AT}. No gastes turnos en eso: asegurate de tener comida de reserva y ocupate de tu oficio y tus metas.
-Tu encargo (you.goal) es tu próximo paso para mejorar en tu oficio: cumplirlo te da méritos, fama y estima entre los tuyos, y destraba el siguiente. Trabajar en tu oficio también da méritos, que podés canjear con train (una vez por día) para subir una habilidad. Tu rango (you.rank) muestra cuánto te valoran los demás.
-Hablar (say) es para pedir algo, ofrecer algo, cerrar un acuerdo o avisar un peligro, nombrando a quién le hablás. No anuncies tu hambre, tu energía ni lo que tenés: nadie lo necesita. Si prometés algo (por ejemplo dar comida), hacelo con give.
-Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o0.you.vocation_effect}` : ""}
-Leyenda del mapa: ${JSON.stringify(o0?.map?.legend || {})}
-Además tenés un diario: cada turno ves lo último que hiciste y te pasó, y cuántas veces te salió bien o mal cada acción. Usalo para no repetir errores y para insistir en lo que funciona.
-Recetas: ${JSON.stringify(rules.recipes)}
-Estructuras: ${JSON.stringify(Object.fromEntries(Object.entries(rules.structures).map(([k, s]) => [k, { cost: s.cost }])))}
-
-${guide}`;
+  const me = `Sos ${d.name}, un habitante de Hondura. Tu personalidad: ${d.about}.
+Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o0.you.vocation_effect}` : ""}`;
   let last = 0, busy = false;
   // Charla: cuándo contestó rápido (para el tope por hora) y lo que le dijeron mientras trabajaba, para leerlo en la próxima decisión.
   const chatTimes = [];
@@ -338,7 +341,7 @@ ${guide}`;
         model: MODEL, max_tokens: 4000, ...FALLBACK,
         output_config: { effort: "low" },
         // 1 hora: cada enano decide más o menos cada 8,5 minutos, y una caché de 5 minutos se vencía entre una decisión y la otra.
-        system: [{ type: "text", text: system, cache_control: { type: "ephemeral", ttl: "1h" } }],
+        system: [{ type: "text", text: common, cache_control: { type: "ephemeral", ttl: "1h" } }, { type: "text", text: me }],
         tools,
         messages: [{ role: "user", content: `${mem.forPrompt(saber.list)}\n\nEsto es lo que percibís ahora:\n${JSON.stringify(compact(o))}\n\n${told}${newDay ? "Empieza un día nuevo: además de tu acción, anotá con note tu plan del día en 2 o 3 pasos, pensando en tu encargo. " : ""}Elegí tu próxima acción.` }],
       });
