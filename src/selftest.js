@@ -432,6 +432,8 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
 {
   const M = w.agents[w.join("Mena", "", { vocation: "excavador" }).id];
   const calm = () => { for (const k in w.creatures) delete w.creatures[k]; M.health = 100; M.hunger = 0; M.energy = 100; };
+  assert.match(w.observe(M).you.goal.text, /Unite a la fortaleza|Fundá/, "sin casa, lo primero es la fortaleza");
+  const colonyGoal0 = w.colonyGoal; w.colonyGoal = () => null; // acá se prueban solos los encargos de oficio
   let o = w.observe(M).you;
   assert.match(o.goal.text, /pico/, "el primer encargo del excavador es fabricar un pico");
   assert.equal(o.goal.progress, "0/1");
@@ -462,6 +464,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   w.kill(M, "de prueba");
   const H2 = w.agents[w.join("Mena II", "", { heirOf: M }).id];
   assert.match(w.observe(H2).you.goal.text, /restos de Mena/);
+  delete w.colonyGoal; assert.equal(w.colonyGoal, colonyGoal0);
 }
 
 // órdenes largas: plan, galería, juntar varias unidades y corte por peligro
@@ -979,6 +982,70 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   const bc = g.maybeBeast(r);
   assert.ok(bc && bc.asleep && bc.cavern != null && levelOfY(bc.y) === DEPTHS, "la bestia está en lo más hondo");
   assert.ok(g.log.some(e => e.type === "beast" && /piso -3/.test(e.text)));
+}
+
+// hogar: encargos de colonia (fundar y unirse), pasos de la casa, dormir en casa y herederos que nacen adentro
+{
+  const g = World.create(55);
+  for (const c of Object.values(g.creatures)) delete g.creatures[c.id];
+  const A = g.agents[g.join("Ana", "", { vocation: "constructor" }).id];
+  const B = g.agents[g.join("Bruno", "", { vocation: "recolector" }).id];
+  A.renown = 20;
+  assert.match(g.observe(A).you.goal.text, /Fundá la fortaleza/, "fundar le toca al de más estima");
+  assert.ok(!/Fundá/.test(g.observe(B).you.goal?.text || ""), "y a uno solo");
+  assert.match(g.observe(B).you.home, /Sin fortaleza/);
+  const m0 = A.merit;
+  let r = g.act(A, "found_fortress", { name: "Casahonda", type: "huerta" }); assert.ok(r.ok, r.message);
+  assert.ok(A.merit >= m0 + 10 && A.founded, "fundar da méritos");
+  assert.ok(B.inbox.some(n => /fundó la fortaleza Casahonda/.test(n.text)), "los sueltos se enteran");
+  assert.match(g.observe(B).you.goal.text, /Unite a la fortaleza Casahonda/);
+  const f = g.fortresses.casahonda;
+  B.x = f.x + 1; B.y = f.y;
+  const b0 = B.merit;
+  r = g.act(B, "join_fortress", { name: "Casahonda" }); assert.ok(r.ok, r.message);
+  assert.ok(B.merit >= b0 + 5, "unirse da méritos");
+  g.act(B, "leave_fortress", {}); g.act(B, "join_fortress", { name: "Casahonda" });
+  assert.ok(B.merit < b0 + 10, "volver a unirse no paga de nuevo");
+  // pasos de la casa, en orden
+  assert.match(g.observe(A).you.goal.text, /fogón/);
+  assert.match(g.observe(A).you.home, /Le falta: fogon \(0\/1\)/);
+  const free = [];
+  for (let dy = -6; dy <= 6 && free.length < 8; dy++) for (let dx = -6; dx <= 6 && free.length < 8; dx++) {
+    const x = f.x + dx, y = f.y + dy;
+    if ((dx || dy) && !g.structureAt(x, y) && !g.agentAt(x, y)) free.push(g.key(x, y));
+  }
+  const put = (type, extra = {}) => { const k = free.shift(); g.structures[k] = { type, by: "Ana", tick: g.tick, hp: 20, ...extra }; return k; };
+  const bm = B.merit;
+  put("campfire"); g.homeStep();
+  assert.ok(f.homeDone.includes("fogon") && f.honor === 5 && B.merit === bm + 5, "el paso da méritos a todos y prestigio");
+  assert.match(g.observe(A).you.goal.text, /una cama por miembro/);
+  put("bed"); g.homeStep();
+  assert.ok(!f.homeDone.includes("camas"), "hacen falta dos camas para dos miembros");
+  put("bed"); g.homeStep();
+  assert.ok(f.homeDone.includes("camas"));
+  const ck = put("chest"); g.chests[ck] = { berries: 4, stone: 9 }; g.homeStep();
+  assert.ok(!f.homeDone.includes("cofre"), "la piedra no es comida");
+  g.chests[ck].meat = 2; g.homeStep();
+  assert.ok(f.homeDone.includes("cofre"));
+  put("plot"); g.homeStep(); assert.ok(!f.homeDone.includes("huerta"), "la parcela tiene que estar sembrada");
+  put("plot", { crop: "berries" }); g.homeStep();
+  put("door"); g.homeStep();
+  assert.deepEqual(f.homeDone, ["fogon", "camas", "cofre", "huerta", "defensa"]);
+  assert.equal(g.colonyGoal(A), null);
+  assert.ok(!/fortaleza/.test(g.observe(A).you.goal.text), "con la casa completa vuelve a su oficio");
+  assert.match(g.observe(A).you.home, /Casa completa/);
+  g.homeStep(); assert.equal(f.honor, 25, "cada paso paga una sola vez");
+  // dormir en una cama de casa rinde más
+  A.x = f.x; A.y = f.y; A.energy = 50; A.task = { type: "sleep", bed: true }; g.advanceTask(A);
+  assert.equal(A.energy, 53.2);
+  // el heredero de un miembro nace en la fortaleza, ya unido
+  const spot = g.nearest(f, (x, y) => g.passable(x, y) && !g.structureAt(x, y) && !g.occupied(x, y), false, 8);
+  B.x = spot.x; B.y = spot.y;
+  g.kill(B, "de prueba");
+  const B2 = g.agents[g.join("Bruno II", "", { heirOf: B }).id];
+  assert.equal(B2.fortress, "casahonda", "el heredero es miembro");
+  assert.ok(Math.max(Math.abs(B2.x - f.x), Math.abs(B2.y - f.y)) <= 12, `nace en casa: (${B2.x},${B2.y})`);
+  assert.ok(f.members.includes(B2.id) && f.members.length === 2);
 }
 
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
