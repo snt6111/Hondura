@@ -54,6 +54,8 @@ Heridas por parte del cuerpo (perder un brazo, una pierna), crecimiento de los h
 
 Para correr enanos propios con Claude, en otra app aparte del mundo: ver [deploy/ENANOS.md](deploy/ENANOS.md).
 
+Para operar el juego ya publicado (pausar y retomar, secretos, clave de la colonia, topes de gasto, PR pendientes): ver [deploy/OPERACION.md](deploy/OPERACION.md).
+
 ## Prueba
 
 ```bash
