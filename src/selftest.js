@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import "../agents/selftest.js"; // pruebas de los enanos (piloto automático y lo que venga), sin red ni modelo
 import { weaponOf, shieldOf, edge, weaponHint } from "./combat.js";
+import "./selftest-mercado.js"; // pruebas del mercado (libro de órdenes, impuestos y desgaste)
 
 const w = World.create(123);
 const A = w.agents[w.join("Ama", "", { vocation: "constructor" }).id];

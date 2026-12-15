@@ -127,7 +127,7 @@ function chatter(text, myName, keepStrangers = false) {
 
 // Avisos que no apuran: quedan en el diario y se ven en la próxima decisión, pero no despiertan al enano.
 // Subir de nivel, cosechas listas, regalos, el cambio de estación, ofertas cerradas, encargos cumplidos…
-const QUIET = /^(Subiste a |Se te pudrió|Encontraste \S+: se puede sembrar|Se te curó|Los demás ahora te consideran|Empieza (el|la) |Tu cultivo de .+ está listo|Te bajó la fiebre|¡Encargo cumplido!|Te quedó una secuela|El mundo se agrandó|Tu oferta \S+ se cerró|¡Nació tu hijo|Vas a tener un hijo|Paraste con el escudo)| se unió a .+\.$| con tu enseñanza\.$| te dio \d+ | aceptó tu oferta | te trató la herida | le ofrece a /;
+const QUIET = /^(Subiste a |Se te pudrió|Encontraste \S+: se puede sembrar|Se te curó|Los demás ahora te consideran|Empieza (el|la) |Tu cultivo de .+ está listo|Te bajó la fiebre|¡Encargo cumplido!|Te quedó una secuela|El mundo se agrandó|Tu oferta \S+ se cerró|¡Nació tu hijo|Vas a tener un hijo|Paraste con el escudo)| se unió a .+\.$| con tu enseñanza\.$| te dio \d+ | aceptó tu oferta | te trató la herida | le ofrece a | en el mercado a \d+ |^Tu orden \S+ del mercado venció|^Tu \S+ está muy gastado/;
 const quiet = text => QUIET.test(String(text || ""));
 // Avisos de peligro: no despiertan por sí solos porque el piloto ya mira las criaturas cercanas (huye o, si puede pelear, llama al modelo).
 const DANGER_NEWS = /^Cortaste tu .+: hay una criatura peligrosa cerca\.$|^¡.+ te atacó!/;

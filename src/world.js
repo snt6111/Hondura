@@ -12,6 +12,7 @@ import { AI_WAIT_TICKS, MAX_QUEUE, CHRONICLE_EVERY_MS, SUMMARY_EVERY_MS, MAX_WOR
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash } from "./terrain.js";
+import { marketAct, marketView, wearTool, wornTools } from "./market.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
 import { CROPS, WILD_SEEDS, SEASONS, seasonOf, rotInventory } from "./farming.js";
@@ -135,6 +136,7 @@ export const RECIPES = {
   silver: { in: { silver_ore: 2, charcoal: 1 }, out: { silver: 1 }, ticks: 6, station: "smelter" },
   cut_gem: { in: { rough_gem: 1 }, out: { gem: 1 }, ticks: 6, station: "workshop" },
   jewel: { in: { silver: 1, gem: 1 }, out: { jewel: 1 }, ticks: 8, station: "workshop" },
+  coin: { in: { silver: 1 }, out: { coin: 20 }, ticks: 3, station: "forge" }, // monedas para el mercado (src/market.js)
   salted_meat: { in: { meat: 2, salt: 1 }, out: { salted_meat: 3 }, ticks: 3 },
   // pieles, huesos, cuernos, escamas, caparazones y púas de las criaturas
   fur_coat: { in: { fur: 3, leather: 1 }, out: { fur_coat: 1 }, ticks: 5, station: "tannery" },
@@ -906,6 +908,7 @@ export class World {
     if (agent.crisis?.until > this.tick && !CRISIS_ALLOWED.has(action)) return fail(`Estás en crisis (${agent.crisis.desc}): por un rato solo podés comer, dormir, hablar o anotar.`);
     if (action === "plan") return this.startPlan(agent, args.steps.map(st => ({ action: st.action, args: st.args || {}, times: st.times || 1 })), "orden larga");
     if (action === "dig_tunnel") return this.digTunnel(agent, int(args.x), int(args.y));
+    if (action === "market") return marketAct(this, agent, args);
     // juntar varias unidades: una orden larga de un solo paso repetido
     if (action === "gather" && !fromPlan && int(args.amount) > 1) return this.startPlan(agent, [{ action: "gather", args: { resource: args.resource }, times: Math.min(int(args.amount), 20) }], `tanda de ${int(args.amount)} ${args.resource}`);
     const res = this.doAct(agent, action, args);
@@ -2360,6 +2363,7 @@ export class World {
         if ((t.work -= this.workRate(a, t)) > 0) return;
         const n = t.resource === "berries" ? 3 : 1;
         put(inv, { [t.resource]: n });
+        wearTool(this, a, res.needs || (inv[res.toolBonus] ? res.toolBonus : null)); // las herramientas se gastan
         this.gainXp(a, skillOfTask(t, RECIPES), res.ticks / 2);
         for (const [seed, p] of WILD_SEEDS[t.resource] || []) if (Math.random() < p) { put(inv, { [seed]: 1 }); this.notify(a, `Encontraste ${seed}: se puede sembrar.`); }
         a.stats.gathered += n;
@@ -2610,6 +2614,7 @@ export class World {
       },
       my_offers: (this.trades || []).filter(t => t.from === agent.id).map(t => ({ id: t.id, to: t.to.name, give: fmtInv(t.give), want: fmtInv(t.want) })),
       offers_for_you: this.tradesFor(agent),
+      market: marketView(this, agent), worn_tools: wornTools(agent),
       last_result: agent.lastResult,
       heard: inbox,
       map: { top_left: { x: agent.x - radius, y: agent.y - radius }, rows, legend: LEGEND },
