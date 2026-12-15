@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pilot, newPilotState, askedAbout, fleeTarget, fleeFailed } from "./piloto.js";
+import { fichasFor, fichasText, MAX_FICHAS } from "./fichas.js";
 
 const w = World.create(321);
 const place = (a, x, y) => { a.x = x; a.y = y; };
@@ -86,6 +87,22 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   th.you.health = 24;
   assert.equal(pilot(th, fs2, { canUrge: true, canThink: true, now: Date.now() + 60_000 })?.think, "peligro", "huir no sirve: decide el modelo");
   delete w.agents[P.id];
+}
+
+// fichas del manual (agents/fichas.js): solo aparecen cuando la situación las pide, y como mucho dos
+{
+  const base = { you: { level: "superficie", hunger: 10, inventory: { berries: 3 }, temperature: "templado (18°)", fortress: "Casa" }, time: { night: false, season: { name: "verano", days_left: 20 } } };
+  const ids = o => fichasFor(o, { food: FOOD }).map(f => f.id);
+  assert.deepEqual(ids(base), [], "tranquilo, sin fichas");
+  assert.equal(fichasText([]), "", "sin fichas no suma texto");
+  assert.deepEqual(ids({ ...base, danger: { creature: "c1" } }), ["peligro"]);
+  assert.deepEqual(ids({ ...base, you: { ...base.you, hunger: 50, inventory: { water: 2 } } }), ["comida"], "el agua no cuenta como comida");
+  assert.deepEqual(ids({ ...base, time: { night: false, season: { name: "otoño", days_left: 5 } } }), ["invierno"], "avisa antes del invierno");
+  assert.deepEqual(ids({ ...base, time: { night: true, season: base.time.season } }), [], "de noche, con fortaleza, no hace falta");
+  assert.deepEqual(ids({ ...base, time: { night: true, season: base.time.season }, you: { ...base.you, fortress: null } }), ["noche"]);
+  const all = { ...base, danger: { creature: "c1" }, you: { ...base.you, enclosed: "x", wounds: ["corte"], sick: "gripe", temperature: "frío (2°)" } };
+  assert.deepEqual(ids(all), ["encierro", "peligro"], `como mucho ${MAX_FICHAS}, las más urgentes primero`);
+  assert.ok(fichasText(fichasFor(all, { food: FOOD })).length < 400, "pocas palabras");
 }
 
 // capataz (agents/capataz.js): el enano trabaja solo entre decisiones del modelo, siguiendo su encargo
