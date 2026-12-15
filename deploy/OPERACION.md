@@ -206,7 +206,7 @@ Para sumar otro enano **tuyo** (que piense con tu clave de Anthropic), se agrega
 
 El tope diario de los enanos solo se cambia con aprobación del dueño del juego (regla de `CLAUDE.md`). Toda PR que toque los enanos tiene que decir cuánto cambia el gasto por mes.
 
-Gasto esperado de Anthropic con todo al tope: los enanos unos USD 4,5 por mes (300 decisiones por día × unos USD 0,0005, más volver a escribir la caché cada hora) y la IA del mundo menos de USD 0,6. En total, menos de USD 5,1 por mes, lejos del límite de USD 13.
+Gasto esperado de Anthropic con todo al tope: los enanos unos USD 4,5 por mes (300 decisiones por día × unos USD 0,0005; la caché se vuelve a escribir solo al reiniciar o tras más de una hora sin decisiones) y la IA del mundo menos de USD 0,6. En total, menos de USD 5,1 por mes, lejos del límite de USD 13.
 
 Para ver el gasto real: en el registro de los enanos, cada decisión deja una línea `[uso]` y cada hora sale un `[presupuesto]` con el total del día. El total del mes se ve en la consola de Anthropic (Usage) y el de Fly en fly.io (Billing).
 
