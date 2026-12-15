@@ -86,4 +86,60 @@ import { makeTerrain, Grid, GEN_VERSION } from "./terrain.js";
   assert.equal(w.grid.levels, FLOORS);
 }
 
+// suelo, agua, pozo, pesca y pasto: cada diferencia cambia algo que el enano puede medir
+{
+  const w = World.create(21), s = w.spawn;
+  const A = w.agents[w.join("Ceba", "").id];
+  const clear = (x0, y0, x1, y1, t = "grass") => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { w.setTile(x, y, t); delete w.structures[w.key(x, y)]; } };
+  clear(s.x - 8, s.y - 8, s.x + 8, s.y + 8);
+  A.x = s.x; A.y = s.y;
+  // la tierra negra rinde más que la arena
+  w.setTile(s.x + 1, s.y, "loam"); w.setTile(s.x - 1, s.y, "sand");
+  for (const x of [s.x + 1, s.x - 1]) w.structures[w.key(x, s.y)] = { type: "plot", by: "t", hp: 10, crop: "tuber", progress: 0 };
+  w.growPlots({ grow: 1 });
+  const loam = w.structureAt(s.x + 1, s.y).progress, sand = w.structureAt(s.x - 1, s.y).progress;
+  assert.ok(loam > sand * 2.5, `la tierra negra (${loam.toFixed(4)}) rinde casi el triple que la arena (${sand.toFixed(4)})`);
+  delete w.structures[w.key(s.x + 1, s.y)].crop; w.structures[w.key(s.x + 1, s.y)].progress = 0;
+  A.inventory = { tuber_seed: 1 };
+  let r = w.act(A, "plant", { crop: "tuber" });
+  assert.match(r.message, /tierra negra rinde más/, "al sembrar se dice por qué rinde distinto");
+  assert.equal(w.terrainStats.siembra.loam, 1, "se mide dónde se siembra");
+  // el agua de charco enferma seguido y hervida queda limpia
+  w.setTile(s.x + 3, s.y + 3, "puddle");
+  A.inventory = {}; r = w.act(A, "gather", { resource: "dirty_water" }); assert.ok(r.ok, r.message);
+  for (let i = 0; i < 20 && A.task; i++) { A.hunger = 0; A.energy = 100; w.step(); }
+  assert.equal(A.inventory.dirty_water, 1, "del charco sale agua sucia");
+  const rnd0 = Math.random; Math.random = () => 0.1;
+  r = w.act(A, "eat", { item: "dirty_water" }); Math.random = rnd0;
+  assert.ok(A.sick?.id === "fiebre", "el agua de charco dio fiebre");
+  assert.equal(w.terrainStats.fiebre.charco, 1, "y se cuenta la causa");
+  A.sick = null; A.inventory = { dirty_water: 2 }; A.x = s.x; A.y = s.y;
+  w.structures[w.key(s.x, s.y - 1)] = { type: "campfire", by: "t", hp: 20 };
+  r = w.act(A, "craft", { recipe: "boil_water" }); assert.ok(r.ok, r.message);
+  for (let i = 0; i < 10 && A.task; i++) { A.hunger = 0; A.energy = 100; w.step(); }
+  assert.equal(A.inventory.water, 2, "hervida en el fogón queda agua limpia");
+  // el pozo: solo donde hay agua cerca, y después da agua sin ir al río
+  A.inventory = { stone: 8, plank: 2 };
+  assert.match(w.act(A, "build", { structure: "well", x: s.x - 6, y: s.y - 6 }).message, /necesita agua/);
+  r = w.act(A, "build", { structure: "well", x: s.x + 4, y: s.y + 4 }); assert.ok(r.ok, r.message);
+  for (let i = 0; i < 40 && A.task; i++) { A.hunger = 0; A.energy = 100; w.step(); }
+  assert.equal(w.structureAt(s.x + 4, s.y + 4)?.type, "well");
+  w.setTile(s.x + 3, s.y + 3, "grass"); // ya no hace falta el charco: el pozo está hecho
+  A.inventory = {}; r = w.act(A, "gather", { resource: "water" }); assert.ok(r.ok, r.message);
+  for (let i = 0; i < 20 && A.task; i++) { A.hunger = 0; A.energy = 100; w.step(); }
+  assert.equal(A.inventory.water, 1, "el pozo da agua");
+  assert.equal(w.terrainStats.pozo.agua, 1);
+  // pesca: del agua salen peces, y se pudren rápido
+  clear(s.x + 6, s.y - 2, s.x + 8, s.y + 2, "water");
+  A.inventory = {}; r = w.act(A, "gather", { resource: "fish" }); assert.ok(r.ok, r.message);
+  for (let i = 0; i < 20 && A.task; i++) { A.hunger = 0; A.energy = 100; w.step(); }
+  assert.equal(A.inventory.fish, 1, "pescó");
+  assert.ok(w.terrainStats.pesca, "se mide dónde se pesca");
+  // pasto: un corral rodeado de pasto da el doble que uno en el pedregal
+  const c = { home: { x: s.x, y: s.y } };
+  assert.ok(w.grazes(c), "corral sobre pasto");
+  clear(s.x - 2, s.y - 2, s.x + 2, s.y + 2, "gravel");
+  assert.ok(!w.grazes(c), "corral sobre pedregal: no pastan");
+}
+
 console.log("Terreno bien ✔");

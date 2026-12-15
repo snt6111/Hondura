@@ -7,3 +7,15 @@ export const REGION_NAMES = {
   laguna: "Lagunas", cumbre: "Cumbres", pantano: "Pantanos", vega: "Vegas", bosque: "Bosque",
   pradera: "Praderas", matorral: "Matorrales", salinas: "Salinas", costa: "Costas",
 };
+
+// Cuánto rinde una huerta según el suelo que tiene abajo (multiplica lo que crece por día).
+export const FERTILITY = { loam: 1.4, grass: 1, dirt: 1, alpine_grass: 0.9, marsh: 0.8, gravel: 0.7, sand: 0.5 };
+export const fertility = tile => FERTILITY[tile] ?? 1;
+// Un corral rodeado de pasto (5 casillas o más a 2 de distancia) hace que los animales den el doble.
+export const PASTURE = ["grass", "alpine_grass", "loam"];
+export const PASTURE_MIN = 5;
+// Un pozo saca agua limpia si tiene agua cerca, aunque sea un charco, pantano, roca húmeda o nieve.
+export const WELL_SOURCES = ["water", "puddle", "marsh", "wet_rock", "snow"];
+export const WELL_RANGE = 3;
+// El agua de charco o de pantano enferma seguido; hervida en el fogón queda limpia.
+export const DIRTY_WATER_FEVER = 0.25;

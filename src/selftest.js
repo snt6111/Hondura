@@ -600,7 +600,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   w.animalsDay();
   Math.random = rnd0;
   const chest = w.chests[w.key(tx + 3, ty + 1)] || {};
-  assert.equal(chest[hs.product], 2, `los dos dieron ${hs.product} al cofre del corral`);
+  assert.equal(chest[hs.product], w.grazes(a1) ? 4 : 2, `los dos dieron ${hs.product} al cofre del corral (el doble si el corral está sobre pasto)`);
   const pups = Object.values(w.creatures).filter(c => c.owner === T.id && c.id !== a1.id && c.id !== a2.id);
   assert.equal(pups.length, 1, "nació una cría"); assert.ok(Object.keys(w.creatures).length >= before + 1);
   for (let i = 0; i < 30; i++) w.tameStep(a1, hs);

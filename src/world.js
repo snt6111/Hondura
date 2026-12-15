@@ -12,7 +12,7 @@ import { AI_WAIT_TICKS, MAX_QUEUE, CHRONICLE_EVERY_MS, SUMMARY_EVERY_MS, MAX_WOR
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash, GEN_VERSION } from "./terrain.js";
-import { REGION_NAMES } from "./terreno.js";
+import { REGION_NAMES, fertility, PASTURE, PASTURE_MIN, WELL_SOURCES, WELL_RANGE, DIRTY_WATER_FEVER } from "./terreno.js";
 import { marketAct, marketView, wearTool, wornTools } from "./market.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
@@ -104,6 +104,8 @@ export const RESOURCES = {
   mushroom: { tile: "mushroom_patch", ticks: 2, regrow: { to: "cave", back: "mushroom_patch", after: 250 } },
   salt: { tile: "salt_flat", ticks: 3, regrow: { to: "sand", back: "salt_flat", after: 400 } },
   herb: { tile: "herb", ticks: 2, regrow: { to: "alpine_grass", back: "herb", after: 300 } },
+  dirty_water: { tile: "puddle", ticks: 2, extra: { marsh: null } },
+  fish: { tile: "water", ticks: 6, toolBonus: "spear" },
 };
 // Otras casillas que también dan ese recurso, y en qué quedan después (vuelven a ser lo que eran a los "after" ticks).
 RESOURCES.water.extra = { snow: null }; // la nieve se derrite en la mano: agua limpia, y la nieve queda
@@ -113,7 +115,7 @@ RESOURCES.stone.dig = true;
 const DIGGABLE = { rock: "stone", wet_rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
 
 // Comida: cuánto baja el hambre.
-export const FOOD = { berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18, milk: 10, egg: 15, cheese: 40 };
+export const FOOD = { fish: 18, dirty_water: 5, berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18, milk: 10, egg: 15, cheese: 40 };
 export { CROPS, SEASONS };
 
 // Recetas de fabricación. "station" = estructura que hay que tener a 2 casillas o menos.
@@ -164,6 +166,7 @@ export const RECIPES = {
   splint: { in: { plank: 1 }, out: { splint: 1 }, ticks: 2 },
   salve: { in: { berries: 2, water: 1 }, out: { salve: 1 }, ticks: 3, station: "campfire" },
   herb_salve: { in: { herb: 2, water: 1 }, out: { salve: 2 }, ticks: 3, station: "campfire" },
+  boil_water: { in: { dirty_water: 2 }, out: { water: 2 }, ticks: 2, station: "campfire" },
   // materiales del mundo grande
   coke: { in: { coal: 1 }, out: { charcoal: 2 }, ticks: 2, station: "kiln" },
   silver: { in: { silver_ore: 2, charcoal: 1 }, out: { silver: 1 }, ticks: 6, station: "smelter" },
@@ -194,6 +197,7 @@ export { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES };
 // "blocksCreatures": las criaturas no pasan (las puertas dejan pasar solo a habitantes).
 // "wooden": las criaturas que comen madera las atacan. "value": prestigio para la fortaleza.
 export const STRUCTURES = {
+  well: { ch: "O", cost: { stone: 4, plank: 1 }, ticks: 6, passable: false, hp: 60, value: 2, use: "agua limpia sin ir al río; necesita agua, charco o pantano a 3" },
   campfire: { ch: "f", cost: { wood: 3 }, ticks: 4, passable: true, hp: 10, wooden: true, value: 1 },
   wall: { ch: "#", cost: { stone: 2 }, ticks: 3, passable: false, hp: 60, value: 1 },
   door: { ch: "+", cost: { plank: 2 }, ticks: 3, passable: true, blocksCreatures: true, hp: 30, wooden: true, value: 2 },
@@ -1218,10 +1222,12 @@ export class World {
         if (!!crop.underground !== under) return fail(crop.underground ? "Los hongos solo crecen bajo tierra (parcela sobre túnel o caverna)." : "Eso necesita sol: la parcela tiene que estar afuera, no en un túnel.");
         take(inv, { [crop.seed]: 1 });
         Object.assign(plot.v, { crop: args.crop, progress: 0, planter: agent.name });
+        const soil = this.tile(plot.x, plot.y), fert = fertility(soil);
+        this.tstat("siembra", soil);
         this.gainXp(agent, "agricultura", 2);
         if (!agent.firsts["plant:" + args.crop]) { agent.firsts["plant:" + args.crop] = true; this.chronicle(agent, `Sembró ${args.crop} por primera vez.`); }
         const season = this.season;
-        return ok(`Sembraste ${args.crop} en (${plot.x},${plot.y}). Tarda unos ${crop.days} días${!crop.underground && season.grow === 0 ? ", pero en invierno no crece hasta la primavera" : ""}. Se cosecha con gather.`);
+        return ok(`Sembraste ${args.crop} en (${plot.x},${plot.y})${fert !== 1 ? ` sobre ${soil}: ${fert > 1 ? "la tierra negra rinde más" : "ese suelo rinde menos"} (×${fert})` : ""}. Tarda unos ${Math.round(crop.days / fert)} días${!crop.underground && season.grow === 0 ? ", pero en invierno no crece hasta la primavera" : ""}. Se cosecha con gather.`);
       }
       case "gather": {
         // primero, ¿hay alguna parcela lista que dé eso?
@@ -1236,10 +1242,11 @@ export class World {
         if (res.needs && !inv[res.needs]) return fail(`Necesitás un ${res.needs} para sacar ${args.resource}.`);
         if (args.resource === "ore" && !inv.pickaxe) return fail("Necesitás un pickaxe.");
         const from = sourceTiles(res);
-        const t = this.nearest(agent, (x, y) => from.includes(this.tile(x, y)) && !this.structureAt(x, y));
+        const well = (x, y) => args.resource === "water" && this.structureAt(x, y)?.type === "well";
+        const t = this.nearest(agent, (x, y) => (from.includes(this.tile(x, y)) && !this.structureAt(x, y)) || well(x, y));
         if (!t) return fail(`No encontrás ${args.resource} a tu alcance${from.length > 1 ? ` (sale de: ${from.join(", ")})` : ""}.`);
         const ticks = inv[res.toolBonus] ? Math.ceil(res.ticks / 2) : res.ticks;
-        agent.task = { type: "gather", resource: args.resource, tx: t.x, ty: t.y, tt: this.tile(t.x, t.y), path: t.path, work: ticks, label: `juntar ${args.resource} en (${t.x},${t.y})` };
+        agent.task = { type: "gather", resource: args.resource, tx: t.x, ty: t.y, tt: this.tile(t.x, t.y), well: well(t.x, t.y) || undefined, path: t.path, work: ticks, label: `juntar ${args.resource} en (${t.x},${t.y})` };
         return ok(`Vas a juntar ${args.resource} en (${t.x},${t.y}).`);
       }
       case "dig": {
@@ -1469,6 +1476,8 @@ export class World {
         if (!this.inBounds(x, y)) return fail("Coordenadas fuera del mapa.");
         if (this.structureAt(x, y)) return fail("Ya hay algo construido ahí.");
         if (!TILES[this.tile(x, y)].passable || this.tile(x, y) === "bush") return fail("Solo se puede construir sobre pasto, arena, tierra o túnel.");
+        if (args.structure === "well" && !this.wetNear(x, y))
+          return fail(`Un pozo necesita agua, un charco, pantano, roca húmeda o nieve a ${WELL_RANGE} casillas o menos.`);
         if (args.structure === "stairs") {
           const by = stairTarget(y, false);
           if (by == null) return fail("Más abajo no hay nada: este es el piso más hondo.");
@@ -1490,7 +1499,8 @@ export class World {
         agent.hunger = Math.max(0, agent.hunger - FOOD[item]);
         this.moodFromMeal(agent, item);
         if (item === "meat" && Math.random() < CHANCE.rawMeat) this.infect(agent, "fiebre", "comer carne cruda");
-        if (item === "water" && Math.random() < CHANCE.water) this.infect(agent, "fiebre", "tomar agua de charco");
+        if (item === "water" && Math.random() < CHANCE.water) this.infect(agent, "fiebre", "tomar agua sin hervir");
+        if (item === "dirty_water" && Math.random() < DIRTY_WATER_FEVER) { this.infect(agent, "fiebre", "tomar agua de charco"); this.tstat("fiebre", "charco"); }
         if (item === "brew") { agent.energy = Math.min(100, agent.energy + 15); return ok(`Tomás un trago de brew: te reanima. Hambre ${Math.round(agent.hunger)}, energía ${Math.round(agent.energy)}.`); }
         return ok(`Comés ${item}. Hambre: ${Math.round(agent.hunger)}.`);
       }
@@ -1735,7 +1745,7 @@ export class World {
       const crop = CROPS[p.crop];
       const [x, y] = k.split(",").map(Number);
       const f = this.fortressAt(x, y);
-      const rate = (crop.underground ? 1 : season.grow) * (f?.type === "huerta" ? 1.5 : 1);
+      const rate = (crop.underground ? 1 : season.grow) * (f?.type === "huerta" ? 1.5 : 1) * fertility(this.tile(x, y));
       p.progress = Math.min(1, p.progress + rate * 6 / (crop.days * TICKS_PER_DAY));
       if (p.progress >= 1) { const o = this.findAgent(p.planter); if (o?.alive) this.notify(o, `Tu cultivo de ${p.crop} en (${x},${y}) está listo para cosechar.`); }
     }
@@ -1887,6 +1897,24 @@ export class World {
     for (let k = 0; k < 3; k++) { const q = k ? this.randomNear(p, 2, rnd) : p; if (q) { this.spawnCreature(sp, q.x, q.y); n++; } }
     return n;
   }
+  // ¿Hay agua de algún tipo cerca para un pozo?
+  wetNear(x, y, r = WELL_RANGE) {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (WELL_SOURCES.includes(this.tile(x + dx, y + dy))) return true;
+    return false;
+  }
+  // ¿El corral de este animal está sobre pasto? (5 casillas o más de pasto a 2 de distancia)
+  grazes(c) {
+    if (!c.home) return false;
+    let n = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (PASTURE.includes(this.tile(c.home.x + dx, c.home.y + dy))) n++;
+    return n >= PASTURE_MIN;
+  }
+  // Mediciones del terreno, para ver cada semana si los enanos aprovechan las diferencias:
+  // dónde siembran, qué los enferma, dónde pescan, cuánto usan el pozo y el pasto.
+  tstat(kind, key) {
+    const t = (this.terrainStats ||= {});
+    (t[kind] ||= {})[key] = (t[kind][key] || 0) + 1;
+  }
   penNear(c) {
     const pen = this.nearest(c, (x, y) => this.structureAt(x, y)?.type === "pen", false, PEN_RANGE);
     return pen ? { x: pen.x, y: pen.y } : null;
@@ -1915,7 +1943,9 @@ export class World {
       const s = this.speciesOf(c), owner = this.agents[c.owner];
       if (!owner?.alive) { delete c.owner; delete c.home; delete c.stock; continue; } // se vuelve salvaje
       if (!s.product) continue;
-      c.stock = Math.min(3, (c.stock || 0) + 1);
+      const grazing = this.grazes(c);
+      c.stock = Math.min(3, (c.stock || 0) + (grazing ? 2 : 1));
+      if (grazing) this.tstat("pastoreo", "día");
       const chest = this.nearest(c, (x, y) => this.structureAt(x, y)?.type === "chest", false, 3);
       if (chest) {
         const k = this.key(chest.x, chest.y);
@@ -2574,7 +2604,7 @@ export class World {
       case "gather": {
         const res = RESOURCES[t.resource];
         const was = t.tt || res.tile; // de qué casilla se saca (puede ser otra que la principal)
-        if (this.tile(t.tx, t.ty) !== was) { a.task = null; a.lastResult = `El ${t.resource} de (${t.tx},${t.ty}) ya no está.`; return; }
+        if (t.well ? this.structureAt(t.tx, t.ty)?.type !== "well" : this.tile(t.tx, t.ty) !== was) { a.task = null; a.lastResult = `El ${t.resource} de (${t.tx},${t.ty}) ya no está.`; return; }
         if ((t.work -= this.workRate(a, t)) > 0) return;
         const n = t.resource === "berries" ? 3 : 1;
         put(inv, { [t.resource]: n });
@@ -2583,7 +2613,9 @@ export class World {
         for (const [seed, p] of WILD_SEEDS[t.resource] || []) if (Math.random() < p) { put(inv, { [seed]: 1 }); this.notify(a, `Encontraste ${seed}: se puede sembrar.`); }
         a.stats.gathered += n;
         // consumir la fuente
-        const extra = was !== res.tile && res.extra && was in res.extra, alt = extra && res.extra[was];
+        const extra = t.well || (was !== res.tile && res.extra && was in res.extra), alt = !t.well && extra && res.extra[was];
+        if (t.resource === "fish") this.tstat("pesca", this.regionOf(t.tx, t.ty)?.kind || "otra");
+        if (t.well) this.tstat("pozo", "agua");
         if (extra) { if (alt) { this.setTile(t.tx, t.ty, alt.to); this.regrow.push({ x: t.tx, y: t.ty, tile: was, at: this.tick + alt.after }); } }
         else if (t.resource === "berries") { const h = this.inOwnTerritory(a)?.type === "huerta"; this.setTile(t.tx, t.ty, "bush_empty"); this.regrow.push({ x: t.tx, y: t.ty, tile: "bush", at: this.tick + (h ? 25 : 60) }); }
         else if (t.resource === "wood") { this.setTile(t.tx, t.ty, isHigh(levelOfY(t.ty)) ? "alpine_grass" : "grass"); this.regrow.push({ x: t.tx, y: t.ty, tile: "tree", at: this.tick + 400 }); }

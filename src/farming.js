@@ -21,7 +21,7 @@ export const CROPS = {
 export const WILD_SEEDS = { berries: [["berry_seed", 0.3], ["tuber_seed", 0.12]], fiber: [["flax_seed", 0.3]], stone: [["spores", 0.04]] };
 
 // Parte que se pudre por día. Lo que no está acá no se pudre.
-export const ROT_PER_DAY = { berries: 0.2, meat: 0.3, meal: 0.12, stew: 0.12, tuber: 0.05, mushroom: 0.1, milk: 0.25, egg: 0.05 };
+export const ROT_PER_DAY = { berries: 0.2, meat: 0.3, meal: 0.12, stew: 0.12, tuber: 0.05, mushroom: 0.1, milk: 0.25, egg: 0.05, fish: 0.35 };
 
 export function seasonOf(tick, ticksPerDay) {
   const day = Math.floor(tick / ticksPerDay);
