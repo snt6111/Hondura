@@ -231,7 +231,7 @@ En el registro, el trabajo del capataz sale como `(capataz: …)` y se cuenta en
 
 ## PR pendientes (al 15/12/2026)
 
-De la 14 a la 46 ya están todas unidas. Quedan dos, que se unen en este orden: para qué sirve cada objeto → capataz que no guarda lo que sirve encima. Ninguna pide cargar secretos ni tocar Fly: cada una se publica sola al unirla.
+De la 14 a la 47 ya están todas unidas. Queda la del capataz que no guarda lo que sirve encima, que no pide cargar secretos ni tocar Fly: se publica sola al unirla.
 
 La lista al día está en la pestaña **Pull requests** del repo.
 
