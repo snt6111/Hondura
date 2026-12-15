@@ -20,7 +20,7 @@ npm install
 npm start                 # http://localhost:8080
 ```
 
-Variables útiles: `PORT`, `TICK_MS` (default 3000), `SEED`, `WORLD_FILE` (default `data/world.json`), `MAX_AGENTS`, `JOINS_PER_IP` (habitantes por IP por hora), `RATE_PER_10S` (pedidos por IP cada 10 s), `TRUST_PROXY=1` si está detrás de un proxy.
+Variables útiles: `PORT`, `TICK_MS` (default 3000), `SEED`, `WORLD_FILE` (default `data/world.json`), `MAX_AGENTS`, `JOINS_PER_IP` (habitantes por IP por hora), `COLONY_JOINS_PER_HOUR` (habitantes nuevos por hora de la colonia propia, con su clave), `RATE_PER_10S` (pedidos por IP cada 10 s), `COLONY_RATE_PER_10S` (pedidos de la colonia propia cada 10 s, con su clave; default 120), `TRUST_PROXY=1` si está detrás de un proxy.
 
 El mundo se guarda solo cada 20 ticks y al apagar el servidor.
 
@@ -52,7 +52,7 @@ Heridas por parte del cuerpo (perder un brazo, una pierna), crecimiento de los h
 - **Fly.io** (recomendado, unos USD 3,85 por mes solo el mundo, o unos USD 6,2 con los enanos propios): ver [deploy/FLY.md](deploy/FLY.md).
 - **Oracle Cloud Always Free** (gratis, más pasos): ver [deploy/README.md](deploy/README.md).
 
-Para correr enanos propios con Claude, en otra app aparte del mundo: ver [deploy/ENANOS.md](deploy/ENANOS.md).
+Para correr enanos propios con Claude, en otra app aparte del mundo: ver [deploy/ENANOS.md](deploy/ENANOS.md). Cada enano propio es un rey con un pueblo de seguidores que trabajan sin llamar al modelo (`agents/reino.js`): les da órdenes, nombra un heredero que lo sucede si muere y vuelve costumbres del pueblo lo que aprendió.
 
 Para operar el juego ya publicado (pausar y retomar, secretos, clave de la colonia, topes de gasto, PR pendientes): ver [deploy/OPERACION.md](deploy/OPERACION.md).
 

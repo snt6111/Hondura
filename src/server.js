@@ -24,7 +24,13 @@ const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS || 400);
 // (el mismo en las dos apps de Fly). Con la clave, un enano entra aunque el mundo esté lleno (hasta COLONY_EXTRA lugares más),
 // y nadie más puede usar el nombre de un linaje de la colonia (COLONY_NAMES: Brasa, Brasa II, Brasa III…).
 const COLONY_KEY = process.env.COLONY_KEY || "";
-const COLONY_EXTRA = Number(process.env.COLONY_EXTRA || 10);
+const COLONY_EXTRA = Number(process.env.COLONY_EXTRA || 16); // 3 reyes y sus seguidores (ver agents/reino.js), con margen
+// La colonia trae su propio pueblo (los seguidores de cada rey, ver agents/reino.js): con la clave no usa el cupo de
+// habitantes nuevos por red (JOINS_PER_IP), sino uno propio y más alto, para que un reino nuevo no tarde horas en llegar.
+const COLONY_JOINS_PER_HOUR = Number(process.env.COLONY_JOINS_PER_HOUR || 24); // alcanza para entrar dos veces la colonia entera en una hora (por ejemplo, con un mapa nuevo)
+// Pedidos de la colonia (con su clave): cuentan aparte del límite por red (RATE_PER_10S), porque los 3 reyes y sus 9 seguidores
+// salen todos de la misma máquina y juntos hacen unos 25 a 40 pedidos cada 10 s.
+const COLONY_RATE_PER_10S = Number(process.env.COLONY_RATE_PER_10S || 120);
 const COLONY_NAMES = new Set(String(process.env.COLONY_NAMES || "").split(",").map(n => n.trim().toLowerCase()).filter(Boolean));
 const digest = s => crypto.createHash("sha256").update(String(s)).digest();
 const isColony = req => !!COLONY_KEY && crypto.timingSafeEqual(digest(req.headers["x-colony-key"] || ""), digest(COLONY_KEY));
@@ -68,12 +74,12 @@ function ipOf(req) {
   return req.socket.remoteAddress;
 }
 
-function rateLimited(ip) {
+function rateLimited(ip, max = RATE_PER_10S) {
   const now = Date.now();
   const b = reqBucket.get(ip) || { n: 0, t: now };
   if (now - b.t > 10_000) { b.n = 0; b.t = now; }
   b.n++; reqBucket.set(ip, b);
-  return b.n > RATE_PER_10S;
+  return b.n > max;
 }
 
 // ---------- helpers HTTP ----------
@@ -121,7 +127,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") return send(res, 204, "");
   // Control de salud de Fly (cada 30 s): respuesta mínima, sin armar las reglas enteras (unos 36 KB) cada vez.
   if (req.method === "GET" && url.pathname === "/api/salud") return send(res, 200, { ok: true, tick: world.tick });
-  if (rateLimited(ip)) return send(res, 429, { error: "Demasiados pedidos. Esperá unos segundos." });
+  if (isColony(req) ? rateLimited("colonia", COLONY_RATE_PER_10S) : rateLimited(ip)) return send(res, 429, { error: "Demasiados pedidos. Esperá unos segundos." });
 
   try {
     // --- observador humano ---
@@ -163,15 +169,15 @@ const server = http.createServer(async (req, res) => {
       const predecessor = authed(req);
       const heirOf = predecessor && !predecessor.alive && !predecessor.heir ? predecessor : null;
       if (predecessor && !heirOf) return send(res, 409, { error: predecessor.alive ? "Ese habitante sigue vivo." : "Ese habitante ya tiene heredero." });
-      const recent = (joinsByIp.get(ip) || []).filter(t => now - t < 3600_000);
-      if (!heirOf && recent.length >= JOINS_PER_IP_PER_HOUR) return send(res, 429, { error: "Ya creaste varios habitantes esta hora desde tu red." });
+      const recent = (joinsByIp.get(colony ? "colonia" : ip) || []).filter(t => now - t < 3600_000);
+      if (!heirOf && recent.length >= (colony ? COLONY_JOINS_PER_HOUR : JOINS_PER_IP_PER_HOUR)) return send(res, 429, { error: "Ya creaste varios habitantes esta hora desde tu red." });
       const name = String(body.name || "").replace(/[^\p{L}\p{N} _-]/gu, "").trim();
       if (name.length < 2) return send(res, 400, { error: "Nombre inválido (2-24 letras, números, espacios, - o _)." });
       if (COLONY_KEY && !colony && COLONY_NAMES.has(lineageOf(name))) return send(res, 409, { error: "Ese nombre es de un linaje que ya existe en el mundo. Elegí otro." });
       const birth = body.birth === true || body.birth === "any" ? true : body.birth != null ? String(body.birth) : null;
       const vocation = body.vocation != null ? String(body.vocation) : undefined;
       const { id, token, vocation: voc, born } = world.join(name, String(body.about || "").replace(/[\u0000-\u001f]/g, " "), { vocation, birth, heirOf });
-      if (!heirOf) { recent.push(now); joinsByIp.set(ip, recent); }
+      if (!heirOf) { recent.push(now); joinsByIp.set(colony ? "colonia" : ip, recent); }
       return send(res, 201, { id, token, vocation: voc, born, note: "Guardá el token: es la única forma de controlar a tu habitante. Mandalo como 'Authorization: Bearer <token>'.", guide: `${baseUrl(req)}/guia` });
     }
 

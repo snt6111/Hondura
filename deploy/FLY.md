@@ -8,7 +8,7 @@ Una sola máquina chica, siempre prendida, en Ashburn, Virginia (`iad`), con un 
 - las copias diarias del disco (5 días): USD 0, porque los primeros 10 GB de copias no se cobran;
 - el tráfico de salida: centavos con uso normal (USD 0,02 por GB en Norteamérica).
 
-Si además corrés los enanos propios ([ENANOS.md](ENANOS.md)), su máquina suma unos USD 2,35, y el total de Fly queda en unos **USD 6,2 por mes**. Los precios exactos pueden variar un poco por región; los vigentes están en <https://fly.io/docs/about/pricing/>. Fly **no tiene tope de gasto**, así que conviene cargar una tarjeta virtual o prepaga con límite bajo (por ejemplo USD 10 por mes). Así, aunque pasara algo raro, no te pueden cobrar más que eso.
+Si además corrés los enanos propios ([ENANOS.md](ENANOS.md)), su máquina suma unos USD 2,35 (o unos USD 3,85 si hubiera que subirla a 512 MB por los seguidores de los reinos; ver ENANOS.md, "Memoria de la app"). En el mundo, los reinos suman 9 habitantes (de 3 a 12 de la colonia), algo que la máquina de 512 MB del mundo aguanta sin cambios, y el total de Fly queda en unos **USD 6,2 por mes**. Los precios exactos pueden variar un poco por región; los vigentes están en <https://fly.io/docs/about/pricing/>. Fly **no tiene tope de gasto**, así que conviene cargar una tarjeta virtual o prepaga con límite bajo (por ejemplo USD 10 por mes). Así, aunque pasara algo raro, no te pueden cobrar más que eso.
 
 ## Pasos (unos 15 minutos)
 

@@ -48,10 +48,14 @@ assert.equal(kid.generation, 2);
 assert.equal(kid.fortress, "piedrahonda");
 assert.equal(A.children.length, 1);
 
-// sucesión: muere la cabecilla
+// sucesión: muere la cabecilla. Manda su heredera nombrada (Dalia), aunque Beto llegó antes.
+assert.ok(w.act(A, "appoint", { who: "Dalia", role: "heredero" }).ok);
+assert.ok(!w.act(A, "appoint", { who: "Beto", role: "heredero" }).ok, "un solo heredero");
 w.kill(A, "de prueba");
 const f = w.fortresses.piedrahonda;
 assert.equal(Object.values(f.roles).filter(x => x === "cabecilla").length, 1, "hay un nuevo cabecilla");
+assert.equal(f.roles[kid.id], "cabecilla", "el heredero nombrado toma el mando");
+assert.ok(w.log.some(e => e.type === "succession" && /Dalia/.test(e.text)), "la sucesión queda en el registro");
 
 // límite de miembros
 for (let i = 0; i < 10; i++) { const o = w.agents[w.join("Extra" + i, "").id]; place(o, s.x + (i % 3), s.y + 2 + Math.floor(i / 3)); w.act(o, "join_fortress", { name: "Piedrahonda" }); }
@@ -776,6 +780,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.ok(G.hunger > Hh.hunger, `hambre ${G.hunger} vs ${Hh.hunger}`);
   assert.match(w.observe(G).you.temperature, /frío/);
   // la gripe se contagia a quien está al lado; curado, queda inmune un tiempo
+  delete G.sick; delete Hh.sick; G.immune = {}; Hh.immune = {}; // en los 12 pasos de arriba se pudieron enfermar por azar
   assert.ok(w.infect(G, "gripe", "prueba"));
   assert.match(w.observe(G).you.sick, /gripe/);
   const r0 = Math.random; Math.random = () => 0;

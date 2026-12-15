@@ -262,6 +262,7 @@ export const ROLES = {
   capataz: { max: 1, desc: "organiza el trabajo: publica órdenes para los miembros" },
   guardia: { max: 3, desc: "defiende: pelea mejor dentro del territorio" },
   cronista: { max: 1, desc: "escribe la crónica de la fortaleza" },
+  heredero: { max: 1, desc: "sucede al cabecilla si muere o se va (sin heredero vivo, el cargo pasa al miembro más antiguo); conviene que se quede a salvo adentro" },
   miembro: { max: 99, desc: "trabaja para la fortaleza" },
 };
 const VALUABLES = new Set(["scale_armor", "steel", "bronze", "steel_spear", "steel_hammer", "steel_axe", "steel_armor", "ingot", "trophy", "iron_armor", "iron_spear", "battle_axe", "war_hammer", "crossbow", "iron_shield", "iron_helm", "silver", "gem", "jewel"]);
@@ -857,13 +858,17 @@ export class World {
     }
   }
 
-  // Si el cabecilla muere o se va, hereda el cargo el miembro más antiguo.
+  // Si el cabecilla muere o se va, hereda el cargo su heredero (el cargo "heredero"), si está vivo;
+  // si no, el miembro más antiguo.
   removeMember(f, a, why) {
     f.members = f.members.filter(id => id !== a.id);
     const wasLeader = f.roles[a.id] === "cabecilla";
     delete f.roles[a.id];
     if (wasLeader && f.members.length) {
-      const heir = f.members.map(id => this.agents[id]).filter(o => o?.alive).sort((p, q) => p.memberSince - q.memberSince)[0];
+      const alive = f.members.map(id => this.agents[id]).filter(o => o?.alive);
+      const named = alive.find(o => f.roles[o.id] === "heredero");
+      if (named) this.emit("succession", `${named.name} heredó el mando de ${f.name} como heredero nombrado.`, { agent: named.id });
+      const heir = named || alive.sort((p, q) => p.memberSince - q.memberSince)[0];
       if (heir) {
         f.roles[heir.id] = "cabecilla";
         this.fortressLog(f, `${heir.name} pasó a ser cabecilla después de que ${a.name} ${why}.`);
