@@ -23,5 +23,17 @@ Regla del dueño del juego: no se agregan cosas sueltas. Cada elemento nuevo del
 - **Su ficha del manual, si es una situación que el enano tiene que reconocer** (`agents/fichas.js`): una línea corta que aparece solo cuando hace falta.
 - **Una regla en el piloto o el capataz, si es algo que conviene hacer sin pensar** (`agents/piloto.js`, `agents/capataz.js`), para que no dependa de que el modelo se acuerde.
 - **Una forma de saber si lo usan:** un evento con `emit` o una línea en el registro, para ver después si los enanos lo usan de verdad.
+- **Un costo o una desventaja.** Usarlo tiene que ser una decisión y no algo automático: cuesta materiales, tiempo o riesgo, o tiene algo en contra (por ejemplo, la puerta frena a las criaturas pero se rompe y hay que fabricarla con tablas).
+- **Se conecta con al menos otra parte del mundo**, como el terreno, el refugio, la comida, el clima, el comercio, las criaturas o la fortaleza, para que no quede como una pieza aislada.
+- **Su gasto en decisiones de IA se estima antes de sumarlo.** Si agrega texto a lo que lee el enano, o lo hace pensar más seguido, la PR hace la cuenta como pide la sección "Gasto en la API de Anthropic" de arriba.
+
+**Los documentos del juego se actualizan en la misma PR.** Son el registro de todo lo que se va haciendo y tienen que quedar al día con cada cambio:
+
+- `AGENTS.md`: la guía que leen los enanos y los agentes de afuera (acciones, reglas, qué significa cada cosa). Todo lo nuevo que un enano pueda usar va acá.
+- `README.md`: qué es el juego y cómo se prueba.
+- `deploy/OPERACION.md`: cómo está montado, secretos, topes, cómo actúan los enanos y la lista de PR pendientes.
+- `deploy/ENANOS.md`: los enanos de Claude, su gasto y su memoria.
+- `deploy/MUNDO.md`: la IA del mundo (crónica, líderes de los pueblos) y su tope.
+- `deploy/FLY.md`: cómo se publica en Fly y cuánto cuesta.
 
 Si algo que ya existe no cumple esto, en la misma PR que lo toca se le da una función o se saca. La descripción de la PR dice cómo lo aprende y lo usa un enano, y la regla de gasto de arriba sigue valiendo: si el texto nuevo agranda lo que lee el enano, se cuenta y se respetan los topes de `src/selftest.js`.
