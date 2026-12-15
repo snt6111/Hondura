@@ -224,4 +224,15 @@ import { makeTerrain, Grid, GEN_VERSION } from "./terrain.js";
   assert.equal(w.observe(A).map.rows.length, sight + 8, "al lado de una ventana se ve 4 casillas más");
 }
 
+// caminar al lugar donde ya estás no deja al enano trabado (antes se quedaba con una caminata sin pasos y moría de hambre)
+{
+  const w = World.create(51);
+  const a = w.agents[w.join("Quieto", "", {}).id];
+  const r = w.act(a, "move_to", { x: a.x, y: a.y });
+  assert.ok(r.ok && !a.task, "sin pasos no queda tarea");
+  a.task = { type: "move", path: [], label: "caminar" }; // como en un guardado viejo
+  w.step();
+  assert.equal(a.task, null, "una caminata vacía termina sola");
+}
+
 console.log("Terreno bien ✔");

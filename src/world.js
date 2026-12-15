@@ -1205,6 +1205,7 @@ export class World {
         const adj = !this.passable(x, y);
         const p = this.path(agent, target, adj);
         if (!p) return fail("No hay camino hasta ahí.");
+        if (!p.length) return ok(`Ya estás en (${agent.x},${agent.y}).`); // sin pasos no queda una caminata colgada
         agent.task = { type: "move", path: p, label: `caminar a (${x},${y})` };
         return ok(`Empezás a caminar hacia (${x},${y}): ${p.length} pasos.`);
       }
@@ -2637,6 +2638,7 @@ export class World {
       if (t.type === "move") { a.task = null; a.lastResult = `Llegaste a (${a.x},${a.y}).`; }
       return;
     }
+    if (t.type === "move") { a.task = null; a.lastResult = `Llegaste a (${a.x},${a.y}).`; return; } // una caminata sin pasos (de un guardado viejo) termina
     const inv = a.inventory;
     switch (t.type) {
       case "gather": {
