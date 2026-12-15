@@ -12,7 +12,7 @@ import { AI_WAIT_TICKS, MAX_QUEUE, CHRONICLE_EVERY_MS, SUMMARY_EVERY_MS, MAX_WOR
 import { makeCivs, kindOf, relationWord, lotValue, priceFactor, buyValue, tributeOf, warriorSpecies, CARAVAN_DAYS, TRIBUTE_DAYS, TRADE_GOOD, RAIDERS } from "./civs.js";
 import { QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE, rollQuality, valueOf } from "./materials.js";
 import { Grid, CHUNK, noiseHash, GEN_VERSION } from "./terrain.js";
-import { REGION_NAMES, fertility, PASTURE, PASTURE_MIN, WELL_SOURCES, WELL_RANGE, DIRTY_WATER_FEVER, regionEffect, MAGMA_STATIONS, MAGMA_RANGE, MAGMA_HEAT, MAGMA_BURN } from "./terreno.js";
+import { REGION_NAMES, fertility, PASTURE, PASTURE_MIN, WELL_SOURCES, WELL_RANGE, DIRTY_WATER_FEVER, regionEffect, MAGMA_STATIONS, MAGMA_RANGE, MAGMA_HEAT, MAGMA_BURN, RELIC_EFFECTS, relicKind, relicBonus, TOOLS_KIT_WORK, WINDOW_SIGHT, RUIN_SALVAGE } from "./terreno.js";
 import { marketAct, marketView, wearTool, wornTools } from "./market.js";
 import { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES, BLOCK_PER_LEVEL, MAX_BLOCK, weaponOf, shieldOf, armorValue, familyOf, edge, weaponHint, describeEquipment } from "./combat.js";
 import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPenalty, tiresFaster, worstWound, supplyFor, SCARS, KINDS, MAX_WOUNDS, BLEED_PER_TICK, HEAL_TICKS, INFECTION_CHANCE, TREAT_TICKS } from "./wounds.js";
@@ -228,6 +228,9 @@ export const STRUCTURES = {
   tomb: { ch: "J", cost: { stone: 3 }, ticks: 5, passable: false, hp: 80, value: 4 },
   ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true },
 };
+// Para qué sirven la ventana y las ruinas ahora que el terreno les da uso (pisa lo que diga más arriba).
+STRUCTURES.window.use = "el que está al lado ve 4 casillas más (mirador); no pasa nadie";
+STRUCTURES.ruin.use = "search: una reliquia; ya revisadas, search otra vez las desarma (piedra y tablas)";
 
 // Oficios: cada habitante nace con uno. Hace más rápido cierto tipo de trabajo.
 export const VOCATIONS = {
@@ -679,6 +682,7 @@ export class World {
     const f = this.inOwnTerritory(a);
     if (f && FORTRESS_TYPES[f.type]?.boost?.includes(kind)) r += 0.5;
     if (levelOfY(a.y) === 0) r *= regionEffect(this.regionOf(a.x, a.y))?.work?.[kind] || 1; // el paisaje ayuda (ver terreno.js)
+    if (t.type === "craft" || t.type === "build") r *= (a.inventory?.tools_kit ? TOOLS_KIT_WORK : 1) * (relicBonus(a.inventory, "work") || 1);
     const skill = skillOfTask(t, RECIPES);
     if (skill) r += skillLevel(a, skill) * SPEED_PER_LEVEL;
     return r * workFactor(a) * moodFactor(a.mood) * diseaseFactor(a);
@@ -694,7 +698,7 @@ export class World {
   // Suma experiencia (aplicando talento de oficio y maestro cerca). Avisa al subir de nivel.
   gainXp(a, skill, base) {
     if (!skill || !(base > 0)) return;
-    let mult = (TALENT[a.vocation] || []).includes(skill) ? 1.5 : 1;
+    let mult = ((TALENT[a.vocation] || []).includes(skill) ? 1.5 : 1) * (relicBonus(a.inventory, "xp") || 1);
     const teacher = this.teacherOf(a, skill);
     if (teacher) mult *= 2;
     this.addXp(a, skill, base * mult, { teacher });
@@ -1395,7 +1399,8 @@ export class World {
       case "search": {
         const ruin = this.nearStructure(agent, "ruin", 1);
         if (!ruin) return fail("Tenés que estar al lado de unas ruinas (R).");
-        if (ruin.looted) return fail(`${ruin.name} ya fueron revisadas por ${ruin.looted}.`);
+        if (ruin.looted && ruin.salvaged) return fail(`${ruin.name} ya fueron revisadas por ${ruin.looted} y desarmadas: no queda nada.`);
+        if (ruin.looted) { agent.task = { type: "search", key: ruin.key, salvage: true, work: 10, label: `desarmar ${ruin.name}` }; return ok(`${ruin.name} ya fueron revisadas: empezás a desarmarlas para sacar piedra y tablas.`); }
         agent.task = { type: "search", key: ruin.key, work: 8, label: `revisar ${ruin.name}` };
         return ok(`Empezás a revolver entre ${ruin.name}.`);
       }
@@ -2730,6 +2735,11 @@ export class World {
       case "search": {
         if ((t.work -= this.workRate(a, t)) > 0) return;
         const ruin = this.structures[t.key];
+        if (t.salvage) {
+          if (!ruin || ruin.salvaged) { a.task = null; a.lastResult = "Alguien se te adelantó."; return; }
+          ruin.salvaged = a.name; put(inv, RUIN_SALVAGE); this.tstat("ruinas", "desarmadas");
+          a.task = null; a.lastResult = `Desarmaste ${ruin.name}: sacaste ${fmtInv(RUIN_SALVAGE)}.`; return;
+        }
         if (!ruin || ruin.looted) { a.task = null; a.lastResult = "Alguien se te adelantó."; return; }
         ruin.looted = a.name;
         put(inv, { [ruin.relic.item]: 1 }); a.stats.relics++; a.renown += 4;
@@ -2738,7 +2748,14 @@ export class World {
         this.emit("relic", `${a.name} encontró ${ruin.relic.title} entre ${ruin.name}.`, { agent: a.id });
         const lore = ruinLore(ruin.name, this.prehistory);
         if (this.prehistory && !this.prehistory.events.some(e => e.text === lore.text)) { this.prehistory.events.push(lore); this.prehistory.events.sort((p, q) => p.year - q.year); }
-        a.task = null; a.lastResult = `Encontraste ${ruin.relic.title}: ${ruin.relic.desc} ${lore.text}`;
+        const kind = relicKind(ruin.relic.item), use = RELIC_EFFECTS[kind]?.says;
+        let hint = "";
+        if (kind === "mapa") { // el mapa marca una caverna oculta del piso -1
+          const cav = this.hiddenCavern(a, 1);
+          if (cav) { const [cx, cy] = cav.cells[0]; hint = ` El mapa marca una caverna oculta en (${cx},${cy}), en ${floorName(levelOfY(cy))}.`; }
+        }
+        this.tstat("reliquias", kind || "otra");
+        a.task = null; a.lastResult = `Encontraste ${ruin.relic.title}: ${ruin.relic.desc}${use ? ` Sirve: ${use}.` : ""}${hint} ${lore.text} Las ruinas revisadas se pueden desarmar (search otra vez) para sacar piedra y tablas.`;
         return;
       }
       case "tame": {
@@ -2832,7 +2849,7 @@ export class World {
 
   // ---------- vistas ----------
   // Lo que un habitante percibe. Pensado para leerse como texto o JSON.
-  observe(agent, radius = Math.max(3, 7 + (VOCATIONS[agent.vocation]?.sight || 0) - sightPenalty(agent) + (isHigh(levelOfY(agent.y)) ? HIGH_SIGHT : 0))) {
+  observe(agent, radius = Math.max(3, 7 + (VOCATIONS[agent.vocation]?.sight || 0) - sightPenalty(agent) + (isHigh(levelOfY(agent.y)) ? HIGH_SIGHT : 0) + relicBonus(agent.inventory, "sight") + (this.nearStructure(agent, "window", 1) ? WINDOW_SIGHT : 0))) {
     const rows = [];
     for (let y = agent.y - radius; y <= agent.y + radius; y++) {
       let row = "";

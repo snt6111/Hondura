@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { World, TILES, LEGEND, W, H, STRIDE, DEPTHS, FLOORS, levelOfY, stairTarget, isHigh } from "./world.js";
 import { CHUNK } from "./terrain.js";
+import { valueOf } from "./materials.js";
 import { makeTerrain, Grid, GEN_VERSION } from "./terrain.js";
 
 // el generador: varios paisajes por mapa, el pasto ya no tapa todo y cada casilla tiene su letra en la leyenda
@@ -191,6 +192,36 @@ import { makeTerrain, Grid, GEN_VERSION } from "./terrain.js";
   r = w.act(B, "craft", { recipe: "ingot" }); assert.ok(r.ok, r.message); assert.match(r.message, /no gastás carbón/); finish(B);
   assert.equal(B.inventory.ingot, 1, "con el magma al lado se funde sin carbón");
   assert.equal(w.terrainStats.magma["sin carbón"], 1);
+}
+
+// ruinas que se desarman, reliquias que sirven, kit de herramientas y ventana mirador
+{
+  const w = World.create(41), s = w.spawn;
+  const A = w.agents[w.join("Fito", "").id];
+  const finish = (a, n = 40) => { for (let i = 0; i < n && a.task; i++) { a.hunger = 0; a.energy = 100; w.step(); } };
+  for (let y = s.y - 6; y <= s.y + 6; y++) for (let x = s.x - 6; x <= s.x + 6; x++) { w.setTile(x, y, "grass"); delete w.structures[w.key(x, y)]; }
+  w.structures[w.key(s.x + 1, s.y)] = { type: "ruin", by: "los antiguos", name: "Ruinas de Prueba", relic: { item: "mapa_de_prueba", title: "el Mapa de Prueba", desc: "un mapa." }, looted: false, hp: 9999 };
+  A.x = s.x; A.y = s.y;
+  let r = w.act(A, "search", {}); assert.ok(r.ok, r.message); finish(A);
+  assert.equal(A.inventory.mapa_de_prueba, 1);
+  assert.match(A.lastResult, /caverna oculta en \(\d+,\d+\)/, "el mapa marca una caverna");
+  assert.match(A.lastResult, /desarmar/, "y se avisa que las ruinas se pueden desarmar");
+  r = w.act(A, "search", {}); assert.ok(r.ok, r.message); finish(A);
+  assert.ok(A.inventory.stone >= 4 && A.inventory.plank >= 2, "las ruinas revisadas dan piedra y tablas");
+  assert.ok(!w.act(A, "search", {}).ok, "y se desarman una sola vez");
+  assert.equal(valueOf("copa_de_prueba"), 40, "las reliquias se venden caro");
+  // el martillo antiguo y el kit aceleran el taller; el libro, lo que se aprende; la campana, lo que se ve
+  const job = { type: "craft", recipe: "plank" }, base = w.workRate(A, job);
+  A.inventory.tools_kit = 1;
+  assert.ok(w.workRate(A, job) > base * 1.15, "con el kit de herramientas se fabrica más rápido");
+  A.inventory.martillo_de_prueba = 1;
+  assert.ok(w.workRate(A, job) > base * 1.4, "y con el martillo antiguo, más todavía");
+  const sight = w.observe(A).map.rows.length;
+  A.inventory.campana_de_prueba = 1;
+  assert.equal(w.observe(A).map.rows.length, sight + 4, "con la campana se ve 2 casillas más");
+  delete A.inventory.campana_de_prueba;
+  w.structures[w.key(A.x, A.y - 1)] = { type: "window", by: "t", hp: 25 };
+  assert.equal(w.observe(A).map.rows.length, sight + 8, "al lado de una ventana se ve 4 casillas más");
 }
 
 console.log("Terreno bien ✔");

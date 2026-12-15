@@ -41,3 +41,23 @@ export const MAGMA_STATIONS = ["forge", "smelter", "kiln"];
 export const MAGMA_RANGE = 2;
 export const MAGMA_HEAT = 15; // grados de más al lado del magma
 export const MAGMA_BURN = 0.25; // chance de quemarse al cavar pegado al magma (y el magma entra al túnel)
+
+// Reliquias de las ruinas: cada una sirve para algo mientras se lleva encima (y todas se venden caro).
+export const RELIC_VALUE = 40;
+export const RELIC_EFFECTS = {
+  martillo: { work: 1.2, says: "llevándolo, fabricás y construís ×1.2" },
+  libro: { xp: 1.25, says: "llevándolo, aprendés ×1.25" },
+  campana: { sight: 2, says: "llevándola, ves 2 casillas más" },
+  mapa: { says: "marca dónde hay una caverna oculta" },
+  copa: { says: "las caravanas la pagan cara" },
+  corona: { says: "las caravanas la pagan cara" },
+  llave: { says: "las caravanas la pagan cara" },
+};
+export const relicKind = item => /^([a-z]+)_de_/.exec(item || "")?.[1] in RELIC_EFFECTS ? item.split("_de_")[0] : null;
+// el mejor efecto de ese tipo entre las reliquias que lleva
+export const relicBonus = (inv, key) => Object.keys(inv || {}).reduce((m, it) => inv[it] > 0 ? Math.max(m, RELIC_EFFECTS[relicKind(it)]?.[key] || 0) : m, 0);
+// Kit de herramientas: llevándolo, fabricar y construir rinde ×1.2. Ventana: el que está al lado ve 4 casillas más.
+export const TOOLS_KIT_WORK = 1.2;
+export const WINDOW_SIGHT = 4;
+// Ruinas ya revisadas: se pueden desarmar una vez para sacar piedra y tablas.
+export const RUIN_SALVAGE = { stone: 4, plank: 2 };
