@@ -1,0 +1,116 @@
+// Necesidades y "objetos inteligentes": cada estructura dice en STRUCTURES (campo serves) qué necesidad cubre y con qué uso.
+// El mundo arma, para cada habitante, la opción más cercana que le sirve ahora para cada necesidad (needs_near en lo que percibe),
+// con los pasos para usarla. El piloto, el capataz, los seguidores y el modelo leen eso y no saben nada de camas ni cofres:
+// una estructura nueva que declare serves se usa sola, sin código aparte (como los objetos que "anuncian" lo que dan en los
+// juegos de simulación de gente: el habitante elige por necesidad y distancia, y el objeto dice cómo se usa).
+//
+// Para sumar una estructura que cubre una necesidad: ponerle serves: [{ need, how }] en STRUCTURES, con un how de USOS.
+// Para sumar una forma de uso nueva: agregarla a USOS (con su reach, cuándo sirve y qué acciones hacer).
+import { FOOD, RECIPES } from "./world.js";
+
+// Lo que le puede faltar a un habitante. desc: lo que lee el enano.
+export const NEEDS = {
+  descanso: "dormir para recuperar energía",
+  comida: "comer cuando hay hambre",
+  calor: "no pasar frío (da hambre y enferma)",
+  animo: "levantar el ánimo",
+  refugio: "esconderse de una criatura brava",
+};
+
+const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+const realFoods = inv => Object.keys(FOOD).filter(k => (inv[k] || 0) > 0 && FOOD[k] >= 15);
+
+// Formas de usar una estructura. reach: a cuántas casillas hay que estar (0: encima). ok(w, a, st): si ahora le sirve
+// a este habitante (por ejemplo, el cofre tiene comida). steps(w, a, st): las acciones para usarla, ya parado ahí.
+// at(w, a, st): adónde ir, si no es la estructura misma (el refugio es la casilla adonde la criatura no llega).
+// gain: cuánto rinde (sirve para elegir entre dos que quedan a la misma distancia).
+export const USOS = {
+  acostarse: {
+    desc: "acostarse encima (sleep)", reach: 0, gain: 2,
+    ok: (w, a, st) => !Object.values(w.agents).some(o => o.alive && o.id !== a.id && o.x === st.x && o.y === st.y && o.task?.type === "sleep"),
+    steps: () => [{ action: "sleep" }],
+  },
+  sacar_comida: {
+    desc: "sacar comida (withdraw)", reach: 1, gain: 1,
+    ok: (w, a, st) => !!bestStored(w, st) && mayWithdraw(w, a, st),
+    steps: (w, a, st) => { const [item, q] = bestStored(w, st); return [{ action: "withdraw", args: { item, qty: Math.min(3, q) } }]; },
+  },
+  cocinar: {
+    desc: "cocinar lo que llevás (craft)", reach: 2, gain: 2,
+    ok: (w, a, st) => !!bestCook(w, a, st),
+    steps: (w, a, st) => [{ action: "craft", args: { recipe: bestCook(w, a, st) } }],
+  },
+  comer_en_la_mesa: {
+    desc: "comer al lado (eat)", reach: 2, gain: 1,
+    ok: (w, a) => realFoods(a.inventory || {}).length > 0,
+    steps: (w, a) => [{ action: "eat", args: { item: realFoods(a.inventory).sort((p, q) => FOOD[p] - FOOD[q])[0] } }],
+  },
+  arrimarse: { desc: "quedarse cerca (a 3 o menos)", reach: 2, gain: 1, ok: () => true, steps: () => [] },
+  rezar: {
+    desc: "quedarse cerca un rato", reach: 2, gain: 1,
+    ok: (w, a) => !(a.feelings || []).some(x => x.t === "rezó en el templo" && x.until > w.tick),
+    steps: () => [],
+  },
+  resguardarse: {
+    desc: "meterse donde la criatura no llega", reach: 0, gain: 3,
+    at: (w, a) => { const d = w.dangerView(a); return d?.refuge && d.refuge.steps > 0 ? d.refuge : null; },
+    ok: () => true, steps: () => [],
+  },
+};
+
+// La comida que más llena de un cofre: [item, cantidad] o null.
+function bestStored(w, st) {
+  const store = w.chests[w.key(st.x, st.y)] || {};
+  return Object.entries(store).filter(([k, q]) => q > 0 && FOOD[k] >= 15).sort((p, q) => FOOD[q[0]] - FOOD[p[0]])[0] || null;
+}
+// Del cofre de una fortaleza sacan solo sus miembros (los restos y los de la montaña, cualquiera).
+function mayWithdraw(w, a, st) {
+  const owner = w.fortressAt(st.x, st.y), s = w.structureAt(st.x, st.y);
+  return !owner || s?.by === "la montaña" || String(s?.by || "").startsWith("restos") || a.fortress === owner.key;
+}
+// La receta de esa estación que más comida da con lo que lleva encima (y que llena más que lo que gasta).
+function bestCook(w, a, st) {
+  const inv = a.inventory || {};
+  let best = null, bestGain = 0;
+  for (const [k, r] of Object.entries(RECIPES || {})) {
+    if (r.station !== st.type || r.tool) continue;
+    if (!Object.entries(r.in || {}).every(([i, n]) => (inv[i] || 0) >= n)) continue;
+    const out = Object.entries(r.out || {}).reduce((n, [i, q]) => n + (FOOD[i] || 0) * q, 0);
+    const spent = Object.entries(r.in || {}).reduce((n, [i, q]) => n + (FOOD[i] || 0) * q, 0);
+    if (out - spent > bestGain) { bestGain = out - spent; best = k; }
+  }
+  return best;
+}
+
+// Para cada necesidad, la opción más cercana que le sirve ahora a este habitante, en el mismo piso: las de su fortaleza
+// hasta FAR casillas, las demás hasta las que ve. { need: { type, x, y, dist, use: [acciones] } }.
+export const FAR = 40;
+export function needsNear(w, a, seeRadius, levelOf, STRUCTURES) {
+  const out = {}, best = {}, atMemo = {};
+  const lvl = levelOf(a.y), home = w.fortressOf(a);
+  for (const [k, s] of Object.entries(w.structures)) {
+    const serves = STRUCTURES[s.type]?.serves;
+    if (!serves) continue;
+    const [x, y] = k.split(",").map(Number);
+    const st = { x, y, type: s.type };
+    if (levelOf(y) !== lvl) continue;
+    const d0 = cheb(st, a);
+    const mine = home && cheb(st, home) <= 10;
+    if (d0 > (mine ? FAR : seeRadius * 2)) continue;
+    for (const { need, how } of serves) {
+      const u = USOS[how];
+      if (!u || !u.ok(w, a, st)) continue;
+      const at = u.at ? (atMemo[how] ??= u.at(w, a, st) || false) : st; // at no depende de la estructura: una vez por uso
+      if (!at) continue;
+      const d = cheb(at, a);
+      const score = d - (u.gain || 0) - (mine ? 2 : 0);
+      if (best[need] != null && best[need] <= score) continue;
+      best[need] = score;
+      out[need] = { type: s.type, x: at.x, y: at.y, dist: d, use: d > u.reach ? [{ action: "move_to", args: { x: at.x, y: at.y } }, ...u.steps(w, a, st)] : u.steps(w, a, st) };
+    }
+  }
+  return out;
+}
+
+// Para el catálogo: "cubre: descanso (acostarse encima)".
+export const servesText = s => (s.serves || []).map(({ need, how }) => `${need}${USOS[how] ? ` (${USOS[how].desc})` : ""}`).join(", ");

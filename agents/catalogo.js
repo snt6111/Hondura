@@ -3,7 +3,7 @@
 // que la puerta deja pasar a los habitantes y frena a las criaturas.
 export function structuresBrief(structures) {
   return Object.entries(structures)
-    .map(([k, s]) => `${k} (${Object.entries(s.cost || {}).map(([i, n]) => `${i} ${n}`).join(", ") || "gratis"})${s.use ? `: ${s.use}` : ""}`)
+    .map(([k, s]) => `${k} (${Object.entries(s.cost || {}).map(([i, n]) => `${i} ${n}`).join(", ") || "gratis"})${s.use ? `: ${s.use}` : ""}${s.serves?.length ? ` [cubre ${s.serves.map(x => x.need).join(", ")}]` : ""}`)
     .join("\n");
 }
 

@@ -20,6 +20,10 @@ export const PILOT_DEFAULTS = {
   fleeDanger: 12,     // sin un arma de verdad, huye de criaturas con peligro >= esto
   dangerRadius: 4,    // a cuántas casillas una criatura despierta y no dócil cuenta como peligro
   askAgainMs: 5 * 60_000, // no volver a preguntarle al modelo por la misma criatura antes de esto (salvo que lo lastime)
+  needNear: 6,        // muy cansado, va a lo que cubre el descanso solo si está a estos pasos o menos
+  needFar: 40,        // si no, va a lo que cubre una necesidad (cama, cofre, fogón, mesa, fuego) desde hasta estas casillas
+  lowMood: 40,        // con el ánimo más bajo que esto, busca algo que lo levante (mesa, altar)
+  starveAt: 80,       // con hambre >= esto y sin comida encima, corta lo que esté haciendo (o se levanta) para ir a buscar comida
 };
 
 const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
@@ -104,10 +108,42 @@ export function askedAbout(s, id, health, now = Date.now()) { s.asked = { id, at
 //                        quien llame al modelo anota s.asked = { id, at, health } (ver askedAbout)
 //   { work: true }       está libre y no le toca pensar: que su capataz le dé trabajo
 //   null                 nada por ahora (está haciendo algo)
+// Usar lo que cubre una necesidad: el mundo manda en needs_near la opción más cercana para cada una (una cama, un cofre
+// con comida, un fogón donde cocinar lo que lleva, una mesa, un altar, un fuego) con los pasos para usarla. El piloto no
+// sabe de camas ni de cofres: cualquier estructura que declare qué cubre (serves, en src/world.js) se usa sola.
+// max: hasta cuántas casillas vale la pena ir. Devuelve { act, args, why } o null (no hay, está lejos o ya está ahí).
+export function usar(o, need, max, why) {
+  const n = o.needs_near?.[need];
+  if (!n || n.dist > max || !n.use?.length) return null;
+  const steps = n.use.map(st => ({ action: st.action, args: st.args || {} }));
+  if (steps.length === 1) return { act: steps[0].action, args: steps[0].args, why: `${why} (${n.type})` };
+  return { act: "plan", args: { steps }, why: `${why}: ir a ${n.type === "door" ? "un refugio" : n.type}` };
+}
+const moodNum = you => Number(/\((\d+)\)/.exec(you?.mood || "")?.[1] ?? 60);
+
+// Qué comida salir a juntar, sin repetir la que hace poco no encontró (last_result "No encontrás X a tu alcance").
+// Bajo tierra y sin nada a mano, sube por la escalera más cercana. Antes repetía la misma tanda fallida hasta morirse de hambre.
+const FOOD_TRY = ["berries", "mushroom", "fish"];
+export function gatherFood(o, s, why) {
+  const tick = o.time?.tick ?? 0, bad = (s.foodBad ||= {});
+  const first = foodToGather(o);
+  const ok = [first, ...FOOD_TRY].filter((r, i, a) => a.indexOf(r) === i && !(bad[r] > tick));
+  if (ok.length) return { act: "gather", args: { resource: ok[0], amount: 3 }, why };
+  const up = !/superficie/.test(o.you.level || "superficie") && (o.nearby_structures || []).filter(st => st.type === "stairs_up").sort((a, b) => cheb(a, o.you) - cheb(b, o.you))[0];
+  if (up) return { act: "plan", args: { steps: [{ action: "move_to", args: { x: up.x, y: up.y } }, { action: "use_stairs", args: {} }] }, why: `${why}: subir, abajo no hay` };
+  for (const k of Object.keys(bad)) delete bad[k]; // probó todo: vuelve a empezar
+  return { act: "gather", args: { resource: first, amount: 3 }, why };
+}
+
+// Lo que está haciendo ya es juntar comida (juntar berries en (x,y), juntar mushroom…).
+const gatheringFood = (doing, food = {}) => { const m = /^juntar (\S+)/.exec(doing || ""); return !!m && (food[m[1]] || 0) > 0 && m[1] !== "water"; };
+
 export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   const you = o.you, now = ctx.now ?? Date.now();
   const idle = !you.doing;
   const sleeping = /dorm/i.test(you.doing || "");
+  const noHay = /No encontrás (\S+) a tu alcance/.exec(o.last_result || "");
+  if (noHay) (s.foodBad ||= {})[noHay[1]] = (o.time?.tick ?? 0) + 36; // 6 horas de juego sin buscar eso acá
   const threat = threatOf(o, cfg.dangerRadius);
   // 1. Peligro. Huir por reglas si está flojo, desarmado ante algo fuerte o sin tope; si puede pelear, que decida el modelo.
   if (threat) {
@@ -135,9 +171,22 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   const foods = foodsOf(you.inventory, ctx.food);
   if (you.hunger >= cfg.eatAt && foods.length && (idle || you.hunger >= 75)) return { act: "eat", args: { item: foods[0] }, why: "hambre" };
 
-  // 3. Dormir: muy cansado siempre; de noche, si está sin hacer nada y algo cansado.
+  // 3. Dormir: muy cansado siempre; de noche, si está sin hacer nada y algo cansado. Si tiene a mano algo que cubre el
+  //    descanso (una cama), va y se acuesta ahí; muy cansado, solo si está a pocos pasos. Si no, duerme donde está.
   if (!sleeping && (you.energy <= cfg.sleepAt || (o.time?.night && idle && you.energy <= cfg.nightSleepAt))) {
-    return { act: "sleep", args: {}, why: o.time?.night && you.energy > cfg.sleepAt ? "es de noche" : "cansancio" };
+    const cansado = you.energy <= cfg.sleepAt;
+    const why = o.time?.night && !cansado ? "es de noche" : "cansancio";
+    return usar(o, "descanso", cansado ? cfg.needNear : cfg.needFar, why) || { act: "sleep", args: {}, why };
+  }
+
+  // 3b. Muerto de hambre y sin comida encima: cortar lo que esté haciendo (una orden larga, una excavación, dormir) e ir a
+  //     buscar comida. Sin esto, un enano ocupado lejos de casa podía pasar días con la tarea y morirse de hambre.
+  //     No corta una pelea ni una tanda de comida que ya está juntando. Reintenta cada 6 ticks como mucho.
+  if (!idle && you.hunger >= (cfg.starveAt ?? 80) && !foods.length && !/^pelear|^cosechar/.test(you.doing) && !gatheringFood(you.doing, ctx.food)
+      && !((o.time?.tick ?? 0) - (s.starveTry ?? -99) < 6)) {
+    s.starveTry = o.time?.tick ?? 0;
+    return usar(o, "comida", cfg.needFar, "muerto de hambre: cortar la tarea")
+      || gatherFood(o, s, "muerto de hambre: cortar la tarea y buscar comida");
   }
 
   // 4. Le toca pensar por ritmo: si está libre, o si lo que hace se lo dio el capataz (el modelo puede cambiar el rumbo).
@@ -145,13 +194,28 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   const thinkNow = ctx.thinkDue && ctx.canThink;
   if (!idle) return thinkNow && s.source === "capataz" && !sleeping ? { think: "ritmo" } : null;
 
-  // 5. Hambre sin comida: salir a juntar comida. Si ya lo intentó hace poco y no anduvo, que piense el modelo.
+  // 5. Hambre sin comida: lo que cubra la comida (un cofre con comida, un fogón para cocinar lo que lleva); si no hay,
+  //    salir a juntar. Si ya lo intentó hace poco y no anduvo, que piense el modelo.
   if (you.hunger >= cfg.eatAt && !foods.length) {
+    const u = usar(o, "comida", cfg.needFar, "hambre");
+    if (u) return u;
     if (now - s.foodTry > 10 * 60_000 || !ctx.canUrge) {
       s.foodTry = now;
-      return { act: "gather", args: { resource: foodToGather(o), amount: 3 }, why: "juntar comida" };
+      return gatherFood(o, s, "juntar comida");
     }
     return { think: "hambre" };
+  }
+
+  // 5b. Otras necesidades, todas igual: si la tiene y hay algo a mano que la cubre, va y lo usa.
+  //     Frío: arrimarse a un fuego. Ánimo bajo: una mesa para comer o un altar. Con hambre y algo para cocinar, cocinarlo.
+  for (const [need, when, why] of [
+    ["calor", you.cold, "frío"],
+    ["animo", moodNum(you) < cfg.lowMood, "ánimo bajo"],
+    ["comida", you.hunger >= cfg.eatAt / 2 && o.needs_near?.comida?.use?.some(x => x.action === "craft"), "cocinar lo que lleva"],
+  ]) {
+    if (!when) continue;
+    const u = usar(o, need, cfg.needFar, why);
+    if (u && !(s.needTry?.[need] > (o.time?.tick ?? 0))) { (s.needTry ||= {})[need] = (o.time?.tick ?? 0) + 12; return u; }
   }
 
   // 6. Salud baja: curarse o buscar ayuda lo decide el modelo.

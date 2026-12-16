@@ -21,6 +21,7 @@ export const CAPATAZ_DEFAULTS = {
   buildRadius: 6,      // las cosas de la casa se construyen a esta distancia del centro de la fortaleza o menos
   maxSteps: 10,        // pasos de una orden larga (MAX_PLAN_STEPS del mundo)
   maxTimes: 20,        // repeticiones de un paso (MAX_STEP_TIMES del mundo)
+  noJoin: false,       // true para los reyes: el encargo "unite a la fortaleza X" no se trabaja (cada rey funda la suya)
 };
 
 // Prioridades que el modelo puede poner, en orden. Las genéricas y las que nombran algo concreto.
@@ -301,7 +302,8 @@ function goalJob(K, o, s, cfg) {
   const left = Math.max(1, c.need - c.have);
   const near = o.nearby_structures || [];
   switch (c.type) {
-    case "join": return job([{ action: "move_to", args: { x: c.x, y: c.y } }, { action: "join_fortress", args: { name: c.name } }], `encargo: unirse a ${c.name}`, "encargo:unirse");
+    case "join": if (cfg.noJoin) return null; // un rey no se une a la casa de otro: funda la suya (ver agents/reino.js, fundacion)
+      return job([{ action: "move_to", args: { x: c.x, y: c.y } }, { action: "join_fortress", args: { name: c.name } }], `encargo: unirse a ${c.name}`, "encargo:unirse");
     case "visit": return job([{ action: "move_to", args: { x: c.x, y: c.y } }], "encargo: ir a los restos", "encargo:ir");
     case "home": return homeJob(K, o, c.key, cfg);
     case "made": {

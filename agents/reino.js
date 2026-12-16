@@ -22,6 +22,7 @@ export const PAUSA_HORAS = 24;       // después de que cae una estirpe, cuánto
 export const COSTUMBRE_VOTOS = 6;    // votos que necesita una lección para volverse costumbre
 export const COSTUMBRE_PIERDE = 4;   // con menos votos, la costumbre se pierde
 export const MAX_COSTUMBRES = 4;
+export const SIN_CAMINO_TICKS = 36; // sin camino hacia el rey o la casa, un seguidor deja de insistir 6 horas de juego
 const ROMAN = ["", "", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV"];
 export const roman = n => ROMAN[n] ?? String(n);
 
@@ -235,17 +236,20 @@ export function reglaSeguidor(o, s, reino, rey, cfg, ctx = {}) {
     if (c) return { act: "attack", args: { target: c.id }, why: `guardia: defender al rey de ${c.species || "una criatura"}` };
   }
   if (!idle || !casa) return null;
+  // ctx.sinCamino: hace poco no encontró camino hacia el rey o la casa (el rey bajó a la mina, agua en el medio): no insiste
+  // con ir hacia allá y trabaja donde está hasta que se le pase (ver seguidorLoop en colonia.js).
+  const ir = (args, why) => ctx.sinCamino ? null : { act: "move_to", args, why };
   // Entrar a la fortaleza del rey.
   if (casa.fortaleza && !o.my_fortress) {
     return cheb(you, casa) <= 8
       ? { act: "join_fortress", args: { name: casa.name }, why: "unirse a la fortaleza del rey" }
-      : { act: "move_to", args: pasoHacia(you, casa), why: "ir a la fortaleza del rey" };
+      : ir(pasoHacia(you, casa), "ir a la fortaleza del rey");
   }
   if (casa.fortaleza && o.my_fortress && o.my_fortress.name !== casa.name) return { act: "leave_fortress", args: {}, why: "dejar una fortaleza que no es la del rey" };
   // Guardias: cerca del rey. Heredero y costumbre "cerca": cerca de casa. Costumbre o rasgo "noche": adentro de noche.
-  if (s.papel === "guardia" && rey && cheb(you, rey) > 6) return { act: "move_to", args: pasoHacia(you, rey), why: "guardia: volver al lado del rey" };
+  if (s.papel === "guardia" && rey && cheb(you, rey) > 6 && !ctx.sinCamino) return ir(pasoHacia(you, rey), "guardia: volver al lado del rey");
   const lejos = cheb(you, casa) > (cfg.heredero ? 8 : 15);
-  if ((cfg.cerca && lejos) || (cfg.noche && o.time?.night && cheb(you, casa) > 10) || (!casa.fortaleza && cheb(you, casa) > 20)) {
+  if (!ctx.sinCamino && ((cfg.cerca && lejos) || (cfg.noche && o.time?.night && cheb(you, casa) > 10) || (!casa.fortaleza && cheb(you, casa) > 20))) {
     return { act: "move_to", args: pasoHacia(you, casa), why: cfg.heredero ? "heredero: volver a casa" : o.time?.night && cfg.noche ? "de noche, adentro" : "volver cerca de casa" };
   }
   // Recolector: la comida que le sobra va al cofre del reino.
@@ -326,4 +330,53 @@ export function faltaSeguidor(reino, now = Date.now(), max = SEGUIDORES, reponer
   if (vivos >= max) return false;
   const deuda = (reino.muertes || []).filter(t => now - t < reponerMs).length; // muertes recientes que todavía no se reponen
   return vivos + deuda < max;
+}
+
+// ---------- heredero automático ----------
+// Si el rey no nombró heredero (no le alcanzó el tope de decisiones, o se murió el que tenía), se nombra uno por regla,
+// sin llamar al modelo: el seguidor vivo con más salud, prefiriendo a los que no son guardias (el heredero deja de pelear
+// y se queda cerca de casa: ese es su costo, un brazo menos para defender). El rey lo puede cambiar con la herramienta heredero.
+// estado: lo último que se vio de cada seguidor ({ health }). Devuelve { name, message } o null.
+const PREFIERE_HEREDERO = { artesano: 0, recolector: 1, minero: 2, guardia: 3 };
+export function herederoAutomatico(reino, estado = {}) {
+  if (!reino.rey || (reino.heredero && seguidor(reino, reino.heredero))) return null;
+  const vivos = reino.seguidores.filter(s => s.alive !== false && !s.disperso && estado[s.name]?.health > 0);
+  if (!vivos.length) return null;
+  const s = vivos.sort((a, b) => (PREFIERE_HEREDERO[a.papel] ?? 1) - (PREFIERE_HEREDERO[b.papel] ?? 1) || estado[b.name].health - estado[a.name].health)[0];
+  const r = nombrarHeredero(reino, s.name);
+  return r.ok ? { name: s.name, message: `Nombré heredero a ${s.name} sin pensarlo mucho, para que el reino no quede sin sucesor. ${r.message}` } : null;
+}
+
+// ---------- la casa del reino ----------
+// Cada rey funda su propia fortaleza y no vive en la de otro: su pueblo se une a ella solo (ver reglaSeguidor).
+// Lo hace por regla, sin gastar una decisión: en la superficie, de día, sin hacer nada, y a más de FUNDAR_LEJOS casillas de
+// cualquier otra fortaleza (el mundo no deja fundar más cerca). Si está muy cerca de otra, camina alejándose de ella.
+// El tipo sale del oficio del rey. Costo: desde ese momento el rey responde por la casa (le tocan los encargos del hogar:
+// fogón, camas, cofre, huerta y defensa) y su pueblo trabaja ahí y no en otro lado.
+export const FUNDAR_LEJOS = 22;
+export const TIPO_POR_OFICIO = { excavador: "mina", herrero: "forja", cazador: "bastion", guerrero: "bastion", recolector: "huerta", constructor: "forja", explorador: "huerta" };
+export const nombreCasa = (reino, intento = 0) => `Casa de ${reino.rey?.name || reino.base}${intento ? ` ${roman(intento + 1) || intento + 1}` : ""}`.slice(0, 32);
+// ¿Es la casa de este reino? (la fundó un rey de la estirpe, o es la que heredó el heredero coronado)
+export const esCasaDelReino = (reino, f) => !!f && (reino.casa === f.name || f.your_role === "cabecilla");
+// o: lo que percibe el rey. intento: cuántas veces falló fundar o alejarse (cambia la dirección y el nombre).
+// Devuelve { act, args, why } o null.
+export function fundacion(o, reino, intento = 0) {
+  const you = o.you, mf = o.my_fortress;
+  if (!you || you.doing) return null;
+  if (mf) {
+    if (esCasaDelReino(reino, mf)) return null;
+    return { act: "leave_fortress", args: {}, why: `un rey no vive en la casa de otro: dejar ${mf.name} para fundar la suya` };
+  }
+  if (o.time?.night || !/superficie/.test(you.level || "superficie")) return null;
+  const otra = (o.fortresses || []).filter(f => cheb(f, you) <= FUNDAR_LEJOS).sort((a, b) => cheb(a, you) - cheb(b, you))[0];
+  if (otra) {
+    // alejarse de la más cercana; cada intento fallido gira 45° (agua, roca o barranco en el camino)
+    let ang = Math.atan2(you.y - otra.y, you.x - otra.x);
+    if (otra.x === you.x && otra.y === you.y) ang = 0;
+    ang += (intento % 8) * Math.PI / 4;
+    const d = FUNDAR_LEJOS - cheb(otra, you) + 4;
+    return { act: "move_to", args: { x: Math.round(you.x + Math.cos(ang) * d), y: Math.round(you.y + Math.sin(ang) * d) }, why: `fundar la casa del reino: alejarse de ${otra.name}` };
+  }
+  const tipo = TIPO_POR_OFICIO[reino.rey?.vocation] || "huerta";
+  return { act: "found_fortress", args: { name: nombreCasa(reino, intento), type: tipo }, why: "fundar la casa del reino" };
 }

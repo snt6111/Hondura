@@ -41,7 +41,12 @@ Cada enano tiene **memoria propia**, que se guarda en el disco de la app y sobre
    - Si el rey muere con su heredero vivo, el heredero se corona (el mismo enano, ya en el mundo) con las lecciones del rey y sus votos, y las costumbres del pueblo.
    - Si muere sin heredero vivo, **la estirpe termina**: su pueblo deja la fortaleza y queda librado a su suerte. Después de `REINO_PAUSA_HORAS` (24) nace otra estirpe con un rey nuevo (Brasa II, Brasa III…), que empieza de cero (lo que aprendieron queda en el saber de la colonia).
    - Un seguidor muerto se repone a las `REPONER_HORAS` (12), si el rey vive.
-   - Si el rey es cabecilla de una fortaleza, su pueblo se une a ella y el rey les da los cargos en el mundo (heredero y guardias). Si no, lo siguen adonde vaya.
+   - Cada rey funda su propia fortaleza por regla, sin gastar una decisión, y no se queda en la de otro rey. Su pueblo se une a ella y el rey les da los cargos en el mundo (heredero y guardias). Mientras no la tiene, lo siguen adonde vaya.
+   - Si el rey no nombró heredero (por ejemplo, porque se le acabó el tope), se nombra uno por regla: el seguidor con más salud, mejor si no es guardia. El rey lo puede cambiar.
+
+5. **Necesidades.** El piloto de cada enano (rey o seguidor) cubre el descanso, la comida, el calor y el ánimo con lo que el mundo le marca en `needs_near`: la cama de su fortaleza, un cofre con comida, un fogón para cocinar lo que lleva, un fuego, una mesa o un altar. No gasta llamadas.
+
+**Gasto de esta parte:** `needs_near` suma unos 300 caracteres a lo que percibe el rey en cada decisión (medido en una simulación de 8 días: unos 100 tokens sin caché). Con el tope de 600 decisiones por día son hasta 60.000 tokens, unos USD 0,006 por día, unos USD 0,18 por mes. La línea `[cubre …]` del catálogo va en la parte fija cacheada: unos 60 tokens más, casi nada. Fundar, elegir heredero y usar estructuras son reglas: no llaman al modelo y ahorran las decisiones que antes hacían falta para eso.
 
 Todo esto se le pasa al modelo como texto. No hay entrenamiento: el modelo es siempre el mismo, lo que cambia es lo que el enano recuerda. Sale barato: con Haiku 5.5 son unos pocos tokens más por decisión y una reflexión de vez en cuando, y todo cuenta dentro del tope diario.
 

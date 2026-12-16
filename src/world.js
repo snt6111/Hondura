@@ -21,6 +21,7 @@ import { howToGet } from "./objetos.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, RUST_AFTER_DAYS, RUST_PER_DAY, TALENT, skillOfTask, levelOf, skillLevel, skillsView, bestSkill, describeSkill } from "./skills.js";
 import { HOME_STEPS, HOME_HONOR, FOUND_MERITS, JOIN_MERITS, HOME_FOOD, HOME_BED_ENERGY, HOME_SLEEP_MOOD, NO_HOME } from "./hogar.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, trainCost, trainGain, estimaOf, rankOf, titleOf, baseOf, progressOf, currentGoal, isLastOfChain } from "./merits.js";
+import { needsNear } from "./necesidades.js"; // cada estructura dice qué necesidad cubre (serves) y el mundo arma la más cercana
 
 // El mundo grande: cada piso mide 256×256 casillas y se arma solo a partir de la semilla, por zonas de 32×32
 // que recién se crean cuando alguien llega (ver terrain.js).
@@ -201,21 +202,23 @@ export { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES };
 // "blocksCreatures": las criaturas no pasan (las puertas dejan pasar solo a habitantes).
 // "wooden": las criaturas que comen madera las atacan. "value": prestigio para la fortaleza.
 // "use": para qué sirve, en pocas palabras. Lo leen los agentes en /api/rules (y los enanos en su parte fija).
+// "serves": qué necesidad cubre y cómo se usa (ver src/necesidades.js). Con eso el mundo le arma a cada habitante la opción
+// más cercana para cada necesidad (needs_near), y el piloto y el capataz la usan solos, sin reglas aparte por estructura.
 export const STRUCTURES = {
-  campfire: { ch: "f", cost: { wood: 3 }, ticks: 4, passable: true, hp: 10, wooden: true, value: 1, use: "cocina (comida, guiso, ungüento) y calienta" },
+  campfire: { ch: "f", cost: { wood: 3 }, ticks: 4, passable: true, hp: 10, wooden: true, value: 1, use: "cocina (comida, guiso, ungüento) y calienta", serves: [{ need: "comida", how: "cocinar" }, { need: "calor", how: "arrimarse" }] },
   wall: { ch: "#", cost: { stone: 2 }, ticks: 3, passable: false, hp: 60, value: 1, use: "no pasa nadie, ni criaturas ni habitantes" },
-  door: { ch: "+", cost: { plank: 2 }, ticks: 3, passable: true, blocksCreatures: true, hp: 30, wooden: true, value: 2, use: "pasan habitantes, no criaturas: entrada del refugio" },
+  door: { ch: "+", cost: { plank: 2 }, ticks: 3, passable: true, blocksCreatures: true, hp: 30, wooden: true, value: 2, use: "pasan habitantes, no criaturas: entrada del refugio", serves: [{ need: "refugio", how: "resguardarse" }] },
   floor: { ch: "=", cost: { plank: 1 }, ticks: 1, passable: true, hp: 10, wooden: true, value: 1, use: "en la superficie abriga a medias" },
-  bed: { ch: "B", cost: { plank: 4 }, ticks: 5, passable: true, hp: 15, wooden: true, value: 3, use: "dormir rinde el doble" },
-  chest: { ch: "C", cost: { plank: 4 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3, use: "guarda cosas para todos" },
+  bed: { ch: "B", cost: { plank: 4 }, ticks: 5, passable: true, hp: 15, wooden: true, value: 3, use: "dormir rinde el doble", serves: [{ need: "descanso", how: "acostarse" }] },
+  chest: { ch: "C", cost: { plank: 4 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3, use: "guarda cosas para todos", serves: [{ need: "comida", how: "sacar_comida" }] },
   workshop: { ch: "W", cost: { plank: 4, stone: 2 }, ticks: 8, passable: true, hp: 30, wooden: true, value: 6, use: "taller: escudos, ballestas, vendas, joyas y más" },
-  forge: { ch: "F", cost: { stone: 6 }, ticks: 8, passable: true, hp: 50, value: 8, use: "lingotes, armas y herramientas de metal; calienta" },
+  forge: { ch: "F", cost: { stone: 6 }, ticks: 8, passable: true, hp: 50, value: 8, use: "lingotes, armas y herramientas de metal; calienta", serves: [{ need: "calor", how: "arrimarse" }] },
   trap: { ch: "x", cost: { plank: 1, spear: 1 }, ticks: 4, passable: true, hp: 15, wooden: true, value: 2, trap: 10, use: "lastima a la criatura que la pisa" },
   banner: { ch: "P", cost: { plank: 2, hide: 2 }, ticks: 4, passable: true, hp: 10, wooden: true, value: 5, use: "prestigio" },
   statue: { ch: "S", cost: { bronze: 3, stone: 4 }, ticks: 20, passable: false, hp: 100, value: 40, use: "mucho prestigio y renombre" },
   trophy_hall: { ch: "M", cost: { stone: 10, plank: 6, trophy: 1 }, ticks: 25, passable: true, hp: 80, value: 60, use: "mucho prestigio y renombre" },
-  kiln: { ch: "K", cost: { stone: 4, clay: 2 }, ticks: 8, passable: true, hp: 50, value: 5, use: "carbón, ladrillo, vasija, vidrio; calienta" },
-  smelter: { ch: "U", cost: { brick: 4, stone: 4 }, ticks: 10, passable: true, hp: 60, value: 8, use: "bronce, acero, plata; calienta" },
+  kiln: { ch: "K", cost: { stone: 4, clay: 2 }, ticks: 8, passable: true, hp: 50, value: 5, use: "carbón, ladrillo, vasija, vidrio; calienta", serves: [{ need: "calor", how: "arrimarse" }] },
+  smelter: { ch: "U", cost: { brick: 4, stone: 4 }, ticks: 10, passable: true, hp: 60, value: 8, use: "bronce, acero, plata; calienta", serves: [{ need: "calor", how: "arrimarse" }] },
   loom: { ch: "L", cost: { plank: 4 }, ticks: 6, passable: true, hp: 20, wooden: true, value: 4, use: "tela, ropa abrigada, vendas" },
   tannery: { ch: "N", cost: { plank: 3, stone: 2 }, ticks: 6, passable: true, hp: 25, wooden: true, value: 4, use: "cuero, armaduras de cuero, abrigo" },
   brick_wall: { ch: "H", cost: { brick: 2 }, ticks: 3, passable: false, hp: 90, value: 2, use: "muro más fuerte" },
@@ -224,8 +227,8 @@ export const STRUCTURES = {
   stairs_up: { ch: "<", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true, use: "sube un piso" },
   plot: { ch: "p", cost: {}, ticks: 3, passable: true, hp: 10, value: 0, use: "para sembrar (plant)" },
   pen: { ch: "Y", cost: { plank: 3 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3, use: "corral: animales domados, crías" },
-  table: { ch: "t", cost: { plank: 2 }, ticks: 3, passable: true, hp: 15, wooden: true, value: 3, use: "comer ahí levanta el ánimo" },
-  altar: { ch: "A", cost: { stone: 4 }, ticks: 8, passable: false, hp: 60, value: 8, use: "rezar cerca levanta el ánimo" },
+  table: { ch: "t", cost: { plank: 2 }, ticks: 3, passable: true, hp: 15, wooden: true, value: 3, use: "comer ahí levanta el ánimo", serves: [{ need: "animo", how: "comer_en_la_mesa" }] },
+  altar: { ch: "A", cost: { stone: 4 }, ticks: 8, passable: false, hp: 60, value: 8, use: "rezar cerca levanta el ánimo", serves: [{ need: "animo", how: "rezar" }] },
   tomb: { ch: "J", cost: { stone: 3 }, ticks: 5, passable: false, hp: 80, value: 4, use: "entierra a un muerto" },
   ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true , use: "tiene una reliquia (search)" },
 };
@@ -3050,7 +3053,7 @@ export class World {
       time: { tick: this.tick, clock: this.clock(), night: this.isNight, season: (({ id, day, days_left, next }) => ({ name: id, day, days_left, next }))(this.season) },
       you: {
         name: agent.name, x: agent.x, y: agent.y, level: floorName(levelOfY(agent.y)), alive: agent.alive,
-        hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health), mood: this.moodView(agent), temperature: `${tempWord(agent.temp ?? this.tempAt(agent.x, agent.y))} (${agent.temp ?? this.tempAt(agent.x, agent.y)}°)`, ...(agent.sick && { sick: sickView(agent) }), ...(agent.crisis?.until > this.tick && { crisis: agent.crisis.desc }),
+        hunger: Math.round(agent.hunger), energy: Math.round(agent.energy), health: Math.round(agent.health), mood: this.moodView(agent), temperature: `${tempWord(agent.temp ?? this.tempAt(agent.x, agent.y))} (${agent.temp ?? this.tempAt(agent.x, agent.y)}°)`, ...(agent.cold && { cold: true }), ...(agent.sick && { sick: sickView(agent) }), ...(agent.crisis?.until > this.tick && { crisis: agent.crisis.desc }),
         inventory: agent.inventory, doing: doingOf(agent), notes: agent.notes,
         plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),
@@ -3066,6 +3069,7 @@ export class World {
       market: marketView(this, agent), worn_tools: wornTools(agent),
       last_result: agent.lastResult,
       ...(() => { const d = this.dangerView(agent); return d ? { danger: d } : {}; })(),
+      ...(() => { const n = needsNear(this, agent, radius, levelOfY, STRUCTURES); return Object.keys(n).length ? { needs_near: n } : {}; })(),
       heard: inbox,
       map: { top_left: { x: agent.x - radius, y: agent.y - radius }, rows, legend: LEGEND },
       nearby_agents: nearbyAgents,
