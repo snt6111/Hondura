@@ -3,14 +3,14 @@
 import assert from "node:assert/strict";
 import { World, FOOD, RECIPES } from "../src/world.js";
 import { WEAPONS } from "../src/combat.js";
-import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, goalCond, DEFAULT_PRIO, setMeta, metaView } from "./capataz.js";
+import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, goalCond, DEFAULT_PRIO, setMeta, metaView, CAPATAZ_DEFAULTS } from "./capataz.js";
 import { rules } from "../src/actions.js";
 import { Vinculos, relationLabel } from "./social.js";
 import { Memoria, Saber, importantEntry } from "./memoria.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pilot, newPilotState, askedAbout, fleeTarget, fleeFailed } from "./piloto.js";
+import { pilot, newPilotState, askedAbout, fleeTarget, fleeFailed, PILOT_DEFAULTS } from "./piloto.js";
 import { fichasFor, fichasText, MAX_FICHAS } from "./fichas.js";
 import * as R from "./reino.js";
 
@@ -37,6 +37,23 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const g = pilot(look(), ps, ctx());
   assert.equal(g.act, "gather"); assert.equal(g.args.resource, "berries");
   assert.deepEqual(pilot(look(), ps, ctx({ now: 1e9 + 60_000 })), { think: "hambre" });
+  // muerto de hambre, ocupado y sin comida: corta la tarea y sale a buscar comida (antes seguía días con su orden larga)
+  P.hunger = 85;
+  const busy = o => ({ ...o, you: { ...o.you, doing: "excavar (3,4) (orden larga)" } });
+  const st = pilot(busy(look()), ps, ctx());
+  assert.equal(st.act, "gather", "corta la tarea para buscar comida"); assert.match(st.why, /muerto de hambre/);
+  assert.equal(pilot(busy(look()), ps, ctx()), null, "no lo repite en el mismo tick");
+  assert.equal(pilot({ ...look(), you: { ...look().you, doing: "juntar berries en (3,4)" } }, newPilotState(), ctx()), null, "si ya está juntando comida, sigue");
+  assert.equal(pilot({ ...look(), you: { ...look().you, doing: "pelear con un lobo" } }, newPilotState(), ctx()), null, "una pelea no se corta");
+  P.hunger = 70;
+  assert.equal(pilot(busy(look()), newPilotState(), ctx()), null, "con hambre común, termina lo que hace");
+  // no repite una tanda de comida que no encontró: prueba otra, y bajo tierra sin nada, sube por la escalera
+  const abajo = { ...look(), you: { ...look().you, level: "piso -1 (galerías)", x: 5, y: 5 }, map: { rows: ["hhh"] }, nearby_structures: [{ type: "stairs_up", x: 7, y: 5 }] };
+  const psF = newPilotState();
+  assert.equal(pilot({ ...abajo, last_result: "Tu tanda se cortó: No encontrás mushroom a tu alcance." }, psF, ctx({ canUrge: false })).args.resource, "berries", "no insiste con lo que no hay");
+  psF.foodBad = { berries: 1e9, mushroom: 1e9, fish: 1e9 };
+  const sube = pilot(abajo, psF, ctx({ canUrge: false }));
+  assert.equal(sube.act, "plan"); assert.deepEqual(sube.args.steps.at(-1), { action: "use_stairs", args: {} }, "sube a buscar comida");
   P.hunger = 10;
   // de noche y algo cansado, sin hacer nada: duerme; de día no
   P.energy = 50;
@@ -424,6 +441,120 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   r.muertes = [5000];
   assert.ok(!R.faltaSeguidor(r, 6000), "recién murió uno: todavía no se repone");
   assert.ok(R.faltaSeguidor(r, 5000 + R.REPONER_HORAS * 3600_000), "pasado el tiempo, sí");
+  // heredero automático: sin heredero, se nombra uno por regla (no un guardia, si hay otro), y no pisa al que eligió el rey
+  const est = Object.fromEntries(r.seguidores.map(s => [s.name, { health: 80 }]));
+  const ha = R.herederoAutomatico(r, est);
+  assert.ok(ha && r.heredero === ha.name, "nombra heredero solo");
+  assert.notEqual(R.seguidor(r, ha.name).papel, "guardia", "prefiere a uno que no es guardia");
+  assert.equal(R.herederoAutomatico(r, est), null, "con heredero vivo no cambia nada");
+  assert.equal(R.herederoAutomatico({ ...r, heredero: null, seguidores: [] }, {}), null, "sin pueblo no hay a quién");
+  // seguidor sin camino: no insiste con ir hacia el rey o la casa
+  const lejosRey = { you: { x: 10, y: 10, health: 90 } }, reyLejos = { x: 60, y: 60 };
+  const gr = r.seguidores.find(s => s.name !== r.heredero); gr.papel = "guardia";
+  const cfgGs = R.cfgSeguidor(r, gr, {}, {});
+  assert.equal(R.reglaSeguidor(lejosRey, gr, r, reyLejos, cfgGs, {}).act, "move_to", "con camino, vuelve al lado del rey");
+  assert.equal(R.reglaSeguidor(lejosRey, gr, r, reyLejos, cfgGs, { sinCamino: true }), null, "sin camino, trabaja donde está");
+  // la casa del reino: cada rey funda la suya, deja la de otro y se aleja si está muy cerca de otra
+  const rf = R.nuevoReino(base);
+  const yo = (extra = {}) => ({ time: { tick: 50, night: false }, you: { x: 100, y: 100, level: "superficie", health: 90 }, fortresses: [], ...extra });
+  const fu = R.fundacion(yo(), rf);
+  assert.equal(fu.act, "found_fortress"); assert.equal(fu.args.type, "mina", "un excavador funda una mina"); assert.equal(fu.args.name, "Casa de Brasa");
+  assert.notEqual(R.fundacion(yo(), rf, 1).args.name, fu.args.name, "si el nombre está tomado, prueba otro");
+  assert.equal(R.fundacion(yo({ my_fortress: { name: "Casa de Tolmo", your_role: "miembro" } }), rf).act, "leave_fortress", "un rey no vive en la casa de otro");
+  assert.equal(R.fundacion(yo({ my_fortress: { name: "Casa de Brasa", your_role: "cabecilla" } }), rf), null, "con su casa, nada");
+  rf.casa = "Casa de Brasa";
+  assert.equal(R.fundacion(yo({ my_fortress: { name: "Casa de Brasa", your_role: "heredero" } }), rf), null, "el heredero coronado se queda en la casa del reino");
+  const alejar = R.fundacion(yo({ fortresses: [{ name: "Casa de Tolmo", x: 95, y: 100 }] }), rf);
+  assert.equal(alejar.act, "move_to"); assert.ok(alejar.args.x > 100, "se aleja de la otra fortaleza");
+  assert.ok(Math.max(Math.abs(alejar.args.x - 95), Math.abs(alejar.args.y - 100)) > R.FUNDAR_LEJOS, "hasta donde el mundo lo deja fundar");
+  assert.equal(R.fundacion(yo({ time: { tick: 50, night: true } }), rf), null, "de noche no");
+  assert.equal(R.fundacion(yo({ you: { x: 1, y: 1, level: "piso -1 (galerías)" } }), rf), null, "bajo tierra no");
+  assert.equal(R.fundacion(yo({ you: { x: 1, y: 1, level: "superficie", doing: "cavar" } }), rf), null, "ocupado, después");
+  for (const v of ["excavador", "herrero", "explorador"]) assert.ok(R.TIPO_POR_OFICIO[v], `tipo de casa para ${v}`);
+  // y lo hace de verdad en el mundo: dos reyes cerca fundan cada uno la suya
+  const wf = World.create(77);
+  const k1 = wf.agents[wf.join("Rey Uno", "", { vocation: "excavador" }).id], k2 = wf.agents[wf.join("Rey Dos", "", { vocation: "herrero" }).id];
+  const rk1 = R.nuevoReino({ name: "Rey Uno", vocation: "excavador" }), rk2 = R.nuevoReino({ name: "Rey Dos", vocation: "herrero" });
+  const hacer = (a, rk) => { for (let i = 0; i < 40; i++) { a.task = null; a.plan = null; const o = wf.observe(a); o.time.night = false; const j = R.fundacion(o, rk, i); if (!j) return; const res = wf.act(a, j.act, j.args); if (res.ok && j.act === "found_fortress") return; for (let t = 0; t < 40 && a.task; t++) wf.step(); } };
+  hacer(k1, rk1); hacer(k2, rk2);
+  assert.equal(wf.roleOf(k1), "cabecilla"); assert.equal(wf.roleOf(k2), "cabecilla", "el segundo rey se aleja y funda la suya");
+  assert.notEqual(k1.fortress, k2.fortress);
+  // el rey no trabaja el encargo de unirse a otra fortaleza
+  const encUnirse = { you: { x: 0, y: 0, goal: { text: "Unite a la fortaleza Casa de Uno: andá a (5,5) y usá join_fortress.", have: 0, need: 1 }, inventory: {} }, nearby_structures: [] };
+  const csU = newCapatazState(); csU.prio = ["encargo"];
+  const jU = nextJob(Kr, encUnirse, csU, Date.now());
+  const csR = newCapatazState(); csR.prio = ["encargo"];
+  const jR = nextJob(Kr, encUnirse, csR, Date.now(), { ...CAPATAZ_DEFAULTS, noJoin: true });
+  assert.equal(jU?.key, "encargo:unirse", "un enano común sí va a unirse");
+  assert.notEqual(jR?.key, "encargo:unirse", "un rey no se une a la casa de otro");
+}
+
+// necesidades: cada estructura dice qué cubre (serves) y el piloto usa la más cercana sin saber qué es (src/necesidades.js)
+{
+  const { NEEDS, USOS } = await import("../src/necesidades.js");
+  const { STRUCTURES } = await import("../src/world.js");
+  const usados = new Set();
+  for (const [k, st] of Object.entries(STRUCTURES)) for (const sv of st.serves || []) {
+    assert.ok(NEEDS[sv.need], `${k} cubre una necesidad conocida (${sv.need})`);
+    assert.ok(USOS[sv.how], `${k} dice cómo se usa (${sv.how})`);
+    usados.add(sv.how);
+  }
+  for (const u of Object.keys(USOS)) assert.ok(usados.has(u), `el uso ${u} lo tiene alguna estructura (si no, sobra)`);
+  for (const n of Object.keys(NEEDS)) assert.ok(Object.values(STRUCTURES).some(st => st.serves?.some(x => x.need === n)), `algo cubre ${n}`);
+  const { structuresBrief } = await import("./catalogo.js");
+  assert.match(structuresBrief(rules().structures), /bed \(plank 4\): dormir rinde el doble \[cubre descanso\]/, "el catálogo dice qué cubre");
+
+  const wn = World.create(55);
+  const N = wn.agents[wn.join("Nido", "", { vocation: "constructor" }).id];
+  const spot = wn.randomNear(wn.spawn, 20); place(N, spot.x, spot.y);
+  for (const c of Object.values(wn.creatures)) if (dist2(c, N) <= 30) delete wn.creatures[c.id];
+  assert.ok(wn.act(N, "found_fortress", { name: "Nido", type: "huerta" }).ok);
+  const libre = (dx, dy) => { for (let r = 0; r < 6; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { const x = N.x + dx + i, y = N.y + dy + j; if (wn.passable(x, y) && !wn.structureAt(x, y) && wn.path(N, { x, y })) return { x, y }; } };
+  const poner = (type, p) => { wn.structures[wn.key(p.x, p.y)] = { type, by: "Nido", hp: 20 }; return p; };
+  const pc = (o = {}) => ({ now: 1e9, food: FOOD, weapons: WEAPONS, canThink: true, canUrge: true, thinkDue: false, ...o });
+  N.task = null; N.plan = null; N.hunger = 10; N.energy = 50; N.health = 100; N.inventory = {};
+  const noche = () => { const o = wn.observe(N); o.time.night = true; return o; };
+  // sin cama: duerme en el suelo, como siempre
+  assert.deepEqual(pilot(noche(), newPilotState(), pc()), { act: "sleep", args: {}, why: "es de noche" });
+  // con una cama de su fortaleza a unos pasos: va y se acuesta ahí, sin que nadie le explique qué es una cama
+  const cama = poner("bed", libre(4, 2));
+  const o1 = noche();
+  assert.equal(o1.needs_near?.descanso?.type, "bed", "el mundo le marca la cama para descansar");
+  const ir = pilot(o1, newPilotState(), pc());
+  assert.equal(ir.act, "plan"); assert.deepEqual(ir.args.steps.at(-1), { action: "sleep", args: {} }, "camina y se acuesta");
+  assert.ok(wn.act(N, ir.act, ir.args).ok);
+  for (let t = 0; t < 30 && !(N.task?.type === "sleep"); t++) wn.step();
+  assert.equal(N.task?.label, "dormir en una cama", "duerme en la cama");
+  assert.deepEqual([N.x, N.y], [cama.x, cama.y]);
+  N.task = null; N.plan = null;
+  // muy cansado y la cama lejos: duerme donde está
+  N.energy = 5; place(N, N.x + 8, N.y); const lejosCama = wn.observe(N);
+  if (lejosCama.needs_near?.descanso?.dist > PILOT_DEFAULTS.needNear) assert.equal(pilot(lejosCama, newPilotState(), pc()).act, "sleep");
+  place(N, cama.x, cama.y); N.energy = 90;
+  // hambre sin comida y un cofre de su fortaleza con comida: va a sacar
+  const cofre = poner("chest", libre(-3, 0));
+  wn.chests[wn.key(cofre.x, cofre.y)] = { berries: 5, stone: 9 };
+  N.hunger = 70;
+  const sacar = pilot(wn.observe(N), newPilotState(), pc());
+  assert.equal(sacar.act, "plan"); assert.deepEqual(sacar.args.steps.at(-1), { action: "withdraw", args: { item: "berries", qty: 3 } }, "saca comida del cofre");
+  // un cofre de otra fortaleza no se le ofrece
+  const ajeno = wn.agents[wn.join("Ajeno", "", {}).id]; place(ajeno, N.x + 1, N.y);
+  assert.ok(!(wn.observe(ajeno).needs_near?.comida?.type === "chest"), "el cofre de otro no cuenta");
+  delete wn.agents[ajeno.id];
+  // el cofre vacío deja de ofrecerse; con lo necesario para cocinar y un fogón, cocina
+  wn.chests[wn.key(cofre.x, cofre.y)] = { stone: 9 };
+  const fogon = poner("campfire", libre(2, -3));
+  N.inventory = { berries: 2, water: 1 }; N.hunger = 40;
+  const o2 = wn.observe(N);
+  assert.equal(o2.needs_near?.comida?.type, "campfire"); assert.deepEqual(o2.needs_near.comida.use.at(-1), { action: "craft", args: { recipe: "meal" } }, "cocina un plato con lo que lleva");
+  assert.equal(pilot(o2, newPilotState(), pc()).why.startsWith("cocinar"), true);
+  // con frío se arrima al fuego; ya al lado, no se mueve más
+  N.inventory = {}; N.hunger = 10; N.cold = true; place(N, fogon.x + 6, fogon.y);
+  const frio = pilot(wn.observe(N), newPilotState(), pc());
+  assert.equal(frio.act, "move_to"); assert.match(frio.why, /frío/);
+  place(N, fogon.x + 1, fogon.y);
+  assert.deepEqual(pilot(wn.observe(N), newPilotState(), pc()), { work: true }, "al lado del fuego, sigue con lo suyo");
+  N.cold = false;
 }
 
 console.log("Enanos: piloto, capataz y memoria social bien ✔");

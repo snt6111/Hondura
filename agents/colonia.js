@@ -42,6 +42,7 @@ const RESERVE = 0.15; // parte del tope diario que queda para urgencias
 const SEGUIDORES = Number(process.env.SEGUIDORES ?? R.SEGUIDORES);
 const REPONER_MS = Number(process.env.REPONER_HORAS ?? R.REPONER_HORAS) * 3600_000;
 const PAUSA_MS = Number(process.env.REINO_PAUSA_HORAS ?? R.PAUSA_HORAS) * 3600_000;
+const KING_CAPATAZ = { ...CAPATAZ_DEFAULTS, noJoin: true }; // el rey no trabaja el encargo de unirse a otra fortaleza: funda la suya
 const KING_PILOT = { ...PILOT, fleeHealth: Math.max(PILOT.fleeHealth, 60) }; // el rey huye antes: si muere sin heredero, cae su estirpe
 const CHAT_PER_HOUR = Number(process.env.CHAT_PER_HOUR ?? 4); // respuestas rápidas por hora y por enano cuando alguien lo nombra
 // La red de seguridad del servidor (fallbacks) existe para Opus y Sonnet, no para Haiku.
@@ -77,7 +78,7 @@ function usageSummary(u) {
 // Lo que el piloto automático y el capataz hicieron sin llamar al modelo, por tipo (comer, dormir, huir, juntar comida, capataz).
 function countPilot(why) {
   rollDay();
-  const kind = why === "capataz" ? "capataz" : why === "seguidor" ? "seguidores" : /^huir/.test(why) ? "huir" : /comida/.test(why) ? "juntar comida" : why === "hambre" ? "comer" : "dormir";
+  const kind = why === "capataz" ? "capataz" : why === "casa" ? "casa del reino" : why === "seguidor" ? "seguidores" : /^huir/.test(why) ? "huir" : /comida/.test(why) ? "juntar comida" : why === "hambre" ? "comer" : "dormir";
   usage.pilot ||= {};
   usage.pilot[kind] = (usage.pilot[kind] || 0) + 1;
   try { fs.writeFileSync(USAGE_FILE, JSON.stringify(usage)); } catch {}
@@ -355,7 +356,8 @@ async function seguidorLoop(P, s) {
       const casa = R.casaDe(P.rey);
       P.estado[s.name] = { health: o.you.health, doing: o.you.doing, trabado: P.estado[s.name]?.trabado, lejos: !!casa && Math.max(Math.abs(o.you.x - casa.x), Math.abs(o.you.y - casa.y)) > 10 };
       if (s.name === P.r.heredero) P.heredero = { x: o.you.x, y: o.you.y };
-      const ctx = { food: rules.food, weapons: rules.combat?.weapons, heredero: P.heredero };
+      if ((s.sinCamino || 0) - o.time.tick > R.SIN_CAMINO_TICKS) s.sinCamino = 0; // mundo nuevo (el reloj volvió a empezar)
+      const ctx = { food: rules.food, weapons: rules.combat?.weapons, heredero: P.heredero, sinCamino: o.time.tick < (s.sinCamino || 0) };
       let rule = R.reglaSeguidor(o, s, P.r, P.rey, cfg, ctx), step = null, key = null;
       const peleando = s.papel === "guardia" && o.you.health >= 40 && /pelear/.test(o.you.doing || "");
       if (rule?.act === "attack") step = rule;
@@ -375,6 +377,8 @@ async function seguidorLoop(P, s) {
       const res = await act(step.act, step.args);
       countPilot("seguidor");
       if (step.act === "move_to" && /^huir/.test(step.why)) { if (res.ok) s.ps.fleeFails = 0; else fleeFailed(s.ps, step.args); }
+      // sin camino hacia el rey o la casa: 6 horas de juego sin insistir (trabaja donde está)
+      else if (step.act === "move_to" && !res.ok && /No hay camino/.test(res.message || res.error || "")) { s.sinCamino = o.time.tick + R.SIN_CAMINO_TICKS; console.log(`[reino] ${tag()} no encuentra camino hacia ${step.args.x},${step.args.y}: deja de insistir por ${R.SIN_CAMINO_TICKS / 6} horas de juego.`); }
       if (res.ok) s.ps.source = key ? "capataz" : "piloto";
       else { if (key) jobRefused(s.cs, key); P.estado[s.name].trabado = String(res.message || res.error || "").slice(0, 80); }
       if (res.ok && P.estado[s.name].trabado && key) P.estado[s.name].trabado = null;
@@ -458,6 +462,9 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     P.rey = { x: o.you.x, y: o.you.y, fortaleza: mf ? { x: mf.center.x, y: mf.center.y, name: mf.name, cabecilla: mf.your_role === "cabecilla" } : null };
     for (const t of P.diario.splice(0)) { mem.add(o.time.clock, t); console.log(`[reino] ${d.name}: ${t}`); }
     if (P.urgente) { P.urgente = false; newsPending = true; } // murió el heredero: el rey decide (con la reserva si hace falta)
+    // Sin heredero (no lo nombró o se le murió): se nombra uno por regla, para que la estirpe no caiga por falta de una decisión.
+    const auto = R.herederoAutomatico(P.r, P.estado);
+    if (auto) { mem.add(o.time.clock, auto.message); console.log(`[reino] [${o.time.clock}] ${d.name} heredero automático → ${auto.name}`); P.save(); }
     if (!o.you.alive) {
       // Antes de irse, deja lo que aprendió para el resto de la colonia.
       if (REFLECT_EVERY && mem.data.entries.length) await reflect(d, mem);
@@ -498,10 +505,24 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
       if (p.act === "move_to" && /^huir/.test(p.why)) { if (r.ok) ps.fleeFails = 0; else fleeFailed(ps, p.args); }
       if (r.ok) { ps.source = "piloto"; busy = true; continue; }
     }
+    // La casa del reino: si no encabeza una fortaleza, la funda (o deja la de otro) por regla, sin gastar una decisión.
+    // Si falló 16 veces seguidas (agua, barrancos, nombres tomados), descansa un día de juego antes de volver a probar.
+    if ((P.fundarIntento || 0) >= 16 && o.time.tick - (P.fundarTick || 0) >= 144) P.fundarIntento = 0;
+    const casa = !p?.act && !o.you.doing && p?.think !== "peligro" && (P.fundarIntento || 0) < 16 && R.fundacion(o, P.r, P.fundarIntento || 0);
+    if (casa) {
+      const r = await act(casa.act, casa.args);
+      mem.decided(o.time.clock, casa.act, casa.args, { ok: !!r.ok, message: `(regla: ${casa.why}) ${r.message || r.error || ""}` });
+      console.log(`[reino] [${o.time.clock}] ${d.name} (${casa.why}) ${casa.act} ${JSON.stringify(casa.args)} → ${r.message || r.error}`);
+      countPilot("casa");
+      if (!r.ok) { P.fundarIntento = (P.fundarIntento || 0) + 1; P.fundarTick = o.time.tick; }
+      else if (casa.act === "found_fortress") { P.r.casa = casa.args.name; P.fundarIntento = 0; P.save(); }
+      if (r.ok) { ps.source = "piloto"; busy = true; }
+      continue;
+    }
     // Libre y sin turno de pensar: el capataz le da el próximo trabajo (encargo, comida, guardar, oficio…).
     // (un aviso o alguien que le habla tienen prioridad si queda tope para contestar)
     if (p?.work && !((newsPending || chatNow) && budgetOk(true))) {
-      const j = nextJob(K, o, cs);
+      const j = nextJob(K, o, cs, Date.now(), KING_CAPATAZ);
       if (j) {
         const r = await act(j.act, j.args);
         mem.decided(o.time.clock, j.act, j.args, { ok: !!r.ok, message: `(capataz: ${j.why}) ${r.message || r.error || ""}` });
@@ -533,7 +554,9 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
       continue;
     }
     if (urgent && Date.now() - last < MIN_GAP / 4) continue;
-    if (!budgetOk(urgent)) { await sleep(60_000); continue; }
+    // Sin tope para pensar: el aviso queda en el diario para la próxima decisión y el piloto sigue mirando en cada vuelta.
+    // (Antes esperaba un minuto entero: con el tope gastado, cada aviso dejaba al rey 20 ticks sin comer, huir ni trabajar.)
+    if (!budgetOk(urgent)) { newsPending = false; continue; }
     newsPending = false;
     if (reason === "peligro") askedAbout(ps, p.about, o.you.health);
     last = Date.now();

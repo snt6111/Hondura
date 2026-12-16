@@ -60,4 +60,7 @@ Para operar el juego ya publicado (pausar y retomar, secretos, clave de la colon
 
 ```bash
 npm test   # reglas sociales: cargos, sucesión, hijos, límite de miembros, ruinas, historia
+npm run simular   # un mundo nuevo con la colonia, 10 veces más rápido y sin IA (8 días de juego en ~6 minutos)
 ```
+
+`npm run simular` no llama a Claude ni toca Fly: los reyes juegan solo con sus reglas. Sirve para ver una mecánica funcionando antes de publicarla. Acepta `--dias`, `--velocidad` y `--semilla`.

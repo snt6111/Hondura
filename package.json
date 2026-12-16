@@ -6,7 +6,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node src/selftest.js"
+    "test": "node src/selftest.js",
+    "simular": "node scripts/simular.js"
   },
   "optionalDependencies": {
     "@anthropic-ai/sdk": "^1.20.0"
