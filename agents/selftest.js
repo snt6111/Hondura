@@ -259,7 +259,7 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const busyO = { ...ob, you: { ...ob.you, doing: "juntar wood (orden larga)" } };
   assert.deepEqual(pilot(busyO, { ...newPilotState(), source: "capataz" }, { now: 1, canThink: true, canUrge: true, thinkDue: true }), { think: "ritmo" });
   assert.equal(pilot(busyO, { ...newPilotState(), source: "modelo" }, { now: 1, canThink: true, canUrge: true, thinkDue: true }), null);
-  assert.deepEqual(pilot({ ...ob, you: { ...ob.you, doing: null, hunger: 0, energy: 100 } }, newPilotState(), { now: 1, canThink: false, canUrge: false, thinkDue: true }), { work: true }, "sin tope del día, trabaja igual");
+  assert.deepEqual(pilot({ ...ob, you: { ...ob.you, doing: null, hunger: 0, energy: 100, cold: false, mood: "tranquilo (60)" } }, newPilotState(), { now: 1, canThink: false, canUrge: false, thinkDue: true }), { work: true }, "sin tope del día, trabaja igual");
   delete w.agents[C.id];
 }
 
