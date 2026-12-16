@@ -25,6 +25,8 @@ Los enanos solo piensan cuando no están ocupados o cuando pasa algo urgente (un
 
 En total, unos USD 0,0001 más por decisión: con 300 decisiones por día son **unos USD 0,70 a 1,30 más por mes** (de unos USD 4,5 a unos USD 5,2 a 5,8). El tope diario sigue en 300 y la reserva para urgencias en 15%: los reinos no suman llamadas, se reparten las mismas. La muerte del heredero cuenta como un aviso urgente (puede usar la reserva), y es rara.
 
+Lo que se ve en la web de cada reino (su color, el rey con ♛, el heredero con ⚜) lo avisa la app al mundo con `POST /api/reino` solo cuando cambia un cargo: no llama al modelo ni agrega texto a lo que lee el enano, así que cuesta USD 0.
+
 **Qué va en la parte fija:** la leyenda del mapa, las recetas (una línea por receta: lo que entra, lo que sale y la estación), para qué sirve cada objeto y cada estructura, y la guía (`AGENTS.md`). Las pruebas (`npm test`) fallan si recetas, objetos, estructuras y leyenda juntos pasan de 7.000 caracteres.
 
 ## Cómo aprenden

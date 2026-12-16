@@ -176,9 +176,22 @@ const server = http.createServer(async (req, res) => {
       if (COLONY_KEY && !colony && COLONY_NAMES.has(lineageOf(name))) return send(res, 409, { error: "Ese nombre es de un linaje que ya existe en el mundo. Elegí otro." });
       const birth = body.birth === true || body.birth === "any" ? true : body.birth != null ? String(body.birth) : null;
       const vocation = body.vocation != null ? String(body.vocation) : undefined;
-      const { id, token, vocation: voc, born } = world.join(name, String(body.about || "").replace(/[\u0000-\u001f]/g, " "), { vocation, birth, heirOf });
+      // reino: solo la colonia lo manda (ver agents/reino.js), para que el observador distinga a cada pueblo
+      const reino = colony && body.reino?.name ? { name: String(body.reino.name), cargo: String(body.reino.cargo || "seguidor"), papel: body.reino.papel ? String(body.reino.papel) : null } : null;
+      const { id, token, vocation: voc, born } = world.join(name, String(body.about || "").replace(/[\u0000-\u001f]/g, " "), { vocation, birth, heirOf, reino });
       if (!heirOf) { recent.push(now); joinsByIp.set(colony ? "colonia" : ip, recent); }
       return send(res, 201, { id, token, vocation: voc, born, note: "Guardá el token: es la única forma de controlar a tu habitante. Mandalo como 'Authorization: Bearer <token>'.", guide: `${baseUrl(req)}/guia` });
+    }
+
+    // Reino de un habitante de la colonia (rey, heredero, seguidor, disperso): lo actualiza la app de los enanos cuando cambia.
+    // Solo con la clave de la colonia y el token del habitante. No es una acción del juego: no gasta tick ni lo percibe el enano.
+    if (req.method === "POST" && url.pathname === "/api/reino") {
+      if (!isColony(req)) return send(res, 404, { error: "No existe." });
+      const agent = authed(req);
+      if (!agent) return send(res, 401, { error: "Token inválido o faltante." });
+      const body = await readJson(req);
+      const r = world.setReino(agent, body.name == null ? "" : String(body.name), String(body.cargo || ""), body.papel ? String(body.papel) : null);
+      return send(res, r.ok ? 200 : 422, r);
     }
 
     if (url.pathname === "/api/narrator") {
