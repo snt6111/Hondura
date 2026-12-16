@@ -15,7 +15,7 @@
 //   NIGHT_SLEEP_AT         de noche, un enano sin nada que hacer se acuesta con energía <= esto (default 60). Ver agents/piloto.js
 //   REFLECT_EVERY          cada cuántas entradas nuevas del diario el enano reflexiona y actualiza sus lecciones (default 30, 0 = nunca)
 //   SEGUIDORES             seguidores de cada rey (default 3). Trabajan por reglas, sin llamar al modelo. Ver agents/reino.js
-//   REPONER_HORAS          un seguidor muerto se repone después de estas horas, si el rey vive (default 6, unos 50 días de juego)
+//   REPONER_HORAS          un seguidor muerto se repone después de estas horas, si el rey vive (default 3, unos 25 días de juego)
 //   REINO_PAUSA_HORAS      después de que cae una estirpe (el rey muere sin heredero), cuánto tarda en nacer otra (default 24)
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";

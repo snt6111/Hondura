@@ -43,7 +43,7 @@ const enanos = spawn(process.execPath, [path.join(ROOT, "agents", "colonia.js")]
   env: {
     ...base, HONDURA_URL: `http://localhost:${PORT}`, STATE_DIR: path.join(OUT, "estado"),
     MAX_CALLS_PER_DAY: "0", ANTHROPIC_API_KEY: "simulacion-sin-clave", ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
-    REPONER_HORAS: String(6 / escala), REINO_PAUSA_HORAS: String(24 / escala),
+    REPONER_HORAS: String(3 / escala), REINO_PAUSA_HORAS: String(24 / escala),
   },
   stdio: ["ignore", fs.openSync(ENANOS_LOG, "w"), fs.openSync(path.join(OUT, "enanos.err"), "w")],
 });

@@ -17,7 +17,7 @@ import { newCapatazState, setPriorities, setMeta, DEFAULT_PRIO } from "./capataz
 import { newPilotState, armed } from "./piloto.js";
 
 export const SEGUIDORES = 3;         // seguidores con los que arranca cada reino
-export const REPONER_HORAS = 6;      // un seguidor muerto se repone después de este tiempo real (si el rey vive): unos 50 días de juego
+export const REPONER_HORAS = 3;      // un seguidor muerto se repone después de este tiempo real (si el rey vive): unos 25 días de juego
 export const PAUSA_HORAS = 24;       // después de que cae una estirpe, cuánto tarda en nacer la siguiente
 export const COSTUMBRE_VOTOS = 6;    // votos que necesita una lección para volverse costumbre
 export const COSTUMBRE_PIERDE = 4;   // con menos votos, la costumbre se pierde
