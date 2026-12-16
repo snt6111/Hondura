@@ -1227,10 +1227,15 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.throws(() => g.join("Recién", "", { llegada: "Casa Prueba" }), /no tiene cama libre.*build bed/, "sin cama libre, dice qué hacer");
   for (const d of [[1, 0], [-1, 0]]) g.structures[g.key(F.x + d[0], F.y + 3)] = { type: "bed", by: A.name, tick: g.tick, hp: 15 };
   assert.throws(() => g.join("Recién", "", { llegada: "Casa Prueba" }), new RegExp(`hacen falta ${LLEGADA_COMIDA} en el cofre`), "sin comida guardada, dice cuánta falta");
-  assert.match(g.observe(A).my_fortress.newcomers, /para que llegue alguien: .*comida/, "el cabecilla ve qué le falta a la casa para recibir gente");
+  assert.match(g.observe(A).my_fortress.newcomers, /^2 camas y 1 miembros \(camas libres: 1\); comida guardada 0 de 10\. Cada cama libre con 10 de comida en el cofre trae a alguien nuevo\. Falta: .*comida/, "el rey ve la regla de crecimiento con los números de su casa");
   assert.ok(g.observe(A).my_fortress.reserves?.some(r => r.need === "gente" && r.item === "comida"), "con cama libre, la comida para recibir gente pasa a ser reserva (el capataz la junta)");
   g.chests[g.key(ck.x, ck.y)].berries = LLEGADA_COMIDA + 2;
-  assert.equal(g.observe(A).my_fortress.newcomers, "puede llegar alguien nuevo a vivir");
+  assert.match(g.observe(A).my_fortress.newcomers, /Ahora puede llegar alguien\.$/);
+  g.chests[g.key(ck.x, ck.y)].berries = 0; delete g.structures[g.key(F.x + 1, F.y + 3)]; delete g.structures[g.key(F.x - 1, F.y + 3)];
+  g.chests[g.key(ck.x, ck.y)].berries = LLEGADA_COMIDA;
+  assert.ok(g.observe(A).my_fortress.reserves?.some(r => r.item === "cama"), "con la comida guardada y sin cama libre, la reserva es otra cama");
+  for (const d of [[1, 0], [-1, 0]]) g.structures[g.key(F.x + d[0], F.y + 3)] = { type: "bed", by: A.name, tick: g.tick, hp: 15 };
+  g.chests[g.key(ck.x, ck.y)].berries = LLEGADA_COMIDA + 2;
   const nuevo = g.agents[g.join("Recién", "", { llegada: "Casa Prueba" }).id];
   assert.equal(nuevo.fortress, F.key, "entra como miembro de la casa");
   assert.ok(Math.max(Math.abs(nuevo.x - F.x), Math.abs(nuevo.y - F.y)) <= 10, "aparece en la casa, no en el centro del mundo");

@@ -397,6 +397,8 @@ function reserveJob(K, o, cfg) {
   if (!chest) return null;
   const store = [{ action: "move_to", args: { x: chest.x, y: chest.y } }];
   const why = `reserva de la casa: ${r.item} (${r.have}/${r.want})`;
+  // cama (para recibir a alguien nuevo): construirla en la casa, como un paso del hogar
+  if (r.item === "cama") { const b = buildJob(K, o, "bed", true, cfg, why); return b && { ...b, key: "reserva:cama" }; }
   // comida (para recibir a alguien nuevo): guarda la que le sobra de su reserva encima, o sale a juntar bayas
   if (r.item === "comida") {
     const inv = o.you.inventory || {};

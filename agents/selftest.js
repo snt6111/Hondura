@@ -429,8 +429,8 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.match(R.lineasRey(sinHer, {}), /No tenés heredero/);
   assert.ok(R.lineasRey(r, { [rec.name]: { health: 80, doing: "juntar madera" } }).length < 700, "las líneas del reino son cortas");
   assert.deepEqual(fichasFor({ you: {} }, { food: FOOD, reino: sinHer }).map(f => f.id), ["sin_heredero", "reino_sin_casa"], "la ficha del heredero aparece sola");
-  assert.ok(fichasFor({ you: {}, my_fortress: { your_role: "cabecilla", newcomers: "para que llegue alguien: no tiene cama libre" } }, { food: FOOD, reino: r }).some(f => f.id === "pueblo_crece"), "el rey sabe cómo crece su pueblo cuando no le llega gente");
-  assert.ok(!fichasFor({ you: {}, my_fortress: { your_role: "cabecilla", newcomers: "puede llegar alguien nuevo a vivir" } }, { food: FOOD, reino: r }).some(f => f.id === "pueblo_crece"), "y no si ya puede llegar");
+  assert.ok(fichasFor({ you: {}, my_fortress: { your_role: "cabecilla", newcomers: "3 camas y 3 miembros (camas libres: 0); comida guardada 4 de 10. Cada cama libre con 10 de comida en el cofre trae a alguien nuevo. Falta: no tiene cama libre." } }, { food: FOOD, reino: r }).some(f => f.id === "pueblo_crece"), "el rey sabe cómo crece su pueblo cuando no le llega gente");
+  assert.ok(!fichasFor({ you: {}, my_fortress: { your_role: "cabecilla", newcomers: "4 camas y 3 miembros (camas libres: 1); comida guardada 12 de 10. Cada cama libre con 10 de comida en el cofre trae a alguien nuevo. Ahora puede llegar alguien." } }, { food: FOOD, reino: r }).some(f => f.id === "pueblo_crece"), "y no si ya puede llegar");
   // las herramientas del rey no chocan con las acciones del mundo
   const acciones = new Set(rules().actions.map(a => a.name));
   for (const t of R.TOOLS) assert.ok(!acciones.has(t.name), `${t.name} no es una acción del mundo`);

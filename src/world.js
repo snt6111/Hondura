@@ -826,6 +826,8 @@ export class World {
     // con una cama libre, la comida para recibir a alguien nuevo también es reserva de la casa (item "comida": cualquiera de verdad)
     const g = this.arrivalStatus(f);
     if (g.free_beds > 0 && g.food < LLEGADA_COMIDA) out.push({ need: "gente", item: "comida", have: g.food, want: LLEGADA_COMIDA, desc: "comida para recibir a alguien nuevo" });
+    // y con la comida ya guardada pero sin cama libre, la reserva es otra cama (cuesta tablas: crecer no es gratis)
+    else if (g.free_beds <= 0 && g.food >= LLEGADA_COMIDA && f.members.length < MAX_MEMBERS) out.push({ need: "gente", item: "cama", have: 0, want: 1, desc: "una cama libre para recibir a alguien nuevo" });
     return out;
   }
   // La línea "tu casa" de lo que percibe.
@@ -3167,7 +3169,8 @@ export class World {
       };
       // crecer: quién puede llegar a vivir acá (cama libre y comida guardada) y lo que le falta a la reserva de la casa
       const g = this.arrivalStatus(f);
-      myFortress.newcomers = g.ok ? "puede llegar alguien nuevo a vivir" : `para que llegue alguien: ${g.why}`;
+      // la regla de crecimiento con los números de la casa: cada cama libre con LLEGADA_COMIDA de comida guardada trae a alguien
+      myFortress.newcomers = `${g.beds} camas y ${f.members.length} miembros (camas libres: ${g.free_beds}); comida guardada ${g.food} de ${LLEGADA_COMIDA}. Cada cama libre con ${LLEGADA_COMIDA} de comida en el cofre trae a alguien nuevo. ${g.ok ? "Ahora puede llegar alguien." : `Falta: ${g.why}.`}`;
       const rs = this.reservesOf(f);
       if (rs.length) myFortress.reserves = rs.map(r => ({ need: r.need, item: r.item, have: r.have, want: r.want }));
       const cv = f.caravan && this.civs.find(c => c.id === f.caravan.civ);

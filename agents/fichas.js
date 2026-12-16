@@ -21,7 +21,7 @@ export const FICHAS = [
     text: "Tu pueblo vive donde vive su rey: sin una fortaleza que encabeces, tus seguidores te siguen a la intemperie. Fundá la tuya (found_fortress) en un lugar resguardado y se unen solos; después, muro, puerta, cofre y camas." },
   { id: "heridas", when: o => (o.you?.wounds || []).length > 0,
     text: "Estás herido: treat con bandage para cortes (venda de lino: 2 fiber, sin taller), splint para fracturas y salve para infecciones. Te sale mejor si te trata otro, y dormir en cama cura el doble. La casa guarda vendas en el cofre." },
-  { id: "pueblo_crece", when: (o, ctx) => !!ctx.reino && o.my_fortress?.your_role === "cabecilla" && /^para que llegue/.test(o.my_fortress?.newcomers || ""),
+  { id: "pueblo_crece", when: (o, ctx) => !!ctx.reino && o.my_fortress?.your_role === "cabecilla" && /Falta: /.test(o.my_fortress?.newcomers || ""),
     text: "Tu pueblo crece solo si tu casa tiene una cama libre y comida guardada en el cofre: el recién llegado se come esa comida al llegar. Más camas y más comida guardada, más gente." },
   { id: "enfermo", when: o => !!o.you?.sick,
     text: "Estás enfermo y trabajás más lento: dormí en una cama o pedí que te traten con salve. La gripe se contagia al que esté al lado." },
