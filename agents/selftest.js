@@ -87,6 +87,9 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
     delete w.creatures[cr.id]; P.health = 100; P.inventory = {};
   }
   assert.equal(fleeTarget({ you: { x: 0, y: 0 }, map: {} }, { x: 1, y: 0 }), null);
+  // no elige una casilla del otro lado del agua: solo las que se alcanzan caminando por lo que ve
+  const isla = { you: { x: 1, y: 1 }, map: { top_left: { x: 0, y: 0 }, rows: ["...~.....", ".@.~.....", "...~....."] } };
+  assert.ok(fleeTarget(isla, { x: 2, y: 1 }).x < 3, "huye por su lado del agua, no hacia donde no hay camino");
   // huida sin camino: no repite la misma casilla, y con 2 fallas deja que decida el modelo
   const fo = { you: { x: 1, y: 1, health: 30, inventory: {}, doing: null }, map: { top_left: { x: 0, y: 0 }, rows: ["...", "...", "..."] }, time: {} };
   const fc = { x: 0, y: 0 };

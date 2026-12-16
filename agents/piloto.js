@@ -51,10 +51,23 @@ export function fleeTarget(o, c, avoid = []) {
   if (r && r.steps > 0 && o.danger.creature === c.id && !skip.has(`${r.x},${r.y}`)) return { x: r.x, y: r.y };
   const rows = o.map?.rows, tl = o.map?.top_left;
   if (!rows || !tl) return null;
+  // solo casillas a las que se llega caminando por lo que se ve (antes elegía una del otro lado del agua o de la roca,
+  // el mundo contestaba "No hay camino" y el enano se quedaba probando casillas vecinas hasta que lo mataban)
+  const reach = new Set(), q = [[o.you.x - tl.x, o.you.y - tl.y]];
+  const ok = (i, j) => j >= 0 && j < rows.length && i >= 0 && i < rows[j].length && (WALKABLE.has(rows[j][i]) || "@dm".includes(rows[j][i]) || (i === o.you.x - tl.x && j === o.you.y - tl.y));
+  if (ok(...q[0])) reach.add(`${q[0][0]},${q[0][1]}`);
+  while (q.length) {
+    const [i, j] = q.shift();
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const ni = i + di, nj = j + dj, k = `${ni},${nj}`;
+      if (reach.has(k) || !ok(ni, nj)) continue;
+      reach.add(k); q.push([ni, nj]);
+    }
+  }
   let best = null, bestScore = -Infinity;
   for (let j = 0; j < rows.length; j++) {
     for (let i = 0; i < rows[j].length; i++) {
-      if (!WALKABLE.has(rows[j][i])) continue;
+      if (!WALKABLE.has(rows[j][i]) || (reach.size && !reach.has(`${i},${j}`))) continue;
       const p = { x: tl.x + i, y: tl.y + j };
       if (skip.has(`${p.x},${p.y}`)) continue;
       const score = cheb(p, c) * 2 - cheb(p, o.you) * 0.5;
