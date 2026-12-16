@@ -87,6 +87,9 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
     delete w.creatures[cr.id]; P.health = 100; P.inventory = {};
   }
   assert.equal(fleeTarget({ you: { x: 0, y: 0 }, map: {} }, { x: 1, y: 0 }), null);
+  // no elige una casilla del otro lado del agua: solo las que se alcanzan caminando por lo que ve
+  const isla = { you: { x: 1, y: 1 }, map: { top_left: { x: 0, y: 0 }, rows: ["...~.....", ".@.~.....", "...~....."] } };
+  assert.ok(fleeTarget(isla, { x: 2, y: 1 }).x < 3, "huye por su lado del agua, no hacia donde no hay camino");
   // huida sin camino: no repite la misma casilla, y con 2 fallas deja que decida el modelo
   const fo = { you: { x: 1, y: 1, health: 30, inventory: {}, doing: null }, map: { top_left: { x: 0, y: 0 }, rows: ["...", "...", "..."] }, time: {} };
   const fc = { x: 0, y: 0 };
@@ -185,6 +188,21 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const ch = w.randomNear(o.my_fortress.center, 2);
   w.structures[w.key(ch.x, ch.y)] = { type: "chest", by: C.name, tick: w.tick, hp: 20 };
   const full = w.observe(C);
+  // reserva de la casa: sin vendas en el cofre, el capataz las fabrica (venda de lino, sin taller) y las guarda, quedándose una
+  assert.deepEqual(full.my_fortress.reserves?.[0], { need: "curacion", item: "bandage", have: 0, want: 2 }, JSON.stringify(full.my_fortress.reserves));
+  const res = nextJob(K, { ...full, you: { ...full.you, inventory: { berries: 6, fiber: 6 } } }, newCapatazState(), 1e9);
+  assert.equal(res.key, "reserva:bandage", `la reserva va después de la comida (${res.key})`);
+  assert.deepEqual(res.args.steps.map(st => st.action), ["craft", "move_to", "deposit"], JSON.stringify(res.args.steps));
+  assert.deepEqual(res.args.steps[0], { action: "craft", args: { recipe: "fiber_bandage" }, times: 3 });
+  assert.deepEqual(res.args.steps.at(-1).args, { item: "bandage", qty: 2 }, "guarda 2 y se queda con 1");
+  const resFood = nextJob(K, { ...full, my_fortress: { ...full.my_fortress, reserves: [{ need: "gente", item: "comida", have: 2, want: 10 }] }, you: { ...full.you, inventory: { berries: 9 } } }, newCapatazState(), 1e9);
+  assert.deepEqual(resFood.args.steps.slice(1), [{ action: "deposit", args: { item: "berries", qty: 6 } }], "guarda la comida que le sobra para recibir gente");
+  const resHas = nextJob(K, { ...full, you: { ...full.you, inventory: { berries: 6, bandage: 4 } } }, newCapatazState(), 1e9);
+  assert.deepEqual(resHas.args.steps.map(st => st.action), ["move_to", "deposit"], "si ya tiene vendas, las guarda");
+  w.chests[w.key(ch.x, ch.y)] = { bandage: 2 };
+  assert.ok(!w.observe(C).my_fortress.reserves, "con la reserva completa no hay nada que reponer (y no aparece en lo que percibe)");
+  delete w.chests[w.key(ch.x, ch.y)];
+  delete full.my_fortress.reserves; // las pruebas de guardar que siguen son sin reserva pendiente
   const haul = nextJob(K, { ...full, you: { ...full.you, inventory: { berries: 6, stone: 9, wood: 7 } } }, setPriorities(newCapatazState(), ["guardar"]) && Object.assign(newCapatazState(), { prio: ["guardar"] }), 1e9);
   assert.equal(haul.key, "guardar");
   assert.deepEqual(haul.args.steps.slice(1).map(st => st.args.item), ["stone", "wood"]);
@@ -370,9 +388,13 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const r = R.nuevoReino(base);
   assert.equal(r.rey.name, "Brasa");
   let n = 0; const rnd = () => (n++ * 0.37) % 1;
-  assert.ok(R.faltaSeguidor(r, 0), "al arrancar le faltan seguidores");
-  for (let i = 0; i < R.SEGUIDORES; i++) r.seguidores.push(R.seguidorNuevo(r, new Set(), rnd));
-  assert.ok(!R.faltaSeguidor(r, 0), "con su pueblo completo no suma más");
+  assert.equal(R.faltaSeguidor(r), "fundador", "al arrancar llegan los fundadores, sin costo");
+  for (let i = 0; i < R.SEGUIDORES; i++) { r.seguidores.push(R.seguidorNuevo(r, new Set(), rnd)); r.fundadores++; }
+  assert.equal(R.faltaSeguidor(r), null, "con los fundadores y sin casa propia, no llega nadie");
+  const reyCasa = { x: 0, y: 0, fortaleza: { x: 0, y: 0, name: "Hondo", cabecilla: true } };
+  assert.equal(R.faltaSeguidor(r, reyCasa), "llegada", "con casa propia, puede llegar gente (el mundo pide cama libre y comida)");
+  assert.equal(R.faltaSeguidor(r, reyCasa, R.SEGUIDORES, R.SEGUIDORES), null, "hasta el tope del pueblo");
+  assert.equal(R.faltaSeguidor({ ...r, fundadores: undefined }, null), null, "un reino de antes cuenta a los que ya llegaron como fundadores");
   assert.deepEqual(r.seguidores.map(s => s.papel), ["guardia", "recolector", "minero"], "los primeros cubren los papeles");
   assert.equal(new Set(r.seguidores.map(s => s.name)).size, R.SEGUIDORES, "nombres distintos");
   for (const s of r.seguidores) { assert.ok(R.RASGOS[s.rasgo], "rasgo conocido"); assert.deepEqual(s.cs.prio, R.PAPELES[s.papel].prio); }
@@ -410,6 +432,8 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.match(R.lineasRey(sinHer, {}), /No tenés heredero/);
   assert.ok(R.lineasRey(r, { [rec.name]: { health: 80, doing: "juntar madera" } }).length < 700, "las líneas del reino son cortas");
   assert.deepEqual(fichasFor({ you: {} }, { food: FOOD, reino: sinHer }).map(f => f.id), ["sin_heredero", "reino_sin_casa"], "la ficha del heredero aparece sola");
+  assert.ok(fichasFor({ you: {}, my_fortress: { your_role: "cabecilla", newcomers: "3 camas y 3 miembros (camas libres: 0); comida guardada 4 de 10. Cada cama libre con 10 de comida en el cofre trae a alguien nuevo. Falta: no tiene cama libre." } }, { food: FOOD, reino: r }).some(f => f.id === "pueblo_crece"), "el rey sabe cómo crece su pueblo cuando no le llega gente");
+  assert.ok(!fichasFor({ you: {}, my_fortress: { your_role: "cabecilla", newcomers: "4 camas y 3 miembros (camas libres: 1); comida guardada 12 de 10. Cada cama libre con 10 de comida en el cofre trae a alguien nuevo. Ahora puede llegar alguien." } }, { food: FOOD, reino: r }).some(f => f.id === "pueblo_crece"), "y no si ya puede llegar");
   // las herramientas del rey no chocan con las acciones del mundo
   const acciones = new Set(rules().actions.map(a => a.name));
   for (const t of R.TOOLS) assert.ok(!acciones.has(t.name), `${t.name} no es una acción del mundo`);
@@ -430,7 +454,12 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(R.reglaSeguidor({ you: { x: 46, y: 50, health: 90 }, my_fortress: { name: "Otra" } }, min, r, reyF, cfgM, {}).act, "leave_fortress", "deja una fortaleza ajena");
   assert.equal(R.reglaSeguidor({ you: { x: 50, y: 70, health: 90 }, my_fortress: { name: "Hondo" } }, g, r, reyF, ch, {}).act, "move_to", "el heredero vuelve a casa");
   assert.equal(R.reglaSeguidor({ you: { x: 51, y: 50, health: 90, doing: "cavar" }, my_fortress: { name: "Hondo" } }, min, r, reyF, cfgM, {}), null, "ocupado, sigue");
-  assert.ok(R.alejaDeCasa({ key: "explorar:0", why: "explorar" }, ch) && !R.alejaDeCasa({ key: "explorar:0", why: "explorar" }, cfgM));
+  assert.ok(cfgM.cerca && cfgM.radio === R.CERCA_RADIO, "todo seguidor trabaja cerca de casa por defecto");
+  assert.ok(R.alejaDeCasa({ key: "explorar:0", why: "explorar" }, ch) && R.alejaDeCasa({ key: "explorar:0", why: "explorar" }, cfgM));
+  const explorador = { ...min, cs: { ...min.cs, prio: ["comida", "explorar"] } };
+  assert.ok(!R.alejaDeCasa({ key: "explorar:0", why: "explorar" }, R.cfgSeguidor(r, explorador, { fleeHealth: 50, fleeDanger: 12 }, {})), "si el rey le pone explorar, sale");
+  assert.equal(R.reglaSeguidor({ you: { x: 50, y: 68, health: 90 }, my_fortress: { name: "Hondo" } }, min, r, reyF, cfgM, {})?.why, "volver cerca de casa", "lejos de casa y sin hacer nada, vuelve");
+  assert.equal(R.reglaSeguidor({ you: { x: 50, y: 62, health: 90, danger_zone: "acá cerca murió Kelda atacado por Nent" }, my_fortress: { name: "Hondo" } }, min, r, reyF, cfgM, {})?.why, "zona peligrosa: volver a casa", "de una zona peligrosa se vuelve a casa");
   // cargos en la fortaleza: el heredero primero
   const fo = { my_fortress: { your_role: "cabecilla", members: [{ name: g.name, role: "miembro" }, { name: rec.name, role: "miembro" }] } };
   assert.deepEqual(R.cargoPendiente(fo, r), { who: g.name, role: "heredero" });
@@ -445,14 +474,14 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(r2.rey.name, g.name); assert.equal(r2.rey.n, 2); assert.ok(!R.seguidor(r2, g.name), "el heredero deja de ser seguidor");
   assert.deepEqual(R.sucesion(r, "Brasa", false, 1000), { cae: true });
   assert.equal(r.rey, null); assert.ok(r.seguidores.every(s => s.disperso), "el pueblo se dispersa");
-  assert.ok(!R.nuevaEstirpe(r, base, 1000 + 3600_000), "hay una pausa antes de otra estirpe");
-  assert.ok(R.nuevaEstirpe(r, base, 1000 + R.PAUSA_HORAS * 3600_000));
+  assert.ok(!R.nuevaEstirpe(r, base, 1000 + 60_000, 432_000), "hay una pausa antes de que vuelva la estirpe (un día de juego)");
+  r.legado = { from: "Brasa", lessons: ["Cavar de a dos"], votes: {} };
+  assert.ok(R.nuevaEstirpe(r, base, 1000 + 432_000, 432_000));
+  assert.deepEqual(r.legado.lessons, ["Cavar de a dos"], "el rey de la estirpe que vuelve trae las lecciones del que cayó");
   assert.equal(r.rey.name, "Brasa II"); assert.equal(r.seguidores.length, 0);
-  // un seguidor muerto se repone pasado un tiempo
+  // una estirpe nueva vuelve a tener sus fundadores
+  assert.equal(R.faltaSeguidor(r), "fundador", "la estirpe nueva arranca con fundadores");
   for (let i = 0; i < 2; i++) r.seguidores.push(R.seguidorNuevo(r, new Set(), rnd));
-  r.muertes = [5000];
-  assert.ok(!R.faltaSeguidor(r, 6000), "recién murió uno: todavía no se repone");
-  assert.ok(R.faltaSeguidor(r, 5000 + R.REPONER_HORAS * 3600_000), "pasado el tiempo, sí");
   // heredero automático: sin heredero, se nombra uno por regla (no un guardia, si hay otro), y no pisa al que eligió el rey
   const est = Object.fromEntries(r.seguidores.map(s => [s.name, { health: 80 }]));
   const ha = R.herederoAutomatico(r, est);

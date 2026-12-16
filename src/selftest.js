@@ -1,6 +1,7 @@
 // Prueba rápida de las reglas sociales, sin servidor: node src/selftest.js
 import assert from "node:assert/strict";
-import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND } from "./world.js";
+import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
+import { pilot, newPilotState } from "../agents/piloto.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1151,6 +1152,115 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   g.setReino(L, "Brasa", "rey");
   assert.match(g.colonyGoal(L).text, /^Fundá la fortaleza de tu pueblo/, "el heredero coronado no se queda en la casa de otro");
   assert.match(g.colonyGoal(T).text, /^(?!Fundá|Unite)/, "el rey con su casa sigue con los pasos del hogar");
+}
+
+// Que los pueblos sobrevivan y crezcan: los ataques se van, los heridos se curan, donde murió alguien se evita y la gente
+// llega a una casa con cama libre y comida guardada (cada regla con su costo y su forma de saber si se usa).
+{
+  const g = World.create(77);
+  const sp = g.spawn;
+  const A = g.agents[g.join("Raidá", "", { vocation: "constructor" }).id];
+  A.x = sp.x; A.y = sp.y;
+  const hostil = g.species.findIndex(x => x.habitat === "superficie" && x.aggro >= 1);
+  assert.ok(hostil >= 0, "hay alguna brava de superficie");
+  // 1. un ataque se va: pasado RAID_STAY, sin nadie cerca, desaparece y lo anuncia
+  for (const c of Object.values(g.creatures)) delete g.creatures[c.id];
+  assert.equal(g.sendRaid({ x: sp.x, y: sp.y }, false, [{ s: g.species[hostil], i: hostil }]), g.species[hostil].pack ? 3 : 1);
+  const raider = Object.values(g.creatures)[0];
+  assert.ok(raider.raid?.leaves === g.tick + RAID_STAY, "el atacante trae la hora en que se va");
+  A.x = raider.x + 30; A.y = raider.y; // lejos
+  g.tick = raider.raid.leaves; g.creaturesStep();
+  assert.equal(Object.values(g.creatures).length, 0, "pasado su tiempo y sin nadie cerca, se va");
+  // con alguien cerca, primero se aleja (no busca pelea) y se va igual al rato
+  g.sendRaid({ x: sp.x, y: sp.y }, false, [{ s: g.species[hostil], i: hostil }]);
+  const r2 = Object.values(g.creatures)[0];
+  r2.raid.leaves = g.tick; A.x = r2.x + 2; A.y = r2.y;
+  g.creaturesStep();
+  assert.ok(!g.creatures[r2.id] || g.creatures[r2.id].target == null, "yéndose, no persigue a nadie");
+  g.tick += TICKS_PER_DAY; g.creaturesStep();
+  assert.ok(!g.creatures[r2.id], "y al rato se fue aunque haya gente");
+  // tope de ataques según la gente viva: con 1 habitante, 1 brava suelta como mucho
+  for (const c of Object.values(g.creatures)) delete g.creatures[c.id];
+  g.spawnCreature(hostil, sp.x + 20, sp.y);
+  g.tick = 3 * TICKS_PER_DAY + 22 * 6; // de noche, día 4
+  const antes = Object.keys(g.creatures).length;
+  const rnd0 = Math.random; Math.random = () => 0; g.maybeRaid(); Math.random = rnd0;
+  assert.equal(Object.keys(g.creatures).length, antes, "con pocos habitantes no llegan más bravas");
+  // mundos de antes: las bravas sueltas se van en el próximo día
+  delete g.raidsLeave; const vieja = g.spawnCreature(hostil, sp.x + 25, sp.y); g.migrate();
+  assert.ok(vieja.raid && vieja.raid.leaves <= g.tick + RAID_STAY, "una brava vieja también se va");
+  // 3. zona peligrosa: donde muere alguien atacado queda marcada unos días; quien está adentro lo sabe
+  const V = g.agents[g.join("Víctima", "").id]; V.x = sp.x + 5; V.y = sp.y + 5;
+  g.kill(V, `atacado por ${g.species[hostil].title}`);
+  assert.ok(g.dangerZoneAt(sp.x + 6, sp.y + 5), "queda la zona");
+  A.x = sp.x + 6; A.y = sp.y + 5;
+  assert.match(g.observe(A).you.danger_zone, /murió Víctima atacado/, "quien está adentro lo ve");
+  g.tick += ZONA_DIAS * TICKS_PER_DAY + 1;
+  assert.ok(!g.dangerZoneAt(sp.x + 6, sp.y + 5), "a los días se olvida");
+  // gather prefiere un recurso fuera de la zona
+  g.dangerZones.push({ x: sp.x, y: sp.y, who: "Otro", cause: "desangrado/a", until: g.tick + 100 });
+  A.x = sp.x + 12; A.y = sp.y; A.task = null;
+  const gr = g.act(A, "gather", { resource: "wood" });
+  if (gr.ok) assert.ok(!g.dangerZoneAt(A.task.tx, A.task.ty) || !g.nearest(A, (x, y) => g.tile(x, y) === "tree" && !g.dangerZoneAt(x, y)), "gather no elige un árbol adentro de la zona si hay otro");
+  g.dangerZones = [];
+  // 2. curación: un corte que sangra dice qué pide; el piloto se trata solo o va al cofre de la casa
+  A.x = sp.x; A.y = sp.y; A.task = null;
+  A.wounds = [{ zone: "torso", kind: "corte", severity: 3, bleeding: true, treated: false, infected: false, tick: g.tick, left: 999 }];
+  let o = g.observe(A);
+  assert.equal(o.you.treat_with, "bandage", "la herida que sangra dice qué pide");
+  assert.equal(pilot(o, newPilotState(), {}).act, undefined, "sin venda y sin cofre con vendas, no inventa");
+  A.inventory.bandage = 1; o = g.observe(A);
+  assert.deepEqual(pilot(o, newPilotState(), {}), { act: "treat", args: { who: A.name }, why: "herida: tratarse (bandage)" }, "con venda encima, se trata solo y sin modelo");
+  delete A.inventory.bandage;
+  A.inventory.plank = 12;
+  assert.ok(g.act(A, "found_fortress", { name: "Casa Prueba", type: "huerta" }).ok);
+  const F = g.fortressOf(A);
+  const ck = g.randomNear({ x: F.x, y: F.y }, 2);
+  g.structures[g.key(ck.x, ck.y)] = { type: "chest", by: A.name, tick: g.tick, hp: 20 };
+  g.chests[g.key(ck.x, ck.y)] = { bandage: 2 };
+  o = g.observe(A);
+  assert.equal(o.needs_near?.curacion?.type, "chest", "el cofre con vendas cubre la curación");
+  const pc = pilot(o, newPilotState(), {});
+  assert.deepEqual(pc.args.steps.slice(-2), [{ action: "withdraw", args: { item: "bandage", qty: 1 } }, { action: "treat", args: { who: A.name } }], "va al cofre, saca una venda y se trata");
+  A.wounds = [];
+  // 4. llegada de gente: hace falta cama libre y comida guardada; se gasta la comida y entra como miembro
+  assert.throws(() => g.join("Recién", "", { llegada: "Casa Prueba" }), /no tiene cama libre.*build bed/, "sin cama libre, dice qué hacer");
+  for (const d of [[1, 0], [-1, 0]]) g.structures[g.key(F.x + d[0], F.y + 3)] = { type: "bed", by: A.name, tick: g.tick, hp: 15 };
+  assert.throws(() => g.join("Recién", "", { llegada: "Casa Prueba" }), new RegExp(`hacen falta ${LLEGADA_COMIDA} en el cofre`), "sin comida guardada, dice cuánta falta");
+  assert.match(g.observe(A).my_fortress.newcomers, /^2 camas y 1 miembros \(camas libres: 1\); comida guardada 0 de 10\. Cada cama libre con 10 de comida en el cofre trae a alguien nuevo\. Falta: .*comida/, "el rey ve la regla de crecimiento con los números de su casa");
+  assert.ok(g.observe(A).my_fortress.reserves?.some(r => r.need === "gente" && r.item === "comida"), "con cama libre, la comida para recibir gente pasa a ser reserva (el capataz la junta)");
+  g.chests[g.key(ck.x, ck.y)].berries = LLEGADA_COMIDA + 2;
+  assert.match(g.observe(A).my_fortress.newcomers, /Ahora puede llegar alguien\.$/);
+  g.chests[g.key(ck.x, ck.y)].berries = 0; delete g.structures[g.key(F.x + 1, F.y + 3)]; delete g.structures[g.key(F.x - 1, F.y + 3)];
+  g.chests[g.key(ck.x, ck.y)].berries = LLEGADA_COMIDA;
+  assert.ok(g.observe(A).my_fortress.reserves?.some(r => r.item === "cama"), "con la comida guardada y sin cama libre, la reserva es otra cama");
+  for (const d of [[1, 0], [-1, 0]]) g.structures[g.key(F.x + d[0], F.y + 3)] = { type: "bed", by: A.name, tick: g.tick, hp: 15 };
+  g.chests[g.key(ck.x, ck.y)].berries = LLEGADA_COMIDA + 2;
+  const nuevo = g.agents[g.join("Recién", "", { llegada: "Casa Prueba" }).id];
+  assert.equal(nuevo.fortress, F.key, "entra como miembro de la casa");
+  assert.ok(Math.max(Math.abs(nuevo.x - F.x), Math.abs(nuevo.y - F.y)) <= 10, "aparece en la casa, no en el centro del mundo");
+  assert.equal(g.chests[g.key(ck.x, ck.y)].berries, 2, "se gastó la comida de recibirlo");
+  assert.ok(g.log.some(e => e.type === "llegada" && /Recién/.test(e.text)), "queda en el registro");
+  g.chests[g.key(ck.x, ck.y)].berries = 50;
+  assert.throws(() => g.join("Otro Más", "", { llegada: "Casa Prueba" }), /no tiene cama libre|acaba de llegar/, "una cama por recién llegado");
+  g.structures[g.key(F.x, F.y + 4)] = { type: "bed", by: A.name, tick: g.tick, hp: 15 };
+  assert.throws(() => g.join("Otro Más", "", { llegada: "Casa Prueba" }), /acaba de llegar/, "y una llegada cada tanto");
+  g.tick += LLEGADA_CADA;
+  assert.ok(g.join("Otro Más", "", { llegada: "Casa Prueba" }).id, "pasado el rato, llega otro");
+  // territorio que crece con el renombre del pueblo, dueño de cada cofre por territorio e inventario de la casa
+  assert.equal(g.radiusOf(F), 10, "arranca con radio 10");
+  A.renown = 45; g.tick++;
+  assert.equal(g.radiusOf(F), 10 + Math.floor(g.renownOf(F) / RENOMBRE_POR_CASILLA), "crece con el renombre de los suyos");
+  A.renown = 9999; g.tick++;
+  assert.equal(g.radiusOf(F), RADIO_MAX, "hasta un tope");
+  const lejos = { x: F.x + RADIO_MAX, y: F.y };
+  assert.equal(g.fortressAt(lejos.x, lejos.y), F, "una casilla lejana ya es de la casa");
+  g.fortresses.vecina = { ...F, key: "vecina", name: "Vecina", x: F.x + RADIO_MAX + 2, members: [], roles: {} };
+  assert.equal(g.fortressAt(lejos.x, lejos.y)?.key, "vecina", "donde se pisan, la casilla es de la fortaleza más cercana");
+  delete g.fortresses.vecina;
+  const invF = g.observe(A).my_fortress.inventory;
+  assert.equal(invF.berries, 50 - LLEGADA_COMIDA, "el inventario de la casa suma lo de sus cofres");
+  assert.ok(g.snapshot().fortresses.find(x => x.name === "Casa Prueba").inventory, "la web ve el inventario y el radio");
 }
 
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);

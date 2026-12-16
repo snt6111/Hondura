@@ -168,6 +168,7 @@ export const RECIPES = {
   brew: { in: { berries: 3, water: 1, jar: 1 }, out: { brew: 2 }, ticks: 5, station: "campfire" },
   cloth_bandage: { in: { cloth: 1 }, out: { bandage: 3 }, ticks: 2, station: "loom" },
   splint: { in: { plank: 1 }, out: { splint: 1 }, ticks: 2 },
+  fiber_bandage: { in: { fiber: 2 }, out: { bandage: 1 }, ticks: 2 }, // venda de lino, sin taller: rinde menos que la de cuero
   salve: { in: { berries: 2, water: 1 }, out: { salve: 1 }, ticks: 3, station: "campfire" },
   herb_salve: { in: { herb: 2, water: 1 }, out: { salve: 2 }, ticks: 3, station: "campfire" },
   boil_water: { in: { dirty_water: 2 }, out: { water: 2 }, ticks: 2, station: "campfire" },
@@ -210,7 +211,7 @@ export const STRUCTURES = {
   door: { ch: "+", cost: { plank: 2 }, ticks: 3, passable: true, blocksCreatures: true, hp: 30, wooden: true, value: 2, use: "pasan habitantes, no criaturas: entrada del refugio", serves: [{ need: "refugio", how: "resguardarse" }] },
   floor: { ch: "=", cost: { plank: 1 }, ticks: 1, passable: true, hp: 10, wooden: true, value: 1, use: "en la superficie abriga a medias" },
   bed: { ch: "B", cost: { plank: 4 }, ticks: 5, passable: true, hp: 15, wooden: true, value: 3, use: "dormir rinde el doble", serves: [{ need: "descanso", how: "acostarse" }] },
-  chest: { ch: "C", cost: { plank: 4 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3, use: "guarda cosas para todos", serves: [{ need: "comida", how: "sacar_comida" }] },
+  chest: { ch: "C", cost: { plank: 4 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3, use: "guarda cosas para todos; la reserva de vendas de la casa va acá", serves: [{ need: "comida", how: "sacar_comida" }, { need: "curacion", how: "sacar_cura" }] },
   workshop: { ch: "W", cost: { plank: 4, stone: 2 }, ticks: 8, passable: true, hp: 30, wooden: true, value: 6, use: "taller: escudos, ballestas, vendas, joyas y más" },
   forge: { ch: "F", cost: { stone: 6 }, ticks: 8, passable: true, hp: 50, value: 8, use: "lingotes, armas y herramientas de metal; calienta", serves: [{ need: "calor", how: "arrimarse" }] },
   trap: { ch: "x", cost: { plank: 1, spear: 1 }, ticks: 4, passable: true, hp: 15, wooden: true, value: 2, trap: 10, use: "lastima a la criatura que la pisa" },
@@ -261,7 +262,7 @@ export const FORTRESS_TYPES = {
 // Jerarquía dentro de una fortaleza. "max" = cuántos puede haber.
 export const ROLES = {
   cabecilla: { max: 1, desc: "lidera: nombra cargos, expulsa, publica órdenes y escribe la crónica" },
-  intendente: { max: 1, desc: "administra las provisiones: ve el contenido de todos los cofres y puede sacar objetos valiosos" },
+  intendente: { max: 1, desc: "administra las provisiones: ve dónde está cada cofre de la casa y puede sacar objetos valiosos" },
   capataz: { max: 1, desc: "organiza el trabajo: publica órdenes para los miembros" },
   guardia: { max: 3, desc: "defiende: pelea mejor dentro del territorio" },
   cronista: { max: 1, desc: "escribe la crónica de la fortaleza" },
@@ -285,10 +286,27 @@ const PLAN_KEEPS = new Set(["say", "note", "eat", "sleep", "equip", "give", "off
 const describeStep = st => `${st.action}${Object.keys(st.args || {}).length ? " " + Object.values(st.args).join(" ") : ""}${st.times > 1 ? ` ×${st.times}` : ""}`;
 // Lo que está haciendo un habitante, contando la orden larga si está entre un paso y el siguiente.
 const doingOf = a => a.task?.label ? (a.plan ? `${a.task.label} (orden larga)` : a.task.label) : a.plan ? "seguir con su orden larga" : null;
-const FORT_RADIUS = 10;
+const FORT_RADIUS = 10; // radio con el que arranca el territorio de una fortaleza (ver radiusOf)
+// El territorio crece con el renombre total del pueblo (la suma del renombre de sus miembros vivos): una casilla más de radio
+// cada RENOMBRE_POR_CASILLA, hasta RADIO_MAX. Donde dos territorios se pisan, cada casilla es de la fortaleza más cercana.
+export const RENOMBRE_POR_CASILLA = 15, RADIO_MAX = 18;
 // pisos por los que anda cada tipo de criatura cuando usa una escalera (0 superficie, 1-3 abajo, 4 ladera, 5 cumbre)
 const CREATURE_FLOORS = { superficie: [0, DEPTHS + 1], rebaño: [0, DEPTHS + 1], cumbre: [0, DEPTHS + 1, DEPTHS + 2], caverna: [1, 2], profundidad: [2, 3] };
 const MAX_CREATURES = 40; // despiertas a la vez (las dormidas en cavernas no cuentan)
+// Ataques que se van: lo que llega de afuera (sendRaid) se queda RAID_STAY ticks; después deja de buscar pelea, se aleja
+// y desaparece cuando nadie lo ve. Antes se quedaban para siempre y se juntaban (9 bravas sueltas para 5 enanos vivos).
+export const RAID_STAY = TICKS_PER_DAY;
+// Tope de bravas sueltas en la superficie según cuánta gente vive: una cada HABITANTES_POR_BRAVA habitantes (mínimo una).
+export const HABITANTES_POR_BRAVA = 2;
+// Zona peligrosa: donde alguien murió atacado o desangrado. Dura ZONA_DIAS días; gather no elige recursos adentro si hay otros.
+export const ZONA_RADIO = 8, ZONA_DIAS = 3;
+// Llegada de gente a una casa (la usa la colonia para que un pueblo crezca): hace falta una cama libre adentro (más camas que
+// miembros) y LLEGADA_COMIDA de comida de verdad en sus cofres, que se gasta al recibir al recién llegado. Como mucho una
+// llegada cada LLEGADA_CADA ticks por casa. Así crecer es una decisión: cuesta tablas (la cama) y comida guardada.
+export const LLEGADA_COMIDA = 10, LLEGADA_CADA = TICKS_PER_DAY / 2;
+// Reservas de la casa: lo que conviene tener guardado en los cofres para cubrir una necesidad sin salir a buscarlo.
+// por: unidades por miembro, min: como mínimo. El capataz las repone solo (agents/capataz.js, reserveJob).
+export const RESERVAS = { curacion: { item: "bandage", por: 1, min: 2, desc: "vendas para cortar un sangrado" } };
 // Un recién llegado aparece donde no haya ninguna criatura que ataque a menos de esta distancia,
 // y un encargo no lo manda a un lugar con una criatura así de cerca.
 const SAFE_ARRIVAL_R = 15;
@@ -558,6 +576,10 @@ export class World {
   }
 
   awakeCreatures() { let n = 0; for (const c of Object.values(this.creatures)) if (!c.asleep) n++; return n; }
+  // Bravas despiertas y sin dueño en la superficie (las que cuentan para el tope de ataques).
+  surfaceHostiles() { let n = 0; for (const c of Object.values(this.creatures)) if (!c.asleep && !c.owner && levelOfY(c.y) === 0 && (this.speciesOf(c).aggro || 0) >= 1 && !this.speciesOf(c).tame) n++; return n; }
+  // La zona peligrosa vigente que cubre (x, y), o null.
+  dangerZoneAt(x, y) { return (this.dangerZones || []).find(z => z.until > this.tick && levelOfY(z.y) === levelOfY(y) && dist(z, { x, y }) <= ZONA_RADIO) || null; }
 
   // ---------- criaturas ----------
   spawnCreature(sp, x, y, extra = {}) {
@@ -590,13 +612,33 @@ export class World {
 
   // ---------- fortalezas ----------
   fortressOf(agent) { return agent.fortress ? this.fortresses[agent.fortress] : null; }
-  fortressAt(x, y) { return Object.values(this.fortresses).find(f => colDist(f, { x, y }) <= FORT_RADIUS) || null; }
+  // La fortaleza dueña de una casilla (y de todo lo que hay ahí: estructuras y cofres): la más cercana de las que la tienen
+  // en su territorio. Es la regla general de quién es dueño de qué.
+  fortressAt(x, y) {
+    let best = null, bd = Infinity;
+    for (const f of Object.values(this.fortresses)) { const d = colDist(f, { x, y }); if (d <= this.radiusOf(f) && d < bd) { bd = d; best = f; } }
+    return best;
+  }
+  inTerritory(f, p) { return colDist(f, p) <= this.radiusOf(f) && this.fortressAt(p.x, p.y) === f; }
+  renownOf(f) { return f.members.reduce((n, id) => n + (this.agents[id]?.alive ? this.agents[id].renown || 0 : 0), 0); }
+  radiusOf(f) {
+    if (f._r?.tick === this.tick) return f._r.r;
+    const r = Math.min(RADIO_MAX, FORT_RADIUS + Math.floor(this.renownOf(f) / RENOMBRE_POR_CASILLA));
+    Object.defineProperty(f, "_r", { value: { tick: this.tick, r }, writable: true, configurable: true, enumerable: false });
+    return r;
+  }
+  // Inventario de la fortaleza: todo lo guardado en los cofres de su territorio (sin los restos de los muertos), sumado.
+  fortressInventory(f) {
+    const out = {};
+    for (const [, it] of this.fortressChests(f)) for (const [k, q] of Object.entries(it)) if (q > 0) out[k] = (out[k] || 0) + q;
+    return out;
+  }
 
   prestige(f) {
     let p = 0;
     for (const [k, s] of Object.entries(this.structures)) {
       const [x, y] = k.split(",").map(Number);
-      if (colDist(f, { x, y }) <= FORT_RADIUS) p += STRUCTURES[s.type].value * (FORTRESS_TYPES[f.type]?.prestige?.includes(s.type) ? 2 : 1);
+      if (this.inTerritory(f, { x, y })) p += STRUCTURES[s.type].value * (FORTRESS_TYPES[f.type]?.prestige?.includes(s.type) ? 2 : 1);
     }
     return p + f.slain * 5 + f.dug * 0.5 + f.members.length * 3 + this.wealthBonus(f) + (f.honor || 0);
   }
@@ -606,7 +648,7 @@ export class World {
     let v = 0;
     for (const [k, items] of Object.entries(this.chests)) {
       const [x, y] = k.split(",").map(Number);
-      if (colDist(f, { x, y }) > FORT_RADIUS) continue;
+      if (!this.inTerritory(f, { x, y })) continue;
       const q = this.chestQuality?.[k] || {};
       for (const [it, n] of Object.entries(items)) if (n > 0) v += valueOf(it) * n + (q[it] ? valueOf(it) * (QUALITY_VALUE[q[it]] - 1) : 0);
     }
@@ -680,7 +722,7 @@ export class World {
   }
 
   roleOf(a) { const f = this.fortressOf(a); return f ? (f.roles[a.id] || "miembro") : null; }
-  inOwnTerritory(a) { const f = this.fortressOf(a); return f && colDist(f, a) <= FORT_RADIUS ? f : null; }
+  inOwnTerritory(a) { const f = this.fortressOf(a); return f && this.inTerritory(f, a) ? f : null; }
 
   // Velocidad de trabajo: base 1, +1 con un compañero cerca, +0.5 por oficio y +0.5 por tipo de fortaleza.
   workRate(a, t) {
@@ -721,7 +763,7 @@ export class World {
     const inside = [];
     for (const [k, st] of Object.entries(this.structures)) {
       const [x, y] = k.split(",").map(Number);
-      if (colDist(f, { x, y }) <= FORT_RADIUS) inside.push([k, st]);
+      if (this.inTerritory(f, { x, y })) inside.push([k, st]);
     }
     const count = (...types) => inside.filter(([, st]) => types.includes(st.type)).length;
     const food = inside.filter(([, st]) => st.type === "chest" && !String(st.by || "").startsWith("restos") && st.by !== "la montaña")
@@ -774,6 +816,42 @@ export class World {
   goalOf(a) {
     if (a.goal?.special) return currentGoal(a);
     return this.colonyGoal(a) || currentGoal(a);
+  }
+  // Cofres de una fortaleza (adentro de su territorio): [[clave, cosas]].
+  fortressChests(f) { return Object.entries(this.chests).filter(([k]) => { const [x, y] = k.split(",").map(Number); const st = this.structureAt(x, y); return this.inTerritory(f, { x, y }) && st?.type === "chest" && !String(st.by || "").startsWith("restos"); }); } // los restos de un muerto no son de la casa
+  storedFood(f) { return this.fortressChests(f).reduce((n, [, it]) => n + Object.entries(it).filter(([k]) => FOOD[k] >= 15).reduce((m, [, q]) => m + q, 0), 0); }
+  // Saca n unidades de comida de verdad de los cofres de la casa, la que menos llena primero. Devuelve lo que sacó.
+  takeStoredFood(f, n) {
+    const out = {};
+    for (const [, it] of this.fortressChests(f)) for (const k of Object.keys(it).filter(k => FOOD[k] >= 15).sort((p, q) => FOOD[p] - FOOD[q])) {
+      const q = Math.min(it[k], n); if (q <= 0) continue;
+      it[k] -= q; if (!it[k]) delete it[k]; out[k] = (out[k] || 0) + q; n -= q;
+      if (n <= 0) return out;
+    }
+    return out;
+  }
+  // ¿Puede recibir a alguien nuevo? { ok, why, beds, free_beds, food, food_needed }
+  arrivalStatus(f) {
+    const beds = Object.entries(this.structures).filter(([k, s]) => s.type === "bed" && (() => { const [x, y] = k.split(",").map(Number); return this.inTerritory(f, { x, y }); })()).length;
+    const free = beds - f.members.length, food = this.storedFood(f);
+    const wait = f.lastArrival != null ? f.lastArrival + LLEGADA_CADA - this.tick : 0;
+    const why = f.members.length >= MAX_MEMBERS ? `está completa (${MAX_MEMBERS} miembros)` : free <= 0 ? `no tiene cama libre (${beds} camas, ${f.members.length} miembros): construí otra cama (build bed)`
+      : food < LLEGADA_COMIDA ? `tiene ${food} de comida guardada y para recibir a alguien hacen falta ${LLEGADA_COMIDA} en el cofre (deposit)` : wait > 0 ? `acaba de llegar alguien: faltan ${wait} ticks` : null;
+    return { ok: !why, why, beds, free_beds: Math.max(0, free), food, food_needed: LLEGADA_COMIDA };
+  }
+  // Reservas que le faltan a la casa: [{ need, item, have, want, desc }] (vacío si están todas).
+  reservesOf(f) {
+    const chests = this.fortressChests(f);
+    const out = Object.entries(RESERVAS).map(([need, r]) => {
+      const have = chests.reduce((n, [, it]) => n + (it[r.item] || 0), 0), want = Math.max(r.min, r.por * f.members.length);
+      return { need, item: r.item, have, want, desc: r.desc };
+    }).filter(r => r.have < r.want);
+    // con una cama libre, la comida para recibir a alguien nuevo también es reserva de la casa (item "comida": cualquiera de verdad)
+    const g = this.arrivalStatus(f);
+    if (g.free_beds > 0 && g.food < LLEGADA_COMIDA) out.push({ need: "gente", item: "comida", have: g.food, want: LLEGADA_COMIDA, desc: "comida para recibir a alguien nuevo" });
+    // y con la comida ya guardada pero sin cama libre, la reserva es otra cama (cuesta tablas: crecer no es gratis)
+    else if (g.free_beds <= 0 && g.food >= LLEGADA_COMIDA && f.members.length < MAX_MEMBERS) out.push({ need: "gente", item: "cama", have: 0, want: 1, desc: "una cama libre para recibir a alguien nuevo" });
+    return out;
   }
   // La línea "tu casa" de lo que percibe.
   homeView(a) {
@@ -941,6 +1019,15 @@ export class World {
     this.ensureHistory();
     this.trades ||= []; this.nextTrade ||= 1;
     this.hideStrongSurface();
+    this.dangerZones ||= [];
+    // mundos de antes de que los ataques se fueran: las bravas sueltas de la superficie se van en el próximo día
+    if (!this.raidsLeave) {
+      this.raidsLeave = true;
+      for (const c of Object.values(this.creatures)) {
+        if (c.asleep || c.owner || c.lair || c.cavern != null || c.raid || levelOfY(c.y) !== 0 || (this.speciesOf(c).aggro || 0) < 1 || this.speciesOf(c).tame) continue;
+        c.raid = { leaves: this.tick + Math.floor(Math.random() * RAID_STAY) };
+      }
+    }
     // especies de antes: se deduce la cubierta por la descripción y se suma lo que deja (escamas, pelaje, cuernos…)
     for (const sp of this.species) {
       if (sp.cover) continue;
@@ -1064,7 +1151,14 @@ export class World {
     // el heredero de alguien que murió siendo miembro nace en su fortaleza, si sigue en pie y tiene lugar
     const heirFort = opts.heirOf?.diedIn && this.fortresses[opts.heirOf.diedIn];
     const heirHome = heirFort && heirFort.members.length < MAX_MEMBERS ? heirFort : null;
-    const home = birth ? (parents.find(p => p.alive) || birth) : heirHome ? { x: heirHome.x, y: heirHome.y } : this.spawn;
+    // llegada a una casa (solo la colonia la pide): cama libre y comida guardada, que se gasta al recibirlo
+    const arrival = opts.llegada ? this.fortresses[String(opts.llegada).toLowerCase()] : null;
+    if (opts.llegada) {
+      if (!arrival) throw new Error("No existe esa fortaleza.");
+      const g = this.arrivalStatus(arrival);
+      if (!g.ok) throw new Error(`${arrival.name} no puede recibir a nadie todavía: ${g.why}.`);
+    }
+    const home = birth ? (parents.find(p => p.alive) || birth) : heirHome ? { x: heirHome.x, y: heirHome.y } : arrival ? { x: arrival.x, y: arrival.y } : this.spawn;
     const spot = this.arrivalSpot(home);
     if (!spot) throw new Error("No hay lugar libre para aparecer.");
     let vocation = opts.vocation;
@@ -1106,6 +1200,15 @@ export class World {
         this.chronicle(a, `Llegó a la fortaleza ${heirHome.name}, la casa de ${opts.heirOf.name}.`);
       }
       this.chronicle(opts.heirOf, `Su heredero/a es ${name}.`);
+    }
+    if (arrival) {
+      const eaten = this.takeStoredFood(arrival, LLEGADA_COMIDA);
+      arrival.lastArrival = this.tick; arrival.arrivals = (arrival.arrivals || 0) + 1;
+      arrival.members.push(id); a.fortress = arrival.key; a.memberSince = this.tick; (a.joinedForts ||= []).push(arrival.key);
+      for (const mid of arrival.members) if (mid !== id && this.agents[mid]?.alive) this.notify(this.agents[mid], `${name} llegó a ${arrival.name}: había cama libre y comida guardada (se gastaron ${fmtInv(eaten)}).`);
+      this.fortressLog(arrival, `${name} llegó a vivir a la casa.`);
+      this.chronicle(a, `Llegó a vivir a ${arrival.name}.`);
+      this.emit("llegada", `${name} llegó a vivir a ${arrival.name}: había cama libre y comida guardada.`, { agent: id });
     }
     if (birth) {
       this.births = this.births.filter(b => b !== birth);
@@ -1305,7 +1408,11 @@ export class World {
         if (args.resource === "ore" && !inv.pickaxe) return fail("Necesitás un pickaxe.");
         const from = sourceTiles(res);
         const well = (x, y) => args.resource === "water" && this.structureAt(x, y)?.type === "well";
-        const t = this.nearest(agent, (x, y) => (from.includes(this.tile(x, y)) && !this.structureAt(x, y)) || well(x, y));
+        const src = (x, y) => (from.includes(this.tile(x, y)) && !this.structureAt(x, y)) || well(x, y);
+        // primero lejos de las zonas peligrosas (donde murió alguien hace poco); si no hay otra cosa, adonde sea
+        const zoneHere = this.dangerZoneAt(agent.x, agent.y);
+        const t = this.nearest(agent, (x, y) => src(x, y) && (zoneHere || !this.dangerZoneAt(x, y))) || this.nearest(agent, src);
+        if (t && !zoneHere && this.dangerZoneAt(t.x, t.y)) this.tstat("zonas", "gather adentro de una zona peligrosa (no había otra)");
         if (!t) return fail(`No encontrás ${args.resource} a tu alcance${from.length > 1 ? ` (sale de: ${from.join(", ")})` : ""}.`);
         const ticks = inv[res.toolBonus] ? Math.ceil(res.ticks / 2) : res.ticks;
         agent.task = { type: "gather", resource: args.resource, tx: t.x, ty: t.y, tt: this.tile(t.x, t.y), well: well(t.x, t.y) || undefined, path: t.path, work: ticks, label: `juntar ${args.resource} en (${t.x},${t.y})` };
@@ -1364,14 +1471,14 @@ export class World {
           this.emit("goal", `${agent.name} cumplió su encargo: fundó la fortaleza ${name}.`, { agent: agent.id });
           for (const o of Object.values(this.agents)) if (o.alive && o.id !== agent.id && !o.fortress && this.mayJoin(o, f)) this.notify(o, `${agent.name} fundó la fortaleza ${name} en (${agent.x},${agent.y}). Unite con join_fortress estando adentro.`);
         }
-        return ok(`Fundaste ${name} y sos su cabecilla. Territorio: radio ${FORT_RADIUS} alrededor de (${agent.x},${agent.y}). Tipo ${args.type}: ${FORTRESS_TYPES[args.type].desc}. Máximo ${MAX_MEMBERS} miembros.`);
+        return ok(`Fundaste ${name} y sos su cabecilla. Territorio: radio ${FORT_RADIUS} (crece con el renombre de los tuyos) alrededor de (${agent.x},${agent.y}). Tipo ${args.type}: ${FORTRESS_TYPES[args.type].desc}. Máximo ${MAX_MEMBERS} miembros.`);
       }
       case "join_fortress": {
         const f = this.fortresses[String(args.name || "").toLowerCase()];
         if (!f) return fail("No existe esa fortaleza.");
         if (agent.fortress) return fail("Ya pertenecés a una fortaleza. Primero leave_fortress.");
         if (agent.reino?.cargo === "rey") { this.emit("king_join_refused", `${agent.name} quiso unirse a ${f.name}, pero un rey funda su propia casa.`, { agent: agent.id }); return fail(`Sos rey del pueblo de ${agent.reino.name}: un rey no se une a la casa de otro. Fundá la tuya con found_fortress en la superficie, a más de ${FORT_RADIUS * 2} casillas de otra fortaleza.`); }
-        if (colDist(f, agent) > FORT_RADIUS) return fail(`Tenés que estar dentro del territorio de ${f.name} (cerca de (${f.x},${f.y})).`);
+        if (!this.inTerritory(f, agent)) return fail(`Tenés que estar dentro del territorio de ${f.name} (cerca de (${f.x},${f.y})).`);
         if (f.members.length >= MAX_MEMBERS) return fail(`${f.name} está completa (${MAX_MEMBERS} miembros). Podés fundar tu propia fortaleza en otro lugar.`);
         if ((f.banned || []).includes(agent.id)) return fail(`Te expulsaron de ${f.name}.`);
         f.members.push(agent.id); agent.fortress = f.key; agent.memberSince = this.tick;
@@ -1762,6 +1869,10 @@ export class World {
       for (const id of f.members) if (id !== a.id && this.agents[id]?.alive) feel(this.agents[id], `murió ${a.name}`, -15, this.tick + 3 * TICKS_PER_DAY);
       this.removeMember(f, a, "murió"); this.fortressLog(f, `${a.name} murió ${cause}.`);
     }
+    // donde alguien muere atacado o desangrado queda una zona peligrosa unos días (gather la evita, y quien entra lo sabe)
+    if (/^atacado|desangrado/.test(cause)) {
+      this.dangerZones = [...(this.dangerZones || []).filter(z => z.until > this.tick), { x: a.x, y: a.y, who: a.name, cause, until: this.tick + ZONA_DIAS * TICKS_PER_DAY }].slice(-20);
+    }
     this.chronicle(a, `Murió ${cause} en ${this.regionOf(a.x, a.y)?.name}.`);
     this.emit("death", `${a.name} murió ${cause}.`, { agent: a.id });
     for (const o of Object.values(this.agents)) if (o.alive && dist(o, a) <= HEAR_RADIUS) this.notify(o, `Viste morir a ${a.name} ${cause}.`);
@@ -1921,6 +2032,22 @@ export class World {
       if (c.hp < s.hp) c.hp = Math.min(s.hp, c.hp + s.regen);
       if (c.asleep) continue;
       if (c.owner) { this.tameStep(c, s); continue; }
+      // un ataque que ya cumplió su tiempo se va: no busca pelea (salvo que le peguen), se aleja y, sin nadie cerca, desaparece
+      if (c.raid && this.tick >= c.raid.leaves) {
+        const near = agents.filter(a => dist(a, c) <= 8);
+        const peleando = c.target && near.some(a => a.id === c.target && a.task?.type === "fight" && a.task.target === c.id);
+        if (!peleando) {
+          if (!near.length || this.tick - c.raid.leaves > TICKS_PER_DAY / 2) {
+            delete this.creatures[c.id];
+            if (near.length || agents.some(a => dist(a, c) <= HEAR_RADIUS)) this.emit("raid_end", `${s.title} se volvió al monte.`);
+            this.tstat("ataques", "una brava se fue sola");
+            continue;
+          }
+          c.target = null; c.goal = null;
+          this.stepAway(c, near.sort((p, q) => dist(p, c) - dist(q, c))[0]);
+          continue;
+        }
+      }
       // lejos de todo habitante la criatura queda quieta (no gasta nada); las que van hacia una fortaleza siguen
       if (!c.goal && !agents.some(a => dist(a, c) <= ACTIVE_RADIUS)) continue;
       // velocidad: las lentas se saltean algunos ticks
@@ -2202,7 +2329,7 @@ export class World {
     for (const [k, s] of Object.entries(this.structures)) {
       if (s.type !== type || s.by?.startsWith("restos")) continue;
       const [x, y] = k.split(",").map(Number);
-      if (colDist(f, { x, y }) <= FORT_RADIUS) best = Math.max(best, this.roomValue(x, y));
+      if (this.inTerritory(f, { x, y })) best = Math.max(best, this.roomValue(x, y));
     }
     return best;
   }
@@ -2425,11 +2552,11 @@ export class World {
     return howWell({ mood, prestige: this.prestige(f), deaths });
   }
   plotsOf(f) {
-    return Object.entries(this.structures).filter(([k, s]) => { if (s.type !== "plot" || !s.crop) return false; const [x, y] = k.split(",").map(Number); return colDist(f, { x, y }) <= FORT_RADIUS; }).map(([, s]) => s);
+    return Object.entries(this.structures).filter(([k, s]) => { if (s.type !== "plot" || !s.crop) return false; const [x, y] = k.split(",").map(Number); return this.inTerritory(f, { x, y }); }).map(([, s]) => s);
   }
   countBuilt(f, type) {
     let n = 0;
-    for (const [k, s] of Object.entries(this.structures)) { if (s.type !== type) continue; const [x, y] = k.split(",").map(Number); if (colDist(f, { x, y }) <= FORT_RADIUS) n++; }
+    for (const [k, s] of Object.entries(this.structures)) { if (s.type !== type) continue; const [x, y] = k.split(",").map(Number); if (this.inTerritory(f, { x, y })) n++; }
     return n;
   }
   directorNote(f, text) { (this.directorLog ||= []).push({ day: Math.floor(this.tick / TICKS_PER_DAY), fortress: f.name, text }); this.directorLog = this.directorLog.slice(-20); }
@@ -2501,14 +2628,14 @@ export class World {
   requestMet(f, r) {
     if (r.build) return this.countBuilt(f, r.build) > r.base;
     let n = 0;
-    for (const [k, items] of Object.entries(this.chests)) { const [x, y] = k.split(",").map(Number); if (colDist(f, { x, y }) <= FORT_RADIUS) n += items[r.item] || 0; }
+    for (const [k, items] of Object.entries(this.chests)) { const [x, y] = k.split(",").map(Number); if (this.inTerritory(f, { x, y })) n += items[r.item] || 0; }
     return n >= r.qty;
   }
   takeFromChests(f, item, qty) {
     for (const [k, items] of Object.entries(this.chests)) {
       if (qty <= 0) break;
       const [x, y] = k.split(",").map(Number);
-      if (colDist(f, { x, y }) > FORT_RADIUS || !items[item]) continue;
+      if (!this.inTerritory(f, { x, y }) || !items[item]) continue;
       const n = Math.min(qty, items[item]); items[item] -= n; qty -= n;
       if (!items[item]) { delete items[item]; delete this.chestQuality?.[k]?.[item]; }
     }
@@ -2594,7 +2721,7 @@ export class World {
     const f = this.fortressOf(agent);
     const fail = message => ({ ok: false, message }), ok = message => ({ ok: true, message });
     if (!f) return fail(`Con ${civ.name} se trata en nombre de una fortaleza: primero unite a una.`);
-    if (colDist(f, agent) > FORT_RADIUS) return fail(`Tenés que estar dentro del territorio de ${f.name}.`);
+    if (!this.inTerritory(f, agent)) return fail(`Tenés que estar dentro del territorio de ${f.name}.`);
     const inv = agent.inventory, missing = lacks(inv, give);
     if (missing) return fail(`Te falta: ${missing}.`);
     const drop = () => { take(inv, give); for (const it of Object.keys(give)) this.passQuality(agent.quality, inv, {}, it); };
@@ -2741,6 +2868,9 @@ export class World {
   maybeRaid() {
     if (this.day < 3 || !this.isNight) return;
     if (this.awakeCreatures() >= MAX_CREATURES) return;
+    // los ataques se miden contra la gente que hay: con pocos habitantes vivos, pocas bravas sueltas a la vez
+    const vivos = Object.values(this.agents).filter(a => a.alive).length;
+    if (this.surfaceHostiles() >= Math.max(1, Math.ceil(vivos / HABITANTES_POR_BRAVA))) return;
     const forts = Object.values(this.fortresses);
     const pressure = 0.004 + forts.reduce((p, f) => p + this.prestige(f), 0) / 40000;
     if (Math.random() > pressure) return;
@@ -2760,7 +2890,7 @@ export class World {
     const n = s.pack || pack ? 3 : 1;
     for (let k = 0; k < n; k++) {
       const q = k ? this.randomNear(p) : p;
-      if (q) { const c = this.spawnCreature(i, q.x, q.y); if (goal) c.goal = { x: tf.x, y: tf.y }; }
+      if (q) { const c = this.spawnCreature(i, q.x, q.y, { raid: { leaves: this.tick + RAID_STAY } }); if (goal) c.goal = { x: tf.x, y: tf.y }; }
     }
     this.discover(i);
     this.emit("raid", `Se oyen ruidos a lo lejos, por (${p.x},${p.y}): ${n > 1 ? "una manada de " : ""}${s.title} se acerca.`);
@@ -3055,19 +3185,27 @@ export class World {
     let myFortress = null;
     if (f) {
       myFortress = {
-        name: f.name, type: f.type, type_effect: FORTRESS_TYPES[f.type].desc, center: { x: f.x, y: f.y }, radius: FORT_RADIUS,
-        your_role: role, role_effect: ROLES[role].desc, inside_territory: colDist(f, agent) <= FORT_RADIUS,
+        name: f.name, type: f.type, type_effect: FORTRESS_TYPES[f.type].desc, center: { x: f.x, y: f.y }, radius: this.radiusOf(f), renown: this.renownOf(f),
+        your_role: role, role_effect: ROLES[role].desc, inside_territory: this.inTerritory(f, agent),
         members: f.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: f.roles[m.id] || "miembro", vocation: m.vocation, best_skill: bestSkill(m), x: m.x, y: m.y, doing: doingOf(m) })),
         orders: f.orders, chronicle: f.chronicle.slice(-5).map(e => e.text), prestige: Math.round(this.prestige(f)),
       };
+      // crecer: quién puede llegar a vivir acá (cama libre y comida guardada) y lo que le falta a la reserva de la casa
+      const g = this.arrivalStatus(f);
+      // la regla de crecimiento con los números de la casa: cada cama libre con LLEGADA_COMIDA de comida guardada trae a alguien
+      myFortress.newcomers = `${g.beds} camas y ${f.members.length} miembros (camas libres: ${g.free_beds}); comida guardada ${g.food} de ${LLEGADA_COMIDA}. Cada cama libre con ${LLEGADA_COMIDA} de comida en el cofre trae a alguien nuevo. ${g.ok ? "Ahora puede llegar alguien." : `Falta: ${g.why}.`}`;
+      const rs = this.reservesOf(f);
+      if (rs.length) myFortress.reserves = rs.map(r => ({ need: r.need, item: r.item, have: r.have, want: r.want }));
       const cv = f.caravan && this.civs.find(c => c.id === f.caravan.civ);
       if (cv) myFortress.caravan = { from: cv.name, sells: f.caravan.goods, likes: kindOf(cv).buys, leaves_day: Math.floor(f.caravan.until / TICKS_PER_DAY) + 1 };
       const tc = f.tribute && this.civs.find(c => c.id === f.tribute.civ);
       if (tc) myFortress.tribute = { to: tc.name, value: f.tribute.value, paid: f.tribute.paid, due_day: Math.floor(f.tribute.due / TICKS_PER_DAY) + 1 };
       if (f.request) myFortress.request = this.requestView(f);
       if (role === "cabecilla") myFortress.neighbors = this.civs.map(c => `${c.name} (${c.kind}): ${relationWord(this.relation(f, c))}`).join("; ");
+      // inventario de la casa: todo lo guardado en sus cofres, sumado (lo ven todos los miembros)
+      myFortress.inventory = this.fortressInventory(f);
       if (role === "cabecilla" || role === "intendente") {
-        myFortress.stock = Object.entries(this.chests).filter(([k]) => { const [x, y] = k.split(",").map(Number); return colDist(f, { x, y }) <= FORT_RADIUS; }).map(([k, items]) => ({ chest: k, items }));
+        myFortress.chests = this.fortressChests(f).map(([k]) => k); // dónde está cada cofre; lo que hay, sumado, en inventory
       }
     }
     const pendingBirths = agent.fortress ? this.births.filter(b => b.fortress === agent.fortress).length : 0;
@@ -3081,6 +3219,8 @@ export class World {
         plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),
         wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionLine(agent), ground: this.groundNote(agent),
+        ...(() => { const w = worstWound(agent); return w && (w.bleeding || w.infected) ? { treat_with: supplyFor(w) || "las manos" } : {}; })(),
+        ...(() => { const z = this.dangerZoneAt(agent.x, agent.y); return z ? { danger_zone: `acá cerca murió ${z.who} ${z.cause}: mejor trabajar en otro lado` } : {}; })(),
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
         fortress: f ? f.name : null, home: this.homeView(agent), role, crew_bonus: this.hasCrew(agent),
         ...(() => { const e = this.enclosure(agent); return e ? { enclosed: `Quedaste encerrado: caminando no salís. Podés derribar con demolish uno de estos muros: ${e.slice(0, 4).map(w => `${w.type} (${w.x},${w.y})`).join(", ")}.` } : {}; })(),
@@ -3123,6 +3263,7 @@ export class World {
       creatures: Object.values(this.creatures).filter(c => this.visible(c)).map(c => ({ id: c.id, species: this.speciesOf(c).title, x: c.x, y: c.y, hp: Math.max(0, Math.round(c.hp)), asleep: c.asleep })),
       fortresses: Object.values(this.fortresses).map(o => ({
         name: o.name, type: o.type, x: o.x, y: o.y, region: o.region, founder: o.founder, prestige: Math.round(this.prestige(o)), slain: o.slain,
+        radius: this.radiusOf(o), renown: this.renownOf(o), inventory: this.fortressInventory(o),
         members: o.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: o.roles[m.id] || "miembro" })),
         orders: o.orders.slice(-1), chronicle: o.chronicle.slice(-8),
       })),
@@ -3156,6 +3297,7 @@ export class World {
       creatures: Object.values(this.creatures).filter(c => this.visible(c)).map(c => this.describeCreature(c)),
       fortresses: Object.values(this.fortresses).map(o => ({
         name: o.name, type: o.type, x: o.x, y: o.y, region: o.region, founder: o.founder, prestige: Math.round(this.prestige(o)), slain: o.slain,
+        radius: this.radiusOf(o), renown: this.renownOf(o), inventory: this.fortressInventory(o),
         members: o.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: o.roles[m.id] || "miembro" })),
         orders: o.orders.slice(-3), chronicle: o.chronicle.slice(-8),
       })),

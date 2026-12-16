@@ -7,6 +7,7 @@
 // Para sumar una estructura que cubre una necesidad: ponerle serves: [{ need, how }] en STRUCTURES, con un how de USOS.
 // Para sumar una forma de uso nueva: agregarla a USOS (con su reach, cuándo sirve y qué acciones hacer).
 import { FOOD, RECIPES } from "./world.js";
+import { worstWound, supplyFor } from "./wounds.js";
 
 // Lo que le puede faltar a un habitante. desc: lo que lee el enano.
 export const NEEDS = {
@@ -15,6 +16,7 @@ export const NEEDS = {
   calor: "no pasar frío (da hambre y enferma)",
   animo: "levantar el ánimo",
   refugio: "esconderse de una criatura brava",
+  curacion: "tratar una herida que sangra o se infectó (con lo que pide: venda, tablilla o ungüento)",
 };
 
 const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
@@ -45,6 +47,11 @@ export const USOS = {
     ok: (w, a) => realFoods(a.inventory || {}).length > 0,
     steps: (w, a) => [{ action: "eat", args: { item: realFoods(a.inventory).sort((p, q) => FOOD[p] - FOOD[q])[0] } }],
   },
+  sacar_cura: {
+    desc: "sacar lo que pide tu herida (withdraw) y tratarte (treat)", reach: 1, gain: 2,
+    ok: (w, a, st) => !!cureIn(w, a, st) && mayWithdraw(w, a, st),
+    steps: (w, a, st) => [{ action: "withdraw", args: { item: cureIn(w, a, st), qty: 1 } }, { action: "treat", args: { who: a.name } }],
+  },
   arrimarse: { desc: "quedarse cerca (a 3 o menos)", reach: 2, gain: 1, ok: () => true, steps: () => [] },
   rezar: {
     desc: "quedarse cerca un rato", reach: 2, gain: 1,
@@ -58,6 +65,14 @@ export const USOS = {
   },
 };
 
+// Lo que pide la herida más urgente (si sangra o está infectada), si este cofre lo tiene y el herido no lo lleva encima.
+function cureIn(w, a, st) {
+  const wd = worstWound(a);
+  if (!wd || !(wd.bleeding || wd.infected)) return null;
+  const need = supplyFor(wd);
+  if (!need || (a.inventory?.[need] || 0) > 0) return null;
+  return (w.chests[w.key(st.x, st.y)]?.[need] || 0) > 0 ? need : null;
+}
 // La comida que más llena de un cofre: [item, cantidad] o null.
 function bestStored(w, st) {
   const store = w.chests[w.key(st.x, st.y)] || {};

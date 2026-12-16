@@ -303,9 +303,10 @@ function draw() {
   const inView = (x, y, m = 1) => x >= x0 - m && x < x1 + m && y >= y0 - m && y < y1 + m;
 
   // territorio de cada fortaleza: un cuadro de su color, como las zonas de los juegos de colonias
-  const R = 10;
+  // el radio crece con el renombre del pueblo (lo manda el mundo en f.radius)
+  const rad = f => f.radius || 10;
   for (const f of fortsHere()) {
-    const col = fortCol(f), fy = f.y - off();
+    const col = fortCol(f), fy = f.y - off(), R = rad(f);
     ctx.globalAlpha = .08; ctx.fillStyle = col; ctx.fillRect(X(f.x - R), Y(fy - R), (2 * R + 1) * c, (2 * R + 1) * c);
     ctx.globalAlpha = .65; ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
     ctx.strokeRect(X(f.x - R), Y(fy - R), (2 * R + 1) * c, (2 * R + 1) * c); ctx.setLineDash([]); ctx.globalAlpha = 1;
@@ -314,7 +315,7 @@ function draw() {
   // construcciones: primero los pisos, después el resto; los muros se unen con los de al lado
   const structs = state.structures.filter(here).map(s => ({ ...s, y: s.y - off() }));
   const wallAt = new Set(structs.filter(s => WALLS.has(s.type)).map(skey));
-  const fortOf = s => fortsHere().find(f => Math.max(Math.abs(f.x - s.x), Math.abs((f.y - off()) - s.y)) <= R);
+  const fortOf = s => fortsHere().find(f => Math.max(Math.abs(f.x - s.x), Math.abs((f.y - off()) - s.y)) <= rad(f));
   for (const pass of [0, 1]) for (const s of structs) {
     if ((s.type === "floor" || s.type === "plot") !== (pass === 0) || !inView(s.x, s.y)) continue;
     const f = s.type === "banner" ? fortOf(s) : null; if (f) s.fortCol = fortCol(f);
@@ -345,7 +346,7 @@ function draw() {
   for (const f of fortsHere()) {
     const label = `${f.name} · ${f.prestige} ✦`, fy = f.y - off();
     ctx.font = "bold 12px ui-monospace, Consolas, monospace"; const w = ctx.measureText(label).width + 12;
-    const lx = X(f.x - R), ly = Y(fy - R) - 20;
+    const lx = X(f.x - rad(f)), ly = Y(fy - rad(f)) - 20;
     ctx.fillStyle = "#14110fdd"; ctx.fillRect(lx, ly, w, 17);
     ctx.fillStyle = fortCol(f); ctx.fillRect(lx, ly, 3, 17);
     ctx.textAlign = "left"; ctx.fillStyle = "#e8dcc8"; ctx.fillText(label, lx + 8, ly + 13);
@@ -453,7 +454,7 @@ const inv = i => Object.entries(i || {}).map(([k, n]) => `${n} ${k}`).join(", ")
 // cuántas cosas de cada tipo hay dentro del territorio de una fortaleza
 function builtIn(f) {
   const n = {};
-  for (const s of state.structures) if (s.type !== "ruin" && levelOf(s) === levelOf(f) && Math.max(Math.abs(f.x - s.x), Math.abs(f.y - s.y)) <= 10) n[s.type] = (n[s.type] || 0) + 1;
+  for (const s of state.structures) if (s.type !== "ruin" && levelOf(s) === levelOf(f) && Math.max(Math.abs(f.x - s.x), Math.abs(f.y - s.y)) <= (f.radius || 10)) n[s.type] = (n[s.type] || 0) + 1;
   const order = Object.keys(SNAME);
   return Object.entries(n).sort((p, q) => order.indexOf(p[0]) - order.indexOf(q[0])).map(([k, v]) => `${v} ${SNAME[k] || k}`).join(", ") || "todavía nada construido";
 }
@@ -492,6 +493,7 @@ function panels() {
      <div class="muted">${esc(f.type)} · ${esc(f.region)} · fundada por ${esc(f.founder)}</div>
      ${pueblosEn(f)}
      <div class="built">🏗 ${esc(builtIn(f))}</div>
+     <div class="built">📦 ${esc(inv(f.inventory))} <span class="muted">· territorio: radio ${f.radius || 10} (renombre ${f.renown ?? 0})</span></div>
      <div>${f.members.map(m => `${esc(m.name)}${m.role !== "miembro" ? ` <span class="muted">(${esc(m.role)})</span>` : ""}`).join(", ") || '<span class="muted">abandonada</span>'}</div>
      ${f.orders.length ? `<div class="order">📜 ${esc(f.orders.at(-1).by)}: ${esc(f.orders.at(-1).text)}</div>` : ""}
      <details><summary class="muted">crónica</summary>${f.chronicle.slice().reverse().map(e => `<div><span class="t">${esc(e.clock)}</span> ${e.by ? `<i>${esc(e.by)}:</i> ` : ""}${esc(e.text)}</div>`).join("")}</details></div>`).join("") || '<span class="muted">Ninguna todavía.</span>';
@@ -524,7 +526,7 @@ function detail() {
   if (selected.kind === "a") d.innerHTML = `<b style="color:${agentCol(o)}">${esc(o.alive ? agentLabel(o) : o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\n${o.reino ? `${esc(cargoText(o))}\n` : ""}En (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}${o.rank ? ` · ${esc(o.rank)} (estima ${o.estima})` : ""}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\n<div id="hist" class="muted">cargando…</div>`;
   if (selected.kind === "a") loadHistory(o.id);
   else if (selected.kind === "s") {
-    const f = state.fortresses.find(f => levelOf(f) === levelOf(o) && Math.max(Math.abs(f.x - o.x), Math.abs(f.y - o.y)) <= 10);
+    const f = state.fortresses.find(f => levelOf(f) === levelOf(o) && Math.max(Math.abs(f.x - o.x), Math.abs(f.y - o.y)) <= (f.radius || 10));
     const r = recent.find(r => r.x === o.x && r.y === o.y);
     d.innerHTML = o.type === "ruin" ? `<b>${esc(o.name)}</b>${o.searched ? " (ya revisadas)" : ""}\nRuinas de los antiguos. Quien las revisa puede encontrar una reliquia.`
       : `<b>${esc(SNAME[o.type] || o.type)}</b> de ${esc(o.by)}\nEn (${o.x},${o.y})${f ? ` · dentro de ${esc(f.name)}` : " · fuera de toda fortaleza"}${r ? `\nLa viste aparecer: ${esc(r.clock)}` : ""}`;

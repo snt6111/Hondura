@@ -51,10 +51,23 @@ export function fleeTarget(o, c, avoid = []) {
   if (r && r.steps > 0 && o.danger.creature === c.id && !skip.has(`${r.x},${r.y}`)) return { x: r.x, y: r.y };
   const rows = o.map?.rows, tl = o.map?.top_left;
   if (!rows || !tl) return null;
+  // solo casillas a las que se llega caminando por lo que se ve (antes elegía una del otro lado del agua o de la roca,
+  // el mundo contestaba "No hay camino" y el enano se quedaba probando casillas vecinas hasta que lo mataban)
+  const reach = new Set(), q = [[o.you.x - tl.x, o.you.y - tl.y]];
+  const ok = (i, j) => j >= 0 && j < rows.length && i >= 0 && i < rows[j].length && (WALKABLE.has(rows[j][i]) || "@dm".includes(rows[j][i]) || (i === o.you.x - tl.x && j === o.you.y - tl.y));
+  if (ok(...q[0])) reach.add(`${q[0][0]},${q[0][1]}`);
+  while (q.length) {
+    const [i, j] = q.shift();
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const ni = i + di, nj = j + dj, k = `${ni},${nj}`;
+      if (reach.has(k) || !ok(ni, nj)) continue;
+      reach.add(k); q.push([ni, nj]);
+    }
+  }
   let best = null, bestScore = -Infinity;
   for (let j = 0; j < rows.length; j++) {
     for (let i = 0; i < rows[j].length; i++) {
-      if (!WALKABLE.has(rows[j][i])) continue;
+      if (!WALKABLE.has(rows[j][i]) || (reach.size && !reach.has(`${i},${j}`))) continue;
       const p = { x: tl.x + i, y: tl.y + j };
       if (skip.has(`${p.x},${p.y}`)) continue;
       const score = cheb(p, c) * 2 - cheb(p, o.you) * 0.5;
@@ -166,6 +179,20 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
 
   // sin peligro cerca: se olvidan las huidas fallidas
   if (s.fleeFails || s.fleeBad?.length || s.fleeHealth0 != null) { s.fleeFails = 0; s.fleeBad = []; s.fleeHealth0 = null; }
+
+  // 1b. Herida que sangra o se infectó (you.treat_with dice qué pide): se trata ya, por reglas y sin llamar al modelo.
+  //     Si lleva lo que pide (o alcanza con las manos), se trata solo; si no, va a lo que cubre la curación (el cofre de la
+  //     casa con vendas: saca una y se trata); si no hay, sin hacer nada, se acuesta en una cama a esperar que pare.
+  //     Corta lo que esté haciendo, menos pelear, dormir o ya estar tratándose. Reintenta cada 6 ticks como mucho.
+  //     Antes nadie se curaba: Durni y Kelda murieron desangrados con cortes sin vendar.
+  const tw = you.treat_with;
+  if (tw && !/^pelear|^tratar|dorm/i.test(you.doing || "") && !((o.time?.tick ?? 0) - (s.healTry ?? -99) < 6)) {
+    s.healTry = o.time?.tick ?? 0;
+    if (tw === "las manos" || (you.inventory?.[tw] || 0) > 0) return { act: "treat", args: { who: you.name }, why: `herida: tratarse (${tw})` };
+    const u = usar(o, "curacion", cfg.needFar, `herida: buscar ${tw}`);
+    if (u) return u;
+    if (idle) { const b = usar(o, "descanso", cfg.needFar, "herida: acostarse a esperar que pare"); if (b) return b; }
+  }
 
   // 2. Comer (reflejo): con hambre y comida encima. Si está ocupado, espera a tener mucha hambre.
   const foods = foodsOf(you.inventory, ctx.food);
