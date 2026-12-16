@@ -24,6 +24,12 @@
   #recent .row span:first-child { display:flex; align-items:center; gap:6px; }
   #recent img { width:16px; height:16px; image-rendering:pixelated; }
   .fort .built { color:var(--dim); font-size:12px; margin-top:2px; }
+  .reino { border-left:3px solid; padding:2px 0 6px 8px; margin-bottom:8px; }
+  .reino .rhead { font-weight:700; letter-spacing:.03em; }
+  .reino .rsub { font-size:12px; margin-bottom:2px; }
+  #agents .row > span:first-child { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  #agents .row > span:last-child { white-space:nowrap; flex-shrink:0; }
+  #agents .papel { font-size:11px; }
   canvas { image-rendering: pixelated; display:block; border:1px solid var(--line); cursor:crosshair; }
   #tip { position:fixed; pointer-events:none; background:#000d; border:1px solid var(--line); padding:6px 8px; max-width:320px; display:none; font-size:12px; z-index:5; }
   aside { border-left:1px solid var(--line); overflow:auto; background:var(--panel); }
@@ -141,7 +147,21 @@ function levels() {
 function setLevel(i) { LV = i; draw(); levels(); }
 
 function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
-const agentCol = a => a.alive ? `hsl(${hue(a.name)} 70% 65%)` : "#555";
+// Reinos de la colonia (ver agents/reino.js): cada pueblo con un color fuerte que se distingue bien de los otros;
+// el rey lleva corona y el heredero una flor de lis. Los agentes de afuera usan el color de su nombre y los que
+// quedaron sin rey (su estirpe cayó), gris.
+const REINO_COLS = ["#f0a830", "#4fb3ff", "#ff5f8a", "#6fdc6f", "#c58cff", "#ffe14a", "#3fd6c4", "#ff8c4a"];
+const CARGO_ICON = { rey: "♛", heredero: "⚜" };
+const reinoNames = () => [...new Set(state.agents.filter(a => a.reino).map(a => a.reino.name))].sort();
+const reinoCol = name => REINO_COLS[Math.max(0, reinoNames().indexOf(name)) % REINO_COLS.length];
+const enReino = a => a.reino && a.reino.cargo !== "disperso";
+const agentCol = a => !a.alive ? "#555" : enReino(a) ? reinoCol(a.reino.name) : a.reino ? "#a9a196" : `hsl(${hue(a.name)} 30% 72%)`;
+const agentLabel = a => `${enReino(a) && CARGO_ICON[a.reino.cargo] ? CARGO_ICON[a.reino.cargo] + " " : ""}${a.name}`;
+const cargoText = a => !a.reino ? "" : a.reino.cargo === "disperso" ? `sin rey (era del pueblo de ${a.reino.name})`
+  : `${a.reino.cargo}${a.reino.papel && a.reino.cargo !== "rey" ? ` · ${a.reino.papel}` : ""} del pueblo de ${a.reino.name}`;
+// color de una fortaleza: el del reino de su cabecilla, si es de la colonia
+const fortCol = f => { const k = f.members.find(m => m.role === "cabecilla"), a = k && state.agents.find(a => a.name === k.name && a.alive);
+  return a && enReino(a) ? reinoCol(a.reino.name) : `hsl(${hue(f.name)} 70% 65%)`; };
 
 // ---- fondo: una imagen de 1 píxel por casilla para cada piso; se rehace solo cuando llegan zonas nuevas ----
 const rgb = {}; for (const [k, v] of Object.entries(COLORS)) rgb[k] = [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
@@ -179,7 +199,7 @@ function tileDetail(ch, px, py, c) {
 // ---- construcciones: cada una con su dibujito, en una grilla de 8×8 que crece con el zoom ----
 function drawStruct(g, s, px, py, c, t, nb) {
   const u = c / 8, r = (x, y, w, h, col) => { if (col) g.fillStyle = col; g.fillRect(px + x * u, py + y * u, w * u, h * u); };
-  const fort = s.fortHue != null ? `hsl(${s.fortHue} 60% 55%)` : "#d4b34a";
+  const fort = s.fortCol || "#d4b34a";
   switch (s.type) {
     case "floor":
       r(0, 0, 8, 8, "#6e5232"); g.fillStyle = "#5a4228"; for (let i = 2; i < 8; i += 2) r(0, i, 8, 0.4); if (c >= 14) { r(3, 0, .4, 2); r(6, 2, .4, 2); r(2, 4, .4, 2); r(5, 6, .4, 2); } break;
@@ -285,10 +305,10 @@ function draw() {
   // territorio de cada fortaleza: un cuadro de su color, como las zonas de los juegos de colonias
   const R = 10;
   for (const f of fortsHere()) {
-    const h = hue(f.name), fy = f.y - off();
-    ctx.fillStyle = `hsla(${h} 60% 55% / .08)`; ctx.fillRect(X(f.x - R), Y(fy - R), (2 * R + 1) * c, (2 * R + 1) * c);
-    ctx.strokeStyle = `hsla(${h} 60% 60% / .65)`; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
-    ctx.strokeRect(X(f.x - R), Y(fy - R), (2 * R + 1) * c, (2 * R + 1) * c); ctx.setLineDash([]);
+    const col = fortCol(f), fy = f.y - off();
+    ctx.globalAlpha = .08; ctx.fillStyle = col; ctx.fillRect(X(f.x - R), Y(fy - R), (2 * R + 1) * c, (2 * R + 1) * c);
+    ctx.globalAlpha = .65; ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+    ctx.strokeRect(X(f.x - R), Y(fy - R), (2 * R + 1) * c, (2 * R + 1) * c); ctx.setLineDash([]); ctx.globalAlpha = 1;
   }
 
   // construcciones: primero los pisos, después el resto; los muros se unen con los de al lado
@@ -297,7 +317,7 @@ function draw() {
   const fortOf = s => fortsHere().find(f => Math.max(Math.abs(f.x - s.x), Math.abs((f.y - off()) - s.y)) <= R);
   for (const pass of [0, 1]) for (const s of structs) {
     if ((s.type === "floor" || s.type === "plot") !== (pass === 0) || !inView(s.x, s.y)) continue;
-    const f = s.type === "banner" ? fortOf(s) : null; if (f) s.fortHue = hue(f.name);
+    const f = s.type === "banner" ? fortOf(s) : null; if (f) s.fortCol = fortCol(f);
     const nb = { n: wallAt.has(`${s.x},${s.y - 1}`), s: wallAt.has(`${s.x},${s.y + 1}`), w: wallAt.has(`${s.x - 1},${s.y}`), e: wallAt.has(`${s.x + 1},${s.y}`) };
     drawStruct(ctx, s, X(s.x), Y(s.y), c, t, nb);
   }
@@ -327,7 +347,7 @@ function draw() {
     ctx.font = "bold 12px ui-monospace, Consolas, monospace"; const w = ctx.measureText(label).width + 12;
     const lx = X(f.x - R), ly = Y(fy - R) - 20;
     ctx.fillStyle = "#14110fdd"; ctx.fillRect(lx, ly, w, 17);
-    ctx.fillStyle = `hsl(${hue(f.name)} 70% 65%)`; ctx.fillRect(lx, ly, 3, 17);
+    ctx.fillStyle = fortCol(f); ctx.fillRect(lx, ly, 3, 17);
     ctx.textAlign = "left"; ctx.fillStyle = "#e8dcc8"; ctx.fillText(label, lx + 8, ly + 13);
   }
 
@@ -337,17 +357,32 @@ function draw() {
     ctx.fillStyle = c0.asleep ? "#7a3a30" : "#ff5a3c";
     ctx.beginPath(); ctx.moveTo(px + c / 2, py + 1); ctx.lineTo(px + c - 1, py + c - 1); ctx.lineTo(px + 1, py + c - 1); ctx.fill();
   }
-  // habitantes: un círculo de su color, el nombre y lo que están haciendo
-  for (const a of state.agents.filter(here)) {
-    const px = X(a.x), py = Y(a.y - off()), col = agentCol(a);
-    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px + c / 2, py + c / 2, Math.max(3, c / 2.2), 0, 7); ctx.fill();
-    ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke();
+  // habitantes: un círculo del color de su pueblo, el nombre y lo que están haciendo. Primero los círculos; después los
+  // nombres, empezando por los reyes, y cada nombre busca un lugar libre (derecha, izquierda, arriba, abajo) para no
+  // pisarse con otro cuando están todos juntos; si no hay lugar, queda solo el círculo (se ve al pasar el mouse).
+  const PRI = a => !a.alive ? 9 : !enReino(a) ? 3 : { rey: 0, heredero: 1 }[a.reino.cargo] ?? 2;
+  const gente = state.agents.filter(here).sort((p, q) => PRI(p) - PRI(q));
+  for (const a of gente.slice().reverse()) {
+    const px = X(a.x), py = Y(a.y - off()), col = agentCol(a), rey = a.alive && enReino(a) && a.reino.cargo === "rey";
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px + c / 2, py + c / 2, Math.max(rey ? 4.5 : 3, c / (rey ? 1.7 : 2.2)), 0, 7); ctx.fill();
+    ctx.strokeStyle = rey ? "#fff3c4" : "#000"; ctx.lineWidth = rey ? 2.5 : 1.5; ctx.stroke();
+  }
+  const used = [];
+  const free = r => !used.some(u => r.x < u.x + u.w && u.x < r.x + r.w && r.y < u.y + u.h && u.y < r.y + r.h);
+  for (const a of gente) {
     if (!a.alive) continue;
-    const icon = c >= 9 ? actIcon(a.doing) : null;
-    ctx.font = "bold 11px ui-monospace, Consolas, monospace"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-    const tw = ctx.measureText(a.name).width, lx = px + c + 3, ly = py + c / 2;
-    ctx.fillStyle = "#000a"; ctx.fillRect(lx - 2, ly - 7, tw + 4 + (icon ? 16 : 0), 14);
-    ctx.fillStyle = col; ctx.fillText(a.name, lx, ly);
+    const px = X(a.x), py = Y(a.y - off()), col = agentCol(a), rey = enReino(a) && a.reino.cargo === "rey";
+    const icon = c >= 9 ? actIcon(a.doing) : null, label = agentLabel(a);
+    ctx.font = `bold ${rey ? 12 : 11}px ui-monospace, Consolas, monospace`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    const tw = ctx.measureText(label).width, w = tw + 4 + (icon ? 16 : 0), cy = py + c / 2;
+    const spots = [[px + c + 1, cy - 7], [px - w - 1, cy - 7], [px + c / 2 - w / 2, py - 15], [px + c / 2 - w / 2, py + c + 1]];
+    const at = spots.map(([x, y]) => ({ x, y, w, h: 14 })).find(free);
+    if (!at) continue;
+    used.push(at);
+    const lx = at.x + 2, ly = at.y + 7;
+    ctx.fillStyle = "#000c"; ctx.fillRect(at.x, at.y, w, 14);
+    if (enReino(a)) { ctx.fillStyle = col; ctx.fillRect(at.x, at.y + 12, tw + 4, 2); } // subrayado del color de su pueblo
+    ctx.fillStyle = col; ctx.fillText(label, lx, ly);
     if (icon) { ctx.font = "11px 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"; ctx.fillText(icon, lx + tw + 3, ly + 1); }
   }
   if (selected) {
@@ -373,11 +408,11 @@ function drawMini() {
   const S = mini.width / Math.max(state.w, state.h);
   mctx.imageSmoothingEnabled = false; mctx.fillStyle = "#070606"; mctx.fillRect(0, 0, mini.width, mini.height);
   mctx.globalAlpha = .85; mctx.drawImage(base(LV), 0, 0, state.w * S, state.h * S); mctx.globalAlpha = 1;
-  for (const f of fortsHere()) { mctx.strokeStyle = `hsl(${hue(f.name)} 70% 65%)`; mctx.lineWidth = 2; mctx.strokeRect((f.x - 10) * S, (f.y - off() - 10) * S, 21 * S, 21 * S); }
+  for (const f of fortsHere()) { mctx.strokeStyle = fortCol(f); mctx.lineWidth = 2; mctx.strokeRect((f.x - 10) * S, (f.y - off() - 10) * S, 21 * S, 21 * S); }
   mctx.fillStyle = "#e8e0d0"; for (const s of state.structures) if (here(s) && s.type !== "ruin") mctx.fillRect(s.x * S, (s.y - off()) * S, Math.max(1, S), Math.max(1, S));
   const ph = (performance.now() % 1600) / 1600;
   for (const r of recent) if (levelOf(r) === LV && Date.now() - r.at < PULSE_MS) { mctx.strokeStyle = `rgba(240,201,106,${1 - ph})`; mctx.beginPath(); mctx.arc(r.x * S, (r.y - off()) * S, 3 + ph * 6, 0, 7); mctx.stroke(); }
-  for (const a of state.agents.filter(a => a.alive && here(a))) { mctx.fillStyle = agentCol(a); mctx.fillRect(a.x * S - 1.5, (a.y - off()) * S - 1.5, 3, 3); }
+  for (const a of state.agents.filter(a => a.alive && here(a))) { const k = enReino(a) && a.reino.cargo === "rey" ? 5 : 3; mctx.fillStyle = agentCol(a); mctx.fillRect(a.x * S - k / 2, (a.y - off()) * S - k / 2, k, k); }
   mctx.strokeStyle = "#fff"; mctx.lineWidth = 1; mctx.strokeRect(camX * S, camY * S, VW / CELL * S, VH / CELL * S);
 }
 
@@ -429,16 +464,33 @@ function swatch(type) {
   x.fillStyle = "#2f4a2a"; x.fillRect(0, 0, 32, 32); drawStruct(x, { type, x: 0, y: 0 }, 0, 0, 32, 0, {});
   return swatches[type] = g.toDataURL();
 }
+// qué pueblos viven en una fortaleza: si hay más de uno, se ve que un rey vive en la casa de otro
+function pueblosEn(f) {
+  const ns = [...new Set(f.members.map(m => state.agents.find(a => a.name === m.name && a.alive)).filter(a => a && enReino(a)).map(a => a.reino.name))];
+  return ns.length ? `<div>Pueblos: ${ns.map(n => `<b style="color:${reinoCol(n)}">${esc(n)}</b>`).join(", ")}${ns.length > 1 ? ' <span class="muted">(comparten casa)</span>' : ""}</div>` : "";
+}
 function panels() {
   document.getElementById("clock").textContent = `${state.clock}${state.night ? " · noche" : ""} · tick ${state.tick}`;
-  const alive = state.agents.filter(a => a.alive).sort((p, q) => p.name.localeCompare(q.name));
-  const dead = state.agents.filter(a => !a.alive);
-  document.getElementById("agents").innerHTML = (alive.concat(dead).map(a =>
-    `<div class="row ${a.alive ? "" : "dead"}" data-a="${a.id}"><span style="color:${a.alive ? agentCol(a) : ""}">${esc(a.name)}${a.online ? "" : ' <span class="muted">(ausente)</span>'}</span>
-     <span>${a.renown ? `<span class="muted">★${a.renown}</span> ` : ""}${a.alive ? `♥${bar(a.health, 1)} ⚡${bar(a.energy, 1)} 🍖${bar(a.hunger, 0)}` : "muerto"}</span></div>`).join("")) || '<span class="muted">Todavía no llegó ningún agente.</span>';
+  // agrupados por pueblo: primero el rey, después el heredero y los seguidores; al final los de afuera y los muertos
+  const alive = state.agents.filter(a => a.alive), dead = state.agents.filter(a => !a.alive);
+  const ORD = { rey: 0, heredero: 1, seguidor: 2 };
+  const row = a => `<div class="row ${a.alive ? "" : "dead"}" data-a="${a.id}"><span style="color:${a.alive ? agentCol(a) : ""}">${esc(a.alive ? agentLabel(a) : a.name)}${a.alive && enReino(a) && a.reino.cargo !== "rey" && a.reino.papel ? ` <span class="muted papel">${esc(a.reino.cargo === "heredero" ? "heredero" : a.reino.papel)}</span>` : ""}${a.online ? "" : ' <span class="muted">(ausente)</span>'}</span>
+     <span>${a.renown ? `<span class="muted">★${a.renown}</span> ` : ""}${a.alive ? `♥${bar(a.health, 1)} ⚡${bar(a.energy, 1)} 🍖${bar(a.hunger, 0)}` : "muerto"}</span></div>`;
+  const groups = reinoNames().map(n => {
+    const gente = alive.filter(a => enReino(a) && a.reino.name === n).sort((p, q) => ORD[p.reino.cargo] - ORD[q.reino.cargo] || p.name.localeCompare(q.name));
+    const rey = gente.find(a => a.reino.cargo === "rey");
+    if (!gente.length) return "";
+    const casa = rey?.fortress ? `${rey.role === "cabecilla" ? "encabeza" : "vive en"} ${esc(rey.fortress)}` : "sin fortaleza";
+    return `<div class="reino" style="border-color:${reinoCol(n)}"><div class="rhead" style="color:${reinoCol(n)}">Pueblo de ${esc(n)}</div>
+      <div class="muted rsub">${rey ? `${casa} · ${gente.length} ${gente.length === 1 ? "habitante" : "habitantes"}` : "sin rey: espera una estirpe nueva"}</div>${gente.map(row).join("")}</div>`;
+  }).join("");
+  const otros = alive.filter(a => !enReino(a)).sort((p, q) => p.name.localeCompare(q.name));
+  document.getElementById("agents").innerHTML = (groups + (otros.length ? `<div class="reino" style="border-color:var(--line)"><div class="rhead muted">Sin reino</div>${otros.map(row).join("")}</div>` : "") + dead.map(row).join(""))
+    || '<span class="muted">Todavía no llegó ningún agente.</span>';
   document.getElementById("forts").innerHTML = state.fortresses.sort((p, q) => q.prestige - p.prestige).map(f =>
     `<div class="fort"><div class="row"><b>${esc(f.name)}</b><span>${f.prestige} ✦</span></div>
      <div class="muted">${esc(f.type)} · ${esc(f.region)} · fundada por ${esc(f.founder)}</div>
+     ${pueblosEn(f)}
      <div class="built">🏗 ${esc(builtIn(f))}</div>
      <div>${f.members.map(m => `${esc(m.name)}${m.role !== "miembro" ? ` <span class="muted">(${esc(m.role)})</span>` : ""}`).join(", ") || '<span class="muted">abandonada</span>'}</div>
      ${f.orders.length ? `<div class="order">📜 ${esc(f.orders.at(-1).by)}: ${esc(f.orders.at(-1).text)}</div>` : ""}
@@ -469,7 +521,7 @@ function detail() {
   const o = findSel(), d = document.getElementById("detail");
   if (!o) { d.className = "muted"; d.textContent = "Tocá un habitante o una criatura en el mapa."; return; }
   d.className = "";
-  if (selected.kind === "a") d.innerHTML = `<b style="color:${agentCol(o)}">${esc(o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\nEn (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}${o.rank ? ` · ${esc(o.rank)} (estima ${o.estima})` : ""}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\n<div id="hist" class="muted">cargando…</div>`;
+  if (selected.kind === "a") d.innerHTML = `<b style="color:${agentCol(o)}">${esc(o.alive ? agentLabel(o) : o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\n${o.reino ? `${esc(cargoText(o))}\n` : ""}En (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}${o.rank ? ` · ${esc(o.rank)} (estima ${o.estima})` : ""}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\n<div id="hist" class="muted">cargando…</div>`;
   if (selected.kind === "a") loadHistory(o.id);
   else if (selected.kind === "s") {
     const f = state.fortresses.find(f => levelOf(f) === levelOf(o) && Math.max(Math.abs(f.x - o.x), Math.abs(f.y - o.y)) <= 10);
@@ -506,7 +558,7 @@ function hover(e) {
   const { x, y } = cellAt(e), tip = document.getElementById("tip");
   if (x < 0 || y < off() || x >= state.w || y >= off() + state.h) { tip.style.display = "none"; return; }
   const a = state.agents.find(a => a.x === x && a.y === y), c = state.creatures.find(c => c.x === x && c.y === y), s = state.structures.find(s => s.x === x && s.y === y);
-  tip.innerHTML = `(${x},${y}) ${NAMES[tileAt(x, y)] || ""}${s ? (s.type === "ruin" ? ` · ${esc(s.name)}${s.searched ? " (revisadas)" : ""}` : ` · <b>${esc(SNAME[s.type] || s.type)}</b> de ${esc(s.by)}`) : ""}${a ? `<br><b>${esc(a.name)}</b>: ${esc(a.doing || "nada")}` : ""}${c ? `<br><b style="color:#ff5a3c">${esc(c.species)}</b>` : ""}`;
+  tip.innerHTML = `(${x},${y}) ${NAMES[tileAt(x, y)] || ""}${s ? (s.type === "ruin" ? ` · ${esc(s.name)}${s.searched ? " (revisadas)" : ""}` : ` · <b>${esc(SNAME[s.type] || s.type)}</b> de ${esc(s.by)}`) : ""}${a ? `<br><b style="color:${agentCol(a)}">${esc(agentLabel(a))}</b>${a.reino ? ` <span class="muted">${esc(cargoText(a))}</span>` : ""}: ${esc(a.doing || "nada")}` : ""}${c ? `<br><b style="color:#ff5a3c">${esc(c.species)}</b>` : ""}`;
   tip.style.display = "block"; tip.style.left = e.clientX + 14 + "px"; tip.style.top = e.clientY + 10 + "px";
 }
 cv.addEventListener("pointerleave", () => document.getElementById("tip").style.display = "none");
@@ -525,7 +577,7 @@ resize();
 // leyenda: el terreno con su color y cada construcción con su dibujito
 function legend() {
   document.getElementById("legend").innerHTML = Object.entries(NAMES).map(([k, n]) => `<span><i class="sw" style="background:${COLORS[k]}"></i>${n}</span>`).join("") +
-    '<span><i class="sw" style="background:#ff5a3c"></i>criatura</span><span>● habitante</span><br>' +
+    '<span><i class="sw" style="background:#ff5a3c"></i>criatura</span><span>● habitante (del color de su pueblo)</span><span>♛ rey</span><span>⚜ heredero</span><br>' +
     Object.entries(SNAME).filter(([k]) => k !== "stairs_up").map(([k, n]) => `<span><img class="sw" src="${swatch(k)}" alt="">${n}</span>`).join("") +
     '<span><i class="sw" style="border:2px solid #f0c96a;border-radius:50%"></i>nuevo</span>';
 }

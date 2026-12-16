@@ -286,6 +286,18 @@ export function cargoPendiente(o, reino) {
   return null;
 }
 
+// ---------- lo que ve el observador ----------
+// El reino y el cargo de un habitante del pueblo, como se lo manda la colonia al mundo (POST /api/reino) para que la web
+// pinte a cada pueblo de su color y marque al rey y al heredero. No va en lo que percibe el enano: no gasta tokens.
+export function cargoDe(reino, name) {
+  const n = String(name || "").toLowerCase();
+  if (reino.rey && reino.rey.name.toLowerCase() === n) return { name: reino.base, cargo: "rey", papel: null };
+  const s = reino.seguidores.find(x => x.name.toLowerCase() === n);
+  if (!s) return null;
+  if (s.disperso) return { name: reino.base, cargo: "disperso", papel: null };
+  return { name: reino.base, cargo: s.name === reino.heredero ? "heredero" : "seguidor", papel: s.papel };
+}
+
 // ---------- sucesión ----------
 // Qué pasa cuando muere el rey: se corona el heredero (si vive) o la estirpe termina.
 export function sucesion(reino, muerto, herederoVivo, now = Date.now()) {

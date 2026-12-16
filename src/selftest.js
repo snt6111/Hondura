@@ -1102,6 +1102,31 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.ok(!g.act(D, "demolish", { x: c.x + 2, y: c.y + 2 }).ok, "las escaleras no se derriban");
 }
 
+// Reinos de la colonia: el mundo guarda el pueblo y el cargo de cada uno para el observador (no lo percibe el enano)
+{
+  const g = World.create(77);
+  const K = g.agents[g.join("Tolmo", "", { reino: { name: "Tolmo", cargo: "rey" } }).id];
+  const S = g.agents[g.join("Inge", "", { reino: { name: "Tolmo", cargo: "seguidor", papel: "guardia" } }).id];
+  const E = g.agents[g.join("Visita", "").id];
+  assert.ok(g.log.some(e => e.type === "crown" && /Tolmo es rey del pueblo de Tolmo/.test(e.text)), "llegar como rey queda en la crónica");
+  const snap = g.snapshot().agents, live = g.liveFrame().frame.agents;
+  assert.deepEqual(snap.find(a => a.id === S.id).reino, { name: "Tolmo", cargo: "seguidor", papel: "guardia" });
+  assert.equal(live.find(a => a.id === K.id).reino.cargo, "rey", "el cuadro en vivo también lo lleva");
+  assert.equal(snap.find(a => a.id === E.id).reino, null, "un agente de afuera no tiene reino");
+  assert.equal(g.observe(S).you.reino, undefined, "el enano no lo percibe: no suma tokens");
+  let r = g.setReino(S, "Tolmo", "príncipe");
+  assert.ok(!r.ok && /Opciones: rey, heredero/.test(r.message), "un cargo desconocido dice cuáles hay");
+  assert.ok(g.setReino(S, "Tolmo", "heredero", "artesano").ok);
+  K.alive = false;
+  assert.ok(!g.setReino(K, "Tolmo", "rey").ok, "un muerto no cambia de cargo");
+  const n = g.log.length;
+  assert.ok(g.setReino(S, "Tolmo", "rey").ok);
+  assert.ok(g.log.slice(n).some(e => e.type === "crown" && /Inge se corona rey/.test(e.text)), "la coronación del heredero queda en la crónica");
+  g.setReino(S, "Tolmo", "rey");
+  assert.equal(g.log.filter(e => e.type === "crown").length, 2, "repetir el mismo cargo no vuelve a anunciarlo");
+  assert.ok(g.setReino(S, "", "").ok && S.reino === null, "sin nombre, deja de ser de un reino");
+}
+
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);
 console.log("Crónica de Piedrahonda:"); for (const e of f.chronicle) console.log("  ", e.clock, e.text);

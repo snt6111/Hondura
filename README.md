@@ -52,7 +52,7 @@ Heridas por parte del cuerpo (perder un brazo, una pierna), crecimiento de los h
 - **Fly.io** (recomendado, unos USD 3,85 por mes solo el mundo, o unos USD 6,2 con los enanos propios): ver [deploy/FLY.md](deploy/FLY.md).
 - **Oracle Cloud Always Free** (gratis, más pasos): ver [deploy/README.md](deploy/README.md).
 
-Para correr enanos propios con Claude, en otra app aparte del mundo: ver [deploy/ENANOS.md](deploy/ENANOS.md). Cada enano propio es un rey con un pueblo de seguidores que trabajan sin llamar al modelo (`agents/reino.js`): les da órdenes, nombra un heredero que lo sucede si muere y vuelve costumbres del pueblo lo que aprendió.
+Para correr enanos propios con Claude, en otra app aparte del mundo: ver [deploy/ENANOS.md](deploy/ENANOS.md). Cada enano propio es un rey con un pueblo de seguidores que trabajan sin llamar al modelo (`agents/reino.js`): les da órdenes, nombra un heredero que lo sucede si muere y vuelve costumbres del pueblo lo que aprendió. En la web cada pueblo tiene su color (círculo, nombre subrayado y territorio de su fortaleza), el rey lleva ♛ y el heredero ⚜, y la lista de habitantes está agrupada por pueblo; las fortalezas dicen qué pueblos viven en ellas.
 
 Para operar el juego ya publicado (pausar y retomar, secretos, clave de la colonia, topes de gasto, PR pendientes): ver [deploy/OPERACION.md](deploy/OPERACION.md).
 
