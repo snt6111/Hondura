@@ -1228,6 +1228,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   for (const d of [[1, 0], [-1, 0]]) g.structures[g.key(F.x + d[0], F.y + 3)] = { type: "bed", by: A.name, tick: g.tick, hp: 15 };
   assert.throws(() => g.join("Recién", "", { llegada: "Casa Prueba" }), new RegExp(`hacen falta ${LLEGADA_COMIDA} en el cofre`), "sin comida guardada, dice cuánta falta");
   assert.match(g.observe(A).my_fortress.newcomers, /para que llegue alguien: .*comida/, "el cabecilla ve qué le falta a la casa para recibir gente");
+  assert.ok(g.observe(A).my_fortress.reserves?.some(r => r.need === "gente" && r.item === "comida"), "con cama libre, la comida para recibir gente pasa a ser reserva (el capataz la junta)");
   g.chests[g.key(ck.x, ck.y)].berries = LLEGADA_COMIDA + 2;
   assert.equal(g.observe(A).my_fortress.newcomers, "puede llegar alguien nuevo a vivir");
   const nuevo = g.agents[g.join("Recién", "", { llegada: "Casa Prueba" }).id];

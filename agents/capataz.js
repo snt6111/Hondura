@@ -388,16 +388,28 @@ function haulJob(K, o, cfg) {
 }
 
 // Reponer la reserva de la casa (my_fortress.reserves, de RESERVAS en src/world.js): fabricar lo que falta y guardarlo en el
-// cofre de la fortaleza. Se queda con uno encima (para él) y guarda el resto. Hoy: vendas, para cortar un sangrado.
+// cofre de la fortaleza. Se queda con uno encima (para él) y guarda el resto. Hoy: vendas, para cortar un sangrado, y, si la
+// casa tiene una cama libre, comida para recibir a alguien nuevo (así el pueblo crece solo cuando hay lugar).
 function reserveJob(K, o, cfg) {
   const f = fortressOf(o), r = o.my_fortress?.reserves?.[0];
   if (!f || !r) return null;
   const chest = (o.nearby_structures || []).filter(st => st.type === "chest" && cheb(st, f) <= 10).sort((p, q) => cheb(p, o.you) - cheb(q, o.you))[0];
   if (!chest) return null;
-  const have = o.you.inventory?.[r.item] || 0;
-  const falta = Math.min(3, r.want - r.have);
   const store = [{ action: "move_to", args: { x: chest.x, y: chest.y } }];
   const why = `reserva de la casa: ${r.item} (${r.have}/${r.want})`;
+  // comida (para recibir a alguien nuevo): guarda la que le sobra de su reserva encima, o sale a juntar bayas
+  if (r.item === "comida") {
+    const inv = o.you.inventory || {};
+    let sobra = realFood(inv, K.food) - cfg.foodReserve;
+    const steps = [];
+    for (const k of Object.keys(K.food).filter(k => K.food[k] >= 15 && inv[k] > 0).sort((p, q) => K.food[p] - K.food[q])) {
+      if (sobra <= 0) break;
+      const q = Math.min(inv[k], sobra); steps.push({ action: "deposit", args: { item: k, qty: q } }); sobra -= q;
+    }
+    return steps.length ? job([...store, ...steps.slice(0, 4)], why, "reserva:comida") : gatherJob("berries", 4, `${why}: juntar`);
+  }
+  const have = o.you.inventory?.[r.item] || 0;
+  const falta = Math.min(3, r.want - r.have);
   if (have >= 2) return job([...store, { action: "deposit", args: { item: r.item, qty: Math.min(have - 1, falta) } }], why, `reserva:${r.item}`);
   const make = makeJob(K, o, r.item, falta + 1 - have, cfg, why);
   if (!make || make.args.steps.length > cfg.maxSteps - 2) return make && { ...make, key: `reserva:${r.item}` };

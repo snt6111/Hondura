@@ -819,10 +819,14 @@ export class World {
   // Reservas que le faltan a la casa: [{ need, item, have, want, desc }] (vacío si están todas).
   reservesOf(f) {
     const chests = this.fortressChests(f);
-    return Object.entries(RESERVAS).map(([need, r]) => {
+    const out = Object.entries(RESERVAS).map(([need, r]) => {
       const have = chests.reduce((n, [, it]) => n + (it[r.item] || 0), 0), want = Math.max(r.min, r.por * f.members.length);
       return { need, item: r.item, have, want, desc: r.desc };
     }).filter(r => r.have < r.want);
+    // con una cama libre, la comida para recibir a alguien nuevo también es reserva de la casa (item "comida": cualquiera de verdad)
+    const g = this.arrivalStatus(f);
+    if (g.free_beds > 0 && g.food < LLEGADA_COMIDA) out.push({ need: "gente", item: "comida", have: g.food, want: LLEGADA_COMIDA, desc: "comida para recibir a alguien nuevo" });
+    return out;
   }
   // La línea "tu casa" de lo que percibe.
   homeView(a) {

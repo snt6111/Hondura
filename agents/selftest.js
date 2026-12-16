@@ -192,6 +192,8 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.deepEqual(res.args.steps.map(st => st.action), ["craft", "move_to", "deposit"], JSON.stringify(res.args.steps));
   assert.deepEqual(res.args.steps[0], { action: "craft", args: { recipe: "fiber_bandage" }, times: 3 });
   assert.deepEqual(res.args.steps.at(-1).args, { item: "bandage", qty: 2 }, "guarda 2 y se queda con 1");
+  const resFood = nextJob(K, { ...full, my_fortress: { ...full.my_fortress, reserves: [{ need: "gente", item: "comida", have: 2, want: 10 }] }, you: { ...full.you, inventory: { berries: 9 } } }, newCapatazState(), 1e9);
+  assert.deepEqual(resFood.args.steps.slice(1), [{ action: "deposit", args: { item: "berries", qty: 6 } }], "guarda la comida que le sobra para recibir gente");
   const resHas = nextJob(K, { ...full, you: { ...full.you, inventory: { berries: 6, bandage: 4 } } }, newCapatazState(), 1e9);
   assert.deepEqual(resHas.args.steps.map(st => st.action), ["move_to", "deposit"], "si ya tiene vendas, las guarda");
   w.chests[w.key(ch.x, ch.y)] = { bandage: 2 };
