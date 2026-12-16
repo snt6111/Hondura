@@ -168,6 +168,7 @@ export const RECIPES = {
   brew: { in: { berries: 3, water: 1, jar: 1 }, out: { brew: 2 }, ticks: 5, station: "campfire" },
   cloth_bandage: { in: { cloth: 1 }, out: { bandage: 3 }, ticks: 2, station: "loom" },
   splint: { in: { plank: 1 }, out: { splint: 1 }, ticks: 2 },
+  fiber_bandage: { in: { fiber: 2 }, out: { bandage: 1 }, ticks: 2 }, // venda de lino, sin taller: rinde menos que la de cuero
   salve: { in: { berries: 2, water: 1 }, out: { salve: 1 }, ticks: 3, station: "campfire" },
   herb_salve: { in: { herb: 2, water: 1 }, out: { salve: 2 }, ticks: 3, station: "campfire" },
   boil_water: { in: { dirty_water: 2 }, out: { water: 2 }, ticks: 2, station: "campfire" },
@@ -210,7 +211,7 @@ export const STRUCTURES = {
   door: { ch: "+", cost: { plank: 2 }, ticks: 3, passable: true, blocksCreatures: true, hp: 30, wooden: true, value: 2, use: "pasan habitantes, no criaturas: entrada del refugio", serves: [{ need: "refugio", how: "resguardarse" }] },
   floor: { ch: "=", cost: { plank: 1 }, ticks: 1, passable: true, hp: 10, wooden: true, value: 1, use: "en la superficie abriga a medias" },
   bed: { ch: "B", cost: { plank: 4 }, ticks: 5, passable: true, hp: 15, wooden: true, value: 3, use: "dormir rinde el doble", serves: [{ need: "descanso", how: "acostarse" }] },
-  chest: { ch: "C", cost: { plank: 4 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3, use: "guarda cosas para todos", serves: [{ need: "comida", how: "sacar_comida" }] },
+  chest: { ch: "C", cost: { plank: 4 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3, use: "guarda cosas para todos; la reserva de vendas de la casa va acá", serves: [{ need: "comida", how: "sacar_comida" }, { need: "curacion", how: "sacar_cura" }] },
   workshop: { ch: "W", cost: { plank: 4, stone: 2 }, ticks: 8, passable: true, hp: 30, wooden: true, value: 6, use: "taller: escudos, ballestas, vendas, joyas y más" },
   forge: { ch: "F", cost: { stone: 6 }, ticks: 8, passable: true, hp: 50, value: 8, use: "lingotes, armas y herramientas de metal; calienta", serves: [{ need: "calor", how: "arrimarse" }] },
   trap: { ch: "x", cost: { plank: 1, spear: 1 }, ticks: 4, passable: true, hp: 15, wooden: true, value: 2, trap: 10, use: "lastima a la criatura que la pisa" },
@@ -289,6 +290,20 @@ const FORT_RADIUS = 10;
 // pisos por los que anda cada tipo de criatura cuando usa una escalera (0 superficie, 1-3 abajo, 4 ladera, 5 cumbre)
 const CREATURE_FLOORS = { superficie: [0, DEPTHS + 1], rebaño: [0, DEPTHS + 1], cumbre: [0, DEPTHS + 1, DEPTHS + 2], caverna: [1, 2], profundidad: [2, 3] };
 const MAX_CREATURES = 40; // despiertas a la vez (las dormidas en cavernas no cuentan)
+// Ataques que se van: lo que llega de afuera (sendRaid) se queda RAID_STAY ticks; después deja de buscar pelea, se aleja
+// y desaparece cuando nadie lo ve. Antes se quedaban para siempre y se juntaban (9 bravas sueltas para 5 enanos vivos).
+export const RAID_STAY = TICKS_PER_DAY;
+// Tope de bravas sueltas en la superficie según cuánta gente vive: una cada HABITANTES_POR_BRAVA habitantes (mínimo una).
+export const HABITANTES_POR_BRAVA = 2;
+// Zona peligrosa: donde alguien murió atacado o desangrado. Dura ZONA_DIAS días; gather no elige recursos adentro si hay otros.
+export const ZONA_RADIO = 8, ZONA_DIAS = 3;
+// Llegada de gente a una casa (la usa la colonia para que un pueblo crezca): hace falta una cama libre adentro (más camas que
+// miembros) y LLEGADA_COMIDA de comida de verdad en sus cofres, que se gasta al recibir al recién llegado. Como mucho una
+// llegada cada LLEGADA_CADA ticks por casa. Así crecer es una decisión: cuesta tablas (la cama) y comida guardada.
+export const LLEGADA_COMIDA = 10, LLEGADA_CADA = TICKS_PER_DAY / 2;
+// Reservas de la casa: lo que conviene tener guardado en los cofres para cubrir una necesidad sin salir a buscarlo.
+// por: unidades por miembro, min: como mínimo. El capataz las repone solo (agents/capataz.js, reserveJob).
+export const RESERVAS = { curacion: { item: "bandage", por: 1, min: 2, desc: "vendas para cortar un sangrado" } };
 // Un recién llegado aparece donde no haya ninguna criatura que ataque a menos de esta distancia,
 // y un encargo no lo manda a un lugar con una criatura así de cerca.
 const SAFE_ARRIVAL_R = 15;
@@ -558,6 +573,10 @@ export class World {
   }
 
   awakeCreatures() { let n = 0; for (const c of Object.values(this.creatures)) if (!c.asleep) n++; return n; }
+  // Bravas despiertas y sin dueño en la superficie (las que cuentan para el tope de ataques).
+  surfaceHostiles() { let n = 0; for (const c of Object.values(this.creatures)) if (!c.asleep && !c.owner && levelOfY(c.y) === 0 && (this.speciesOf(c).aggro || 0) >= 1 && !this.speciesOf(c).tame) n++; return n; }
+  // La zona peligrosa vigente que cubre (x, y), o null.
+  dangerZoneAt(x, y) { return (this.dangerZones || []).find(z => z.until > this.tick && levelOfY(z.y) === levelOfY(y) && dist(z, { x, y }) <= ZONA_RADIO) || null; }
 
   // ---------- criaturas ----------
   spawnCreature(sp, x, y, extra = {}) {
@@ -775,6 +794,36 @@ export class World {
     if (a.goal?.special) return currentGoal(a);
     return this.colonyGoal(a) || currentGoal(a);
   }
+  // Cofres de una fortaleza (adentro de su territorio): [[clave, cosas]].
+  fortressChests(f) { return Object.entries(this.chests).filter(([k]) => { const [x, y] = k.split(",").map(Number); const st = this.structureAt(x, y); return colDist(f, { x, y }) <= FORT_RADIUS && st?.type === "chest" && !String(st.by || "").startsWith("restos"); }); } // los restos de un muerto no son de la casa
+  storedFood(f) { return this.fortressChests(f).reduce((n, [, it]) => n + Object.entries(it).filter(([k]) => FOOD[k] >= 15).reduce((m, [, q]) => m + q, 0), 0); }
+  // Saca n unidades de comida de verdad de los cofres de la casa, la que menos llena primero. Devuelve lo que sacó.
+  takeStoredFood(f, n) {
+    const out = {};
+    for (const [, it] of this.fortressChests(f)) for (const k of Object.keys(it).filter(k => FOOD[k] >= 15).sort((p, q) => FOOD[p] - FOOD[q])) {
+      const q = Math.min(it[k], n); if (q <= 0) continue;
+      it[k] -= q; if (!it[k]) delete it[k]; out[k] = (out[k] || 0) + q; n -= q;
+      if (n <= 0) return out;
+    }
+    return out;
+  }
+  // ¿Puede recibir a alguien nuevo? { ok, why, beds, free_beds, food, food_needed }
+  arrivalStatus(f) {
+    const beds = Object.entries(this.structures).filter(([k, s]) => s.type === "bed" && (() => { const [x, y] = k.split(",").map(Number); return colDist(f, { x, y }) <= FORT_RADIUS; })()).length;
+    const free = beds - f.members.length, food = this.storedFood(f);
+    const wait = f.lastArrival != null ? f.lastArrival + LLEGADA_CADA - this.tick : 0;
+    const why = f.members.length >= MAX_MEMBERS ? `está completa (${MAX_MEMBERS} miembros)` : free <= 0 ? `no tiene cama libre (${beds} camas, ${f.members.length} miembros): construí otra cama (build bed)`
+      : food < LLEGADA_COMIDA ? `tiene ${food} de comida guardada y para recibir a alguien hacen falta ${LLEGADA_COMIDA} en el cofre (deposit)` : wait > 0 ? `acaba de llegar alguien: faltan ${wait} ticks` : null;
+    return { ok: !why, why, beds, free_beds: Math.max(0, free), food, food_needed: LLEGADA_COMIDA };
+  }
+  // Reservas que le faltan a la casa: [{ need, item, have, want, desc }] (vacío si están todas).
+  reservesOf(f) {
+    const chests = this.fortressChests(f);
+    return Object.entries(RESERVAS).map(([need, r]) => {
+      const have = chests.reduce((n, [, it]) => n + (it[r.item] || 0), 0), want = Math.max(r.min, r.por * f.members.length);
+      return { need, item: r.item, have, want, desc: r.desc };
+    }).filter(r => r.have < r.want);
+  }
   // La línea "tu casa" de lo que percibe.
   homeView(a) {
     const f = this.fortressOf(a);
@@ -941,6 +990,15 @@ export class World {
     this.ensureHistory();
     this.trades ||= []; this.nextTrade ||= 1;
     this.hideStrongSurface();
+    this.dangerZones ||= [];
+    // mundos de antes de que los ataques se fueran: las bravas sueltas de la superficie se van en el próximo día
+    if (!this.raidsLeave) {
+      this.raidsLeave = true;
+      for (const c of Object.values(this.creatures)) {
+        if (c.asleep || c.owner || c.lair || c.cavern != null || c.raid || levelOfY(c.y) !== 0 || (this.speciesOf(c).aggro || 0) < 1 || this.speciesOf(c).tame) continue;
+        c.raid = { leaves: this.tick + Math.floor(Math.random() * RAID_STAY) };
+      }
+    }
     // especies de antes: se deduce la cubierta por la descripción y se suma lo que deja (escamas, pelaje, cuernos…)
     for (const sp of this.species) {
       if (sp.cover) continue;
@@ -1064,7 +1122,14 @@ export class World {
     // el heredero de alguien que murió siendo miembro nace en su fortaleza, si sigue en pie y tiene lugar
     const heirFort = opts.heirOf?.diedIn && this.fortresses[opts.heirOf.diedIn];
     const heirHome = heirFort && heirFort.members.length < MAX_MEMBERS ? heirFort : null;
-    const home = birth ? (parents.find(p => p.alive) || birth) : heirHome ? { x: heirHome.x, y: heirHome.y } : this.spawn;
+    // llegada a una casa (solo la colonia la pide): cama libre y comida guardada, que se gasta al recibirlo
+    const arrival = opts.llegada ? this.fortresses[String(opts.llegada).toLowerCase()] : null;
+    if (opts.llegada) {
+      if (!arrival) throw new Error("No existe esa fortaleza.");
+      const g = this.arrivalStatus(arrival);
+      if (!g.ok) throw new Error(`${arrival.name} no puede recibir a nadie todavía: ${g.why}.`);
+    }
+    const home = birth ? (parents.find(p => p.alive) || birth) : heirHome ? { x: heirHome.x, y: heirHome.y } : arrival ? { x: arrival.x, y: arrival.y } : this.spawn;
     const spot = this.arrivalSpot(home);
     if (!spot) throw new Error("No hay lugar libre para aparecer.");
     let vocation = opts.vocation;
@@ -1106,6 +1171,15 @@ export class World {
         this.chronicle(a, `Llegó a la fortaleza ${heirHome.name}, la casa de ${opts.heirOf.name}.`);
       }
       this.chronicle(opts.heirOf, `Su heredero/a es ${name}.`);
+    }
+    if (arrival) {
+      const eaten = this.takeStoredFood(arrival, LLEGADA_COMIDA);
+      arrival.lastArrival = this.tick; arrival.arrivals = (arrival.arrivals || 0) + 1;
+      arrival.members.push(id); a.fortress = arrival.key; a.memberSince = this.tick; (a.joinedForts ||= []).push(arrival.key);
+      for (const mid of arrival.members) if (mid !== id && this.agents[mid]?.alive) this.notify(this.agents[mid], `${name} llegó a ${arrival.name}: había cama libre y comida guardada (se gastaron ${fmtInv(eaten)}).`);
+      this.fortressLog(arrival, `${name} llegó a vivir a la casa.`);
+      this.chronicle(a, `Llegó a vivir a ${arrival.name}.`);
+      this.emit("llegada", `${name} llegó a vivir a ${arrival.name}: había cama libre y comida guardada.`, { agent: id });
     }
     if (birth) {
       this.births = this.births.filter(b => b !== birth);
@@ -1305,7 +1379,11 @@ export class World {
         if (args.resource === "ore" && !inv.pickaxe) return fail("Necesitás un pickaxe.");
         const from = sourceTiles(res);
         const well = (x, y) => args.resource === "water" && this.structureAt(x, y)?.type === "well";
-        const t = this.nearest(agent, (x, y) => (from.includes(this.tile(x, y)) && !this.structureAt(x, y)) || well(x, y));
+        const src = (x, y) => (from.includes(this.tile(x, y)) && !this.structureAt(x, y)) || well(x, y);
+        // primero lejos de las zonas peligrosas (donde murió alguien hace poco); si no hay otra cosa, adonde sea
+        const zoneHere = this.dangerZoneAt(agent.x, agent.y);
+        const t = this.nearest(agent, (x, y) => src(x, y) && (zoneHere || !this.dangerZoneAt(x, y))) || this.nearest(agent, src);
+        if (t && !zoneHere && this.dangerZoneAt(t.x, t.y)) this.tstat("zonas", "gather adentro de una zona peligrosa (no había otra)");
         if (!t) return fail(`No encontrás ${args.resource} a tu alcance${from.length > 1 ? ` (sale de: ${from.join(", ")})` : ""}.`);
         const ticks = inv[res.toolBonus] ? Math.ceil(res.ticks / 2) : res.ticks;
         agent.task = { type: "gather", resource: args.resource, tx: t.x, ty: t.y, tt: this.tile(t.x, t.y), well: well(t.x, t.y) || undefined, path: t.path, work: ticks, label: `juntar ${args.resource} en (${t.x},${t.y})` };
@@ -1762,6 +1840,10 @@ export class World {
       for (const id of f.members) if (id !== a.id && this.agents[id]?.alive) feel(this.agents[id], `murió ${a.name}`, -15, this.tick + 3 * TICKS_PER_DAY);
       this.removeMember(f, a, "murió"); this.fortressLog(f, `${a.name} murió ${cause}.`);
     }
+    // donde alguien muere atacado o desangrado queda una zona peligrosa unos días (gather la evita, y quien entra lo sabe)
+    if (/^atacado|desangrado/.test(cause)) {
+      this.dangerZones = [...(this.dangerZones || []).filter(z => z.until > this.tick), { x: a.x, y: a.y, who: a.name, cause, until: this.tick + ZONA_DIAS * TICKS_PER_DAY }].slice(-20);
+    }
     this.chronicle(a, `Murió ${cause} en ${this.regionOf(a.x, a.y)?.name}.`);
     this.emit("death", `${a.name} murió ${cause}.`, { agent: a.id });
     for (const o of Object.values(this.agents)) if (o.alive && dist(o, a) <= HEAR_RADIUS) this.notify(o, `Viste morir a ${a.name} ${cause}.`);
@@ -1921,6 +2003,22 @@ export class World {
       if (c.hp < s.hp) c.hp = Math.min(s.hp, c.hp + s.regen);
       if (c.asleep) continue;
       if (c.owner) { this.tameStep(c, s); continue; }
+      // un ataque que ya cumplió su tiempo se va: no busca pelea (salvo que le peguen), se aleja y, sin nadie cerca, desaparece
+      if (c.raid && this.tick >= c.raid.leaves) {
+        const near = agents.filter(a => dist(a, c) <= 8);
+        const peleando = c.target && near.some(a => a.id === c.target && a.task?.type === "fight" && a.task.target === c.id);
+        if (!peleando) {
+          if (!near.length || this.tick - c.raid.leaves > TICKS_PER_DAY / 2) {
+            delete this.creatures[c.id];
+            if (near.length || agents.some(a => dist(a, c) <= HEAR_RADIUS)) this.emit("raid_end", `${s.title} se volvió al monte.`);
+            this.tstat("ataques", "una brava se fue sola");
+            continue;
+          }
+          c.target = null; c.goal = null;
+          this.stepAway(c, near.sort((p, q) => dist(p, c) - dist(q, c))[0]);
+          continue;
+        }
+      }
       // lejos de todo habitante la criatura queda quieta (no gasta nada); las que van hacia una fortaleza siguen
       if (!c.goal && !agents.some(a => dist(a, c) <= ACTIVE_RADIUS)) continue;
       // velocidad: las lentas se saltean algunos ticks
@@ -2741,6 +2839,9 @@ export class World {
   maybeRaid() {
     if (this.day < 3 || !this.isNight) return;
     if (this.awakeCreatures() >= MAX_CREATURES) return;
+    // los ataques se miden contra la gente que hay: con pocos habitantes vivos, pocas bravas sueltas a la vez
+    const vivos = Object.values(this.agents).filter(a => a.alive).length;
+    if (this.surfaceHostiles() >= Math.max(1, Math.ceil(vivos / HABITANTES_POR_BRAVA))) return;
     const forts = Object.values(this.fortresses);
     const pressure = 0.004 + forts.reduce((p, f) => p + this.prestige(f), 0) / 40000;
     if (Math.random() > pressure) return;
@@ -2760,7 +2861,7 @@ export class World {
     const n = s.pack || pack ? 3 : 1;
     for (let k = 0; k < n; k++) {
       const q = k ? this.randomNear(p) : p;
-      if (q) { const c = this.spawnCreature(i, q.x, q.y); if (goal) c.goal = { x: tf.x, y: tf.y }; }
+      if (q) { const c = this.spawnCreature(i, q.x, q.y, { raid: { leaves: this.tick + RAID_STAY } }); if (goal) c.goal = { x: tf.x, y: tf.y }; }
     }
     this.discover(i);
     this.emit("raid", `Se oyen ruidos a lo lejos, por (${p.x},${p.y}): ${n > 1 ? "una manada de " : ""}${s.title} se acerca.`);
@@ -3060,6 +3161,11 @@ export class World {
         members: f.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: f.roles[m.id] || "miembro", vocation: m.vocation, best_skill: bestSkill(m), x: m.x, y: m.y, doing: doingOf(m) })),
         orders: f.orders, chronicle: f.chronicle.slice(-5).map(e => e.text), prestige: Math.round(this.prestige(f)),
       };
+      // crecer: quién puede llegar a vivir acá (cama libre y comida guardada) y lo que le falta a la reserva de la casa
+      const g = this.arrivalStatus(f);
+      myFortress.newcomers = g.ok ? "puede llegar alguien nuevo a vivir" : `para que llegue alguien: ${g.why}`;
+      const rs = this.reservesOf(f);
+      if (rs.length) myFortress.reserves = rs.map(r => ({ need: r.need, item: r.item, have: r.have, want: r.want }));
       const cv = f.caravan && this.civs.find(c => c.id === f.caravan.civ);
       if (cv) myFortress.caravan = { from: cv.name, sells: f.caravan.goods, likes: kindOf(cv).buys, leaves_day: Math.floor(f.caravan.until / TICKS_PER_DAY) + 1 };
       const tc = f.tribute && this.civs.find(c => c.id === f.tribute.civ);
@@ -3081,6 +3187,8 @@ export class World {
         plan: agent.plan ? { label: agent.plan.label, step: agent.plan.done, of: agent.plan.total, next: agent.plan.steps.slice(0, 3).map(describeStep) } : null,
         vocation: agent.vocation, vocation_effect: VOCATIONS[agent.vocation].desc, skills: skillsView(agent), equipment: describeEquipment(agent), quality: this.qualityView(agent),
         wounds: (agent.wounds || []).map(describeWound), scars: (agent.scars || []).map(x => x.desc), region: this.regionLine(agent), ground: this.groundNote(agent),
+        ...(() => { const w = worstWound(agent); return w && (w.bleeding || w.infected) ? { treat_with: supplyFor(w) || "las manos" } : {}; })(),
+        ...(() => { const z = this.dangerZoneAt(agent.x, agent.y); return z ? { danger_zone: `acá cerca murió ${z.who} ${z.cause}: mejor trabajar en otro lado` } : {}; })(),
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
         fortress: f ? f.name : null, home: this.homeView(agent), role, crew_bonus: this.hasCrew(agent),
         ...(() => { const e = this.enclosure(agent); return e ? { enclosed: `Quedaste encerrado: caminando no salís. Podés derribar con demolish uno de estos muros: ${e.slice(0, 4).map(w => `${w.type} (${w.x},${w.y})`).join(", ")}.` } : {}; })(),

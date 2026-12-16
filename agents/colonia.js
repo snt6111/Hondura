@@ -15,7 +15,8 @@
 //   NIGHT_SLEEP_AT         de noche, un enano sin nada que hacer se acuesta con energía <= esto (default 60). Ver agents/piloto.js
 //   REFLECT_EVERY          cada cuántas entradas nuevas del diario el enano reflexiona y actualiza sus lecciones (default 30, 0 = nunca)
 //   SEGUIDORES             seguidores de cada rey (default 3). Trabajan por reglas, sin llamar al modelo. Ver agents/reino.js
-//   REPONER_HORAS          un seguidor muerto se repone después de estas horas, si el rey vive (default 3, unos 25 días de juego)
+//   MAX_PUEBLO             tope de seguidores vivos por reino (default 6). Después de los fundadores, llega gente solo si la
+//                          casa del rey tiene cama libre y comida guardada (la regla es del mundo: World.arrivalStatus)
 //   REINO_PAUSA_HORAS      después de que cae una estirpe (el rey muere sin heredero), cuánto tarda en nacer otra (default 24)
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
@@ -40,7 +41,7 @@ const SLEEP_AT = Number(process.env.SLEEP_AT || 15);
 const PILOT = { ...PILOT_DEFAULTS, eatAt: EAT_AT, sleepAt: SLEEP_AT, nightSleepAt: Number(process.env.NIGHT_SLEEP_AT || PILOT_DEFAULTS.nightSleepAt) };
 const RESERVE = 0.15; // parte del tope diario que queda para urgencias
 const SEGUIDORES = Number(process.env.SEGUIDORES ?? R.SEGUIDORES);
-const REPONER_MS = Number(process.env.REPONER_HORAS ?? R.REPONER_HORAS) * 3600_000;
+const MAX_PUEBLO = Number(process.env.MAX_PUEBLO ?? R.MAX_PUEBLO);
 const PAUSA_MS = Number(process.env.REINO_PAUSA_HORAS ?? R.PAUSA_HORAS) * 3600_000;
 const KING_CAPATAZ = { ...CAPATAZ_DEFAULTS, noJoin: true }; // el rey no trabaja el encargo de unirse a otra fortaleza: funda la suya
 const KING_PILOT = { ...PILOT, fleeHealth: Math.max(PILOT.fleeHealth, 60) }; // el rey huye antes: si muere sin heredero, cae su estirpe
@@ -312,19 +313,35 @@ async function reino(base) {
   }
 }
 
-// Cada minuto: que estén corriendo los seguidores vivos y, si falta alguno (al arrancar o por muertes viejas), sumar uno.
+// Cada minuto: que estén corriendo los seguidores vivos y, si puede sumarse alguien, sumarlo (ver R.faltaSeguidor).
+// Los fundadores llegan solos. Después, el mundo decide si la casa del rey puede recibir a alguien (cama libre y comida
+// guardada, que se gasta): si no, dice por qué y se vuelve a probar en un minuto, sin llamar al modelo.
 async function mantenerPueblo(P) {
+  let porQue = null;
   while (true) {
-    const r = P.r, now = Date.now();
-    r.muertes = (r.muertes || []).filter(t => now - t < REPONER_MS);
+    const r = P.r;
     for (const s of r.seguidores) if (s.alive !== false && !s.disperso && !P.corriendo.has(s)) seguidorLoop(P, s);
-    if (r.rey && R.faltaSeguidor(r, now, SEGUIDORES, REPONER_MS)) {
+    const falta = R.faltaSeguidor(r, P.rey, SEGUIDORES, MAX_PUEBLO);
+    if (falta) {
       const s = R.seguidorNuevo(r, nombresTomados);
+      if (falta === "llegada") {
+        const casa = P.rey.fortaleza.name;
+        const j = await api("/api/join", { name: s.name, about: s.about, vocation: s.vocation, reino: R.cargoDe({ ...r, seguidores: [s] }, s.name), llegada: casa });
+        if (!j.token) {
+          if (/Ya existe/.test(j.error || "")) { nombresTomados.add(s.name.toLowerCase()); continue; }
+          if (j.error !== porQue) { porQue = j.error; console.log(`[reino] Todavía no llega nadie al pueblo de ${r.rey.name}: ${j.error}`); }
+          await sleep(60_000);
+          continue;
+        }
+        porQue = null;
+        fs.writeFileSync(path.join(STATE, `${slug(s.name)}.json`), JSON.stringify({ token: j.token, base: BASE }));
+        console.log(`[reino] ${s.name} llegó a vivir a ${casa} (cama libre y comida guardada).`);
+      } else r.fundadores++;
       nombresTomados.add(s.name.toLowerCase());
       r.seguidores.push(s);
       P.save();
-      console.log(`[reino] ${s.name} (${s.rasgo}) se suma al pueblo de ${r.rey.name} como ${s.papel}.`);
-      P.diario.push(`${s.name} (${s.rasgo}) se sumó a mi pueblo como ${s.papel}.`);
+      console.log(`[reino] ${s.name} (${s.rasgo}) se suma al pueblo de ${r.rey.name} como ${s.papel}${falta === "llegada" ? " (llegada)" : ""}.`);
+      P.diario.push(falta === "llegada" ? `${s.name} (${s.rasgo}) llegó a vivir a mi casa como ${s.papel}: había cama libre y comida guardada.` : `${s.name} (${s.rasgo}) se sumó a mi pueblo como ${s.papel}.`);
       seguidorLoop(P, s);
       await sleep(5000);
       continue;
@@ -356,7 +373,7 @@ async function seguidorLoop(P, s) {
         continue;
       }
       if (!o.you.alive) {
-        s.alive = false; P.r.muertes.push(Date.now()); delete P.estado[s.name];
+        s.alive = false; delete P.estado[s.name];
         const her = s.name === P.r.heredero;
         if (her) { P.r.heredero = null; P.urgente = true; }
         P.diario.push(her ? `Murió ${s.name}, mi heredero. Si muero ahora, mi estirpe termina: tengo que nombrar otro.` : `Murió ${s.name}, mi ${s.papel}.`);

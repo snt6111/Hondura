@@ -167,6 +167,20 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   // sin peligro cerca: se olvidan las huidas fallidas
   if (s.fleeFails || s.fleeBad?.length || s.fleeHealth0 != null) { s.fleeFails = 0; s.fleeBad = []; s.fleeHealth0 = null; }
 
+  // 1b. Herida que sangra o se infectó (you.treat_with dice qué pide): se trata ya, por reglas y sin llamar al modelo.
+  //     Si lleva lo que pide (o alcanza con las manos), se trata solo; si no, va a lo que cubre la curación (el cofre de la
+  //     casa con vendas: saca una y se trata); si no hay, sin hacer nada, se acuesta en una cama a esperar que pare.
+  //     Corta lo que esté haciendo, menos pelear, dormir o ya estar tratándose. Reintenta cada 6 ticks como mucho.
+  //     Antes nadie se curaba: Durni y Kelda murieron desangrados con cortes sin vendar.
+  const tw = you.treat_with;
+  if (tw && !/^pelear|^tratar|dorm/i.test(you.doing || "") && !((o.time?.tick ?? 0) - (s.healTry ?? -99) < 6)) {
+    s.healTry = o.time?.tick ?? 0;
+    if (tw === "las manos" || (you.inventory?.[tw] || 0) > 0) return { act: "treat", args: { who: you.name }, why: `herida: tratarse (${tw})` };
+    const u = usar(o, "curacion", cfg.needFar, `herida: buscar ${tw}`);
+    if (u) return u;
+    if (idle) { const b = usar(o, "descanso", cfg.needFar, "herida: acostarse a esperar que pare"); if (b) return b; }
+  }
+
   // 2. Comer (reflejo): con hambre y comida encima. Si está ocupado, espera a tener mucha hambre.
   const foods = foodsOf(you.inventory, ctx.food);
   if (you.hunger >= cfg.eatAt && foods.length && (idle || you.hunger >= 75)) return { act: "eat", args: { item: foods[0] }, why: "hambre" };

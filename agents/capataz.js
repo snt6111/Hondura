@@ -25,8 +25,8 @@ export const CAPATAZ_DEFAULTS = {
 };
 
 // Prioridades que el modelo puede poner, en orden. Las genéricas y las que nombran algo concreto.
-export const WORKS = ["comida", "meta", "encargo", "guardar", "oficio", "explorar"];
-export const DEFAULT_PRIO = ["comida", "meta", "encargo", "guardar", "oficio"];
+export const WORKS = ["comida", "meta", "encargo", "reserva", "guardar", "oficio", "explorar"];
+export const DEFAULT_PRIO = ["comida", "meta", "reserva", "encargo", "guardar", "oficio"];
 const SPECIFIC = /^(juntar|fabricar|construir):([a-z_]+)$/;
 
 // Casillas donde se puede construir, según la leyenda: pasto, arena, tierra, túnel.
@@ -387,6 +387,23 @@ function haulJob(K, o, cfg) {
   return job([{ action: "move_to", args: { x: chest.x, y: chest.y } }, ...extra.slice(0, 8).map(([item, qty]) => ({ action: "deposit", args: { item, qty } }))], "guardar en el cofre de la fortaleza", "guardar");
 }
 
+// Reponer la reserva de la casa (my_fortress.reserves, de RESERVAS en src/world.js): fabricar lo que falta y guardarlo en el
+// cofre de la fortaleza. Se queda con uno encima (para él) y guarda el resto. Hoy: vendas, para cortar un sangrado.
+function reserveJob(K, o, cfg) {
+  const f = fortressOf(o), r = o.my_fortress?.reserves?.[0];
+  if (!f || !r) return null;
+  const chest = (o.nearby_structures || []).filter(st => st.type === "chest" && cheb(st, f) <= 10).sort((p, q) => cheb(p, o.you) - cheb(q, o.you))[0];
+  if (!chest) return null;
+  const have = o.you.inventory?.[r.item] || 0;
+  const falta = Math.min(3, r.want - r.have);
+  const store = [{ action: "move_to", args: { x: chest.x, y: chest.y } }];
+  const why = `reserva de la casa: ${r.item} (${r.have}/${r.want})`;
+  if (have >= 2) return job([...store, { action: "deposit", args: { item: r.item, qty: Math.min(have - 1, falta) } }], why, `reserva:${r.item}`);
+  const make = makeJob(K, o, r.item, falta + 1 - have, cfg, why);
+  if (!make || make.args.steps.length > cfg.maxSteps - 2) return make && { ...make, key: `reserva:${r.item}` };
+  return job([...make.args.steps, ...store, { action: "deposit", args: { item: r.item, qty: falta } }], why, `reserva:${r.item}`);
+}
+
 // Trabajo de su oficio: lo que lo hace mejorar y le da méritos, y deja materiales útiles para la casa.
 function tradeJob(K, o, s, cfg) {
   const inv = o.you.inventory || {};
@@ -419,6 +436,9 @@ export function nextJob(K, o, s, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
   s.last = null; s.lastMeta = false;
   const prio = [...(s.prio || DEFAULT_PRIO)];
   if (s.meta && !prio.includes("meta")) prio.splice(prio[0] === "comida" ? 1 : 0, 0, "meta"); // prioridades guardadas antes de las metas
+  // la reserva de la casa va justo después de la comida (y la meta), salvo que el enano la haya ubicado en otro lugar: es lo que
+  // salva a un herido, y cuando está completa no cuesta nada (no hay trabajo)
+  if (!prio.includes("reserva")) { const i = prio.indexOf("meta") >= 0 ? prio.indexOf("meta") + 1 : prio[0] === "comida" ? 1 : 0; prio.splice(i, 0, "reserva"); }
   for (const p of [...prio, "oficio", "explorar"]) {
     let j = null;
     const m = SPECIFIC.exec(p);
@@ -427,6 +447,7 @@ export function nextJob(K, o, s, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
     else if (p === "encargo") j = goalJob(K, o, s, cfg);
     else if (p === "meta") j = metaJob(K, o, s, cfg);
     else if (p === "guardar") j = haulJob(K, o, cfg);
+    else if (p === "reserva") j = reserveJob(K, o, cfg);
     else if (p === "oficio") j = tradeJob(K, o, s, cfg);
     else if (p === "explorar") j = exploreJob(o, s);
     if (j && !s.fails[j.key]) { s.last = j.key; s.lastMeta = !!j.meta; return j; }

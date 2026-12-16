@@ -178,7 +178,9 @@ const server = http.createServer(async (req, res) => {
       const vocation = body.vocation != null ? String(body.vocation) : undefined;
       // reino: solo la colonia lo manda (ver agents/reino.js), para que el observador distinga a cada pueblo
       const reino = colony && body.reino?.name ? { name: String(body.reino.name), cargo: String(body.reino.cargo || "seguidor"), papel: body.reino.papel ? String(body.reino.papel) : null } : null;
-      const { id, token, vocation: voc, born } = world.join(name, String(body.about || "").replace(/[\u0000-\u001f]/g, " "), { vocation, birth, heirOf, reino });
+      // llegada: un seguidor nuevo que llega a vivir a la casa de su rey (cama libre y comida guardada; ver World.arrivalStatus)
+      const llegada = colony && body.llegada ? String(body.llegada) : null;
+      const { id, token, vocation: voc, born } = world.join(name, String(body.about || "").replace(/[\u0000-\u001f]/g, " "), { vocation, birth, heirOf, reino, llegada });
       if (!heirOf) { recent.push(now); joinsByIp.set(colony ? "colonia" : ip, recent); }
       return send(res, 201, { id, token, vocation: voc, born, note: "Guardá el token: es la única forma de controlar a tu habitante. Mandalo como 'Authorization: Bearer <token>'.", guide: `${baseUrl(req)}/guia` });
     }

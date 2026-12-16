@@ -17,12 +17,15 @@ import { newCapatazState, setPriorities, setMeta, DEFAULT_PRIO } from "./capataz
 import { newPilotState, armed } from "./piloto.js";
 
 export const SEGUIDORES = 3;         // seguidores con los que arranca cada reino
-export const REPONER_HORAS = 3;      // un seguidor muerto se repone después de este tiempo real (si el rey vive): unos 25 días de juego
+export const MAX_PUEBLO = 6;         // tope de seguidores vivos de un reino (la casa admite 8 miembros; queda lugar para otros)
 export const PAUSA_HORAS = 24;       // después de que cae una estirpe, cuánto tarda en nacer la siguiente
 export const COSTUMBRE_VOTOS = 6;    // votos que necesita una lección para volverse costumbre
 export const COSTUMBRE_PIERDE = 4;   // con menos votos, la costumbre se pierde
 export const MAX_COSTUMBRES = 4;
-export const SIN_CAMINO_TICKS = 36; // sin camino hacia el rey o la casa, un seguidor deja de insistir 6 horas de juego
+export const SIN_CAMINO_TICKS = 36;
+// Los seguidores trabajan cerca de casa: a más de CERCA_RADIO casillas, sin hacer nada, vuelven. Antes se alejaban buscando
+// recursos y morían lejos (Kelda, la heredera de Tolmo, a unas 100 casillas). Solo se alejan si el rey les pone "explorar".
+export const CERCA_RADIO = 15; // sin camino hacia el rey o la casa, un seguidor deja de insistir 6 horas de juego
 const ROMAN = ["", "", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV"];
 export const roman = n => ROMAN[n] ?? String(n);
 
@@ -47,7 +50,7 @@ export const COSTUMBRES = {
   refugio: { desc: "con peligro cerca, todos al refugio (menos los guardias)", pilot: { fleeHealth: 101 } },
   reserva: { desc: "cada uno lleva comida de reserva para varios días", capataz: { foodReserve: 6 } },
   noche: { desc: "de noche, todos adentro del territorio", noche: true },
-  cerca: { desc: "nadie se aleja a explorar: se trabaja cerca de casa", cerca: true },
+  cerca: { desc: "todos trabajan pegados a casa (a 8 casillas, no a 15)", cerca: true, radio: 8 },
 };
 
 const NOMBRES = ["Durni", "Kelda", "Borin", "Hilda", "Thrain", "Sigra", "Orvo", "Mabli", "Grunda", "Fili", "Ragna", "Tobbe", "Ylva",
@@ -192,18 +195,20 @@ export function lineasRey(reino, estado = {}) {
 export function cfgSeguidor(reino, s, PILOT, CAPATAZ) {
   const pilot = { ...PILOT, ...(RASGOS[s.rasgo]?.pilot || {}) };
   const capataz = { ...CAPATAZ, ...(RASGOS[s.rasgo]?.capataz || {}) };
-  let noche = !!RASGOS[s.rasgo]?.noche, cerca = false;
+  // cerca de casa por defecto; el rey lo suelta poniéndole "explorar" en las prioridades
+  let noche = !!RASGOS[s.rasgo]?.noche, cerca = !(s.cs?.prio || []).includes("explorar"), radio = CERCA_RADIO;
   for (const x of reino.costumbres) {
     const c = COSTUMBRES[x.regla];
     if (!c) continue;
     if (c.pilot && s.papel !== "guardia") Object.assign(pilot, c.pilot);
     if (c.capataz) Object.assign(capataz, c.capataz);
-    noche ||= !!c.noche; cerca ||= !!c.cerca;
+    noche ||= !!c.noche;
+    if (c.cerca) { cerca = true; radio = Math.min(radio, c.radio || radio); }
   }
   const heredero = s.name === reino.heredero;
-  if (heredero) { pilot.fleeHealth = Math.max(pilot.fleeHealth, 70); pilot.fleeDanger = Math.min(pilot.fleeDanger, 6); cerca = true; noche = true; }
+  if (heredero) { pilot.fleeHealth = Math.max(pilot.fleeHealth, 70); pilot.fleeDanger = Math.min(pilot.fleeDanger, 6); cerca = true; noche = true; radio = 8; }
   if (s.papel === "guardia") cerca = true;
-  return { pilot, capataz, noche, cerca, heredero };
+  return { pilot, capataz, noche, cerca, radio, heredero };
 }
 
 // La casa del seguidor: la fortaleza del rey, si el rey es su cabecilla; si no, donde está el rey.
@@ -248,7 +253,9 @@ export function reglaSeguidor(o, s, reino, rey, cfg, ctx = {}) {
   if (casa.fortaleza && o.my_fortress && o.my_fortress.name !== casa.name) return { act: "leave_fortress", args: {}, why: "dejar una fortaleza que no es la del rey" };
   // Guardias: cerca del rey. Heredero y costumbre "cerca": cerca de casa. Costumbre o rasgo "noche": adentro de noche.
   if (s.papel === "guardia" && rey && cheb(you, rey) > 6 && !ctx.sinCamino) return ir(pasoHacia(you, rey), "guardia: volver al lado del rey");
-  const lejos = cheb(you, casa) > (cfg.heredero ? 8 : 15);
+  const lejos = cheb(you, casa) > (cfg.radio ?? (cfg.heredero ? 8 : CERCA_RADIO));
+  // Zona peligrosa (acá murió alguien hace poco, you.danger_zone): si no es su casa, se vuelve.
+  if (!ctx.sinCamino && you.danger_zone && cheb(you, casa) > 10) return { act: "move_to", args: pasoHacia(you, casa), why: "zona peligrosa: volver a casa" };
   if (!ctx.sinCamino && ((cfg.cerca && lejos) || (cfg.noche && o.time?.night && cheb(you, casa) > 10) || (!casa.fortaleza && cheb(you, casa) > 20))) {
     return { act: "move_to", args: pasoHacia(you, casa), why: cfg.heredero ? "heredero: volver a casa" : o.time?.night && cfg.noche ? "de noche, adentro" : "volver cerca de casa" };
   }
@@ -319,17 +326,22 @@ export function nuevaEstirpe(reino, base, now = Date.now(), pausaMs = PAUSA_HORA
   if (reino.rey || (reino.caida && now - reino.caida < pausaMs)) return false;
   reino.gen++; reino.estirpe++;
   reino.rey = { name: reino.gen > 1 ? `${base.name} ${roman(reino.gen)}` : base.name, about: base.about, vocation: base.vocation, n: 1 };
-  reino.seguidores = []; reino.caida = null; reino.muertes = [];
+  reino.seguidores = []; reino.caida = null; reino.muertes = []; reino.fundadores = 0;
   return true;
 }
 
-// ¿Hace falta un seguidor nuevo? Al arrancar, hasta SEGUIDORES; después, uno por muerte, pasado REPONER_HORAS.
-export function faltaSeguidor(reino, now = Date.now(), max = SEGUIDORES, reponerMs = REPONER_HORAS * 3600_000) {
-  if (!reino.rey) return false;
+// ¿Puede sumarse alguien al pueblo? Devuelve "fundador", "llegada" o null.
+//   - fundador: los primeros SEGUIDORES de cada estirpe llegan solos, sin costo (arrancan el pueblo con el rey).
+//   - llegada: después, el pueblo crece por el juego y no por el reloj: llega alguien cuando la casa del rey tiene una cama
+//     libre y comida guardada (lo controla el mundo al recibirlo, World.arrivalStatus, y gasta esa comida). Hasta MAX_PUEBLO.
+//     Antes un muerto se reponía a las 3 horas reales (unos 25 días de juego) y un seguidor duraba de 1 a 8 días.
+// rey: lo último que se vio del rey ({ fortaleza: { cabecilla } }); sin casa propia no llega nadie.
+export function faltaSeguidor(reino, rey = null, max = SEGUIDORES, tope = MAX_PUEBLO) {
+  if (!reino.rey) return null;
+  reino.fundadores ??= reino.seguidores.length; // estado de antes: los que ya llegaron cuentan como fundadores
+  if (reino.fundadores < max) return "fundador";
   const vivos = reino.seguidores.filter(s => s.alive !== false && !s.disperso).length;
-  if (vivos >= max) return false;
-  const deuda = (reino.muertes || []).filter(t => now - t < reponerMs).length; // muertes recientes que todavía no se reponen
-  return vivos + deuda < max;
+  return vivos < tope && rey?.fortaleza?.cabecilla ? "llegada" : null;
 }
 
 // ---------- heredero automático ----------
