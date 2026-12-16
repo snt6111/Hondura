@@ -66,10 +66,17 @@ export function setMeta(K, s, input = {}) {
 function metaProgress(o, meta) {
   return meta.kind === "juntar" ? Math.min(meta.n, o.you.inventory?.[meta.what] || 0) : meta.hechos;
 }
-export function metaView(o, s) {
+// Una meta que habla de tener hogar (casa, fortaleza) no se cumple con una cama suelta: hace falta la fortaleza.
+// Para un rey (cfg.noJoin), la propia, de la que es cabecilla; para los demás, ser miembro de una.
+const HOGAR = /\b(hogar|fortaleza|casa)\b/i;
+const sinHogar = (o, m, cfg) => HOGAR.test(m.texto) && !(cfg.noJoin ? o.my_fortress?.your_role === "cabecilla" : o.my_fortress);
+const metaReady = (o, m, cfg) => metaProgress(o, m) >= m.n && !sinHogar(o, m, cfg);
+export function metaView(o, s, cfg = CAPATAZ_DEFAULTS) {
   const m = s.meta;
   const done = (s.done || []).slice(-2);
-  return m ? `Tu meta propia: ${m.texto} (${metaProgress(o, m)}/${m.n}).` : `No tenés meta propia${done.length ? ` (ya cumpliste: ${done.join("; ")})` : ""}: proponete una con meta.`;
+  if (!m) return `No tenés meta propia${done.length ? ` (ya cumpliste: ${done.join("; ")})` : ""}: proponete una con meta.`;
+  const falta = metaProgress(o, m) >= m.n && sinHogar(o, m, cfg) ? ` Todavía no cuenta: un hogar es ${cfg.noJoin ? "tu propia fortaleza (fundala con found_fortress)" : "una fortaleza (unite a una)"}.` : "";
+  return `Tu meta propia: ${m.texto} (${metaProgress(o, m)}/${m.n}).${falta}`;
 }
 function metaDone(s) {
   s.done = [...(s.done || []), s.meta.texto].slice(-5);
@@ -79,7 +86,7 @@ function metaDone(s) {
 function metaJob(K, o, s, cfg) {
   const m = s.meta;
   if (!m) return null;
-  if (metaProgress(o, m) >= m.n) { metaDone(s); return null; }
+  if (metaProgress(o, m) >= m.n) { if (metaReady(o, m, cfg)) metaDone(s); return null; } // sin hogar de verdad, queda esperando
   const why = `meta: ${m.texto}`;
   let j = null;
   if (m.kind === "juntar") j = gatherJob(m.what, m.n - metaProgress(o, m), why);
@@ -408,7 +415,7 @@ export function nextJob(K, o, s, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
   // el último trabajo terminó mal: queda de lado un rato
   if (s.last && failed(o.last_result)) { s.fails[s.last] = now + cfg.failMs; if (/^explorar|buscar ruinas|regiones/.test(s.last)) s.dir = (s.dir || 0) + 1; }
   // terminó bien un trabajo de su meta: suma uno (y si llegó, la meta queda cumplida)
-  else if (s.lastMeta && s.meta && /Terminaste tu /.test(String(o.last_result || ""))) { s.meta.hechos++; if (metaProgress(o, s.meta) >= s.meta.n) metaDone(s); }
+  else if (s.lastMeta && s.meta && /Terminaste tu /.test(String(o.last_result || ""))) { s.meta.hechos++; if (metaReady(o, s.meta, cfg)) metaDone(s); }
   s.last = null; s.lastMeta = false;
   const prio = [...(s.prio || DEFAULT_PRIO)];
   if (s.meta && !prio.includes("meta")) prio.splice(prio[0] === "comida" ? 1 : 0, 0, "meta"); // prioridades guardadas antes de las metas

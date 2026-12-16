@@ -25,4 +25,6 @@ export const HOME_STEPS = [
   { key: "defensa", text: "Poné una puerta o un muro en la fortaleza (build door o wall).", need: () => 1 },
 ];
 
+// El encargo de un rey sin casa propia (empieza como el de fundar: el capataz lo reconoce por "Fundá la fortaleza").
+export const FOUND_KING_TEXT = "Fundá la fortaleza de tu pueblo (found_fortress): un rey no vive en la casa de otro. Subí a la superficie, alejate de las otras fortalezas y fundala; tu pueblo se une solo.";
 export const NO_HOME = "Sin fortaleza: dormís a la intemperie, tus cofres no están a salvo, tu heredero arranca de cero y no te llegan caravanas ni pueblos vecinos.";

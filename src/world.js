@@ -19,7 +19,7 @@ import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPen
 import { CROPS, WILD_SEEDS, SEASONS, seasonOf, rotInventory } from "./farming.js";
 import { howToGet } from "./objetos.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, RUST_AFTER_DAYS, RUST_PER_DAY, TALENT, skillOfTask, levelOf, skillLevel, skillsView, bestSkill, describeSkill } from "./skills.js";
-import { HOME_STEPS, HOME_HONOR, FOUND_MERITS, JOIN_MERITS, HOME_FOOD, HOME_BED_ENERGY, HOME_SLEEP_MOOD, NO_HOME } from "./hogar.js";
+import { HOME_STEPS, HOME_HONOR, FOUND_MERITS, JOIN_MERITS, HOME_FOOD, HOME_BED_ENERGY, HOME_SLEEP_MOOD, NO_HOME, FOUND_KING_TEXT } from "./hogar.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, trainCost, trainGain, estimaOf, rankOf, titleOf, baseOf, progressOf, currentGoal, isLastOfChain } from "./merits.js";
 import { needsNear } from "./necesidades.js"; // cada estructura dice qué necesidad cubre (serves) y el mundo arma la más cercana
 
@@ -731,12 +731,22 @@ export class World {
     return HOME_STEPS.map(h => ({ key: h.key, text: h.text, have: have[h.key], need: h.need(f), done: done.has(h.key) }));
   }
   // El encargo de colonia que le toca, o null: fundar, unirse o el próximo paso del hogar.
+  // Un rey de la colonia (ver agents/reino.js) nunca recibe "unite": funda su propia casa, también el heredero recién coronado.
+  // Si vive en la casa de otro, su encargo es fundar la suya (la regla del reino lo hace dejarla primero).
+  // Un seguidor o heredero de un reino solo se une a la casa de su rey, nunca a la de otro pueblo.
   colonyGoal(a) {
     if (!a.alive) return null;
     const f = this.fortressOf(a);
-    if (f) {
+    const rey = a.reino?.cargo === "rey";
+    if (f && !(rey && f.roles[a.id] !== "cabecilla")) {
       const next = this.homeStatus(f).find(h => !h.done);
       return next ? { text: next.text, cond: { type: "home", key: next.key }, have: Math.min(next.have, next.need), need: next.need } : null;
+    }
+    if (rey) return { text: FOUND_KING_TEXT, cond: { type: "found" }, have: 0, need: 1 };
+    if (a.reino) {
+      const casa = this.kingHouse(a.reino.name);
+      if (!casa || casa.members.length >= MAX_MEMBERS || (casa.banned || []).includes(a.id)) return null;
+      return { text: `Unite a la fortaleza ${casa.name}: andá a (${casa.x},${casa.y}) y usá join_fortress.`, cond: { type: "join" }, have: 0, need: 1 };
     }
     const open = Object.values(this.fortresses).filter(o => o.members.length < MAX_MEMBERS && !(o.banned || []).includes(a.id));
     if (open.length) {
@@ -747,6 +757,18 @@ export class World {
     const loose = Object.values(this.agents).filter(o => o.alive && !o.fortress).sort((p, q) => estimaOf(q) - estimaOf(p) || p.joinedTick - q.joinedTick);
     if (loose[0] !== a || a.founded) return null;
     return { text: "Fundá la fortaleza de tu gente (found_fortress) en la superficie, en un lugar seguro con agua, madera y piedra cerca: elegí nombre y tipo. Los demás se van a unir.", cond: { type: "found" }, have: 0, need: 1 };
+  }
+  // El rey vivo de un pueblo de la colonia, o null.
+  kingOf(reino) { return Object.values(this.agents).find(o => o.alive && o.reino?.cargo === "rey" && o.reino.name === reino) || null; }
+  // La casa que encabeza el rey de ese pueblo, o null.
+  kingHouse(reino) {
+    const k = this.kingOf(reino), f = k && this.fortressOf(k);
+    return f && f.roles[k.id] === "cabecilla" ? f : null;
+  }
+  // ¿Le conviene unirse a f? Un rey nunca (funda la suya); alguien de un reino, solo a la casa de su rey; los demás, a cualquiera.
+  mayJoin(a, f) {
+    if (a.reino?.cargo === "rey") return false;
+    return a.reino ? this.kingHouse(a.reino.name) === f : true;
   }
   // El encargo que ve: primero el especial (como ir a los restos), después el de colonia y si no, el de su oficio.
   goalOf(a) {
@@ -1340,7 +1362,7 @@ export class World {
         if (!agent.founded) {
           agent.founded = true; agent.merit = (agent.merit || 0) + FOUND_MERITS; agent.goalsDone = (agent.goalsDone || 0) + 1;
           this.emit("goal", `${agent.name} cumplió su encargo: fundó la fortaleza ${name}.`, { agent: agent.id });
-          for (const o of Object.values(this.agents)) if (o.alive && o.id !== agent.id && !o.fortress) this.notify(o, `${agent.name} fundó la fortaleza ${name} en (${agent.x},${agent.y}). Unite con join_fortress estando adentro.`);
+          for (const o of Object.values(this.agents)) if (o.alive && o.id !== agent.id && !o.fortress && this.mayJoin(o, f)) this.notify(o, `${agent.name} fundó la fortaleza ${name} en (${agent.x},${agent.y}). Unite con join_fortress estando adentro.`);
         }
         return ok(`Fundaste ${name} y sos su cabecilla. Territorio: radio ${FORT_RADIUS} alrededor de (${agent.x},${agent.y}). Tipo ${args.type}: ${FORTRESS_TYPES[args.type].desc}. Máximo ${MAX_MEMBERS} miembros.`);
       }
@@ -1348,6 +1370,7 @@ export class World {
         const f = this.fortresses[String(args.name || "").toLowerCase()];
         if (!f) return fail("No existe esa fortaleza.");
         if (agent.fortress) return fail("Ya pertenecés a una fortaleza. Primero leave_fortress.");
+        if (agent.reino?.cargo === "rey") { this.emit("king_join_refused", `${agent.name} quiso unirse a ${f.name}, pero un rey funda su propia casa.`, { agent: agent.id }); return fail(`Sos rey del pueblo de ${agent.reino.name}: un rey no se une a la casa de otro. Fundá la tuya con found_fortress en la superficie, a más de ${FORT_RADIUS * 2} casillas de otra fortaleza.`); }
         if (colDist(f, agent) > FORT_RADIUS) return fail(`Tenés que estar dentro del territorio de ${f.name} (cerca de (${f.x},${f.y})).`);
         if (f.members.length >= MAX_MEMBERS) return fail(`${f.name} está completa (${MAX_MEMBERS} miembros). Podés fundar tu propia fortaleza en otro lugar.`);
         if ((f.banned || []).includes(agent.id)) return fail(`Te expulsaron de ${f.name}.`);

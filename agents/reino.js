@@ -367,7 +367,13 @@ export function fundacion(o, reino, intento = 0) {
     if (esCasaDelReino(reino, mf)) return null;
     return { act: "leave_fortress", args: {}, why: `un rey no vive en la casa de otro: dejar ${mf.name} para fundar la suya` };
   }
-  if (o.time?.night || !/superficie/.test(you.level || "superficie")) return null;
+  // bajo tierra no se funda: sube por la escalera más cercana que vea (antes el rey excavador se quedaba abajo trabajando
+  // de su oficio y nunca fundaba). Si no ve ninguna, sigue con lo suyo hasta encontrarla.
+  if (!/superficie/.test(you.level || "superficie")) {
+    const up = (o.nearby_structures || []).filter(st => st.type === "stairs_up").sort((a, b) => cheb(a, you) - cheb(b, you))[0];
+    return up ? { act: "plan", args: { steps: [{ action: "move_to", args: { x: up.x, y: up.y } }, { action: "use_stairs", args: {} }] }, why: "fundar la casa del reino: subir a la superficie" } : null;
+  }
+  if (o.time?.night) return null;
   const otra = (o.fortresses || []).filter(f => cheb(f, you) <= FUNDAR_LEJOS).sort((a, b) => cheb(a, you) - cheb(b, you))[0];
   if (otra) {
     // alejarse de la más cercana; cada intento fallido gira 45° (agua, roca o barranco en el camino)

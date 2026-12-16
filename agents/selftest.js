@@ -216,6 +216,18 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
     assert.equal(ms.meta, null, "meta cumplida");
     assert.deepEqual(ms.news, ["¡Cumplí mi meta propia: Una mesa para comer juntos!"]);
     assert.match(metaView(o, ms), /ya cumpliste: Una mesa/);
+    // una meta de "tener hogar" no se cumple con una cama suelta: para un rey, hace falta su propia fortaleza
+    const REY = { ...CAPATAZ_DEFAULTS, noJoin: true }, hecho = "Construiste bed. Terminaste tu orden larga.";
+    const mh = newCapatazState();
+    setMeta(K, mh, { texto: "Tener hogar: fundar o unirme a una fortaleza con cama y cofre", hacer: "construir:bed", cantidad: 1 });
+    nextJob(K, o, mh, 1e9, REY);
+    nextJob(K, { ...o, my_fortress: null, last_result: hecho }, mh, 1e9 + 1, REY);
+    assert.ok(mh.meta && !mh.news.length, "la cama sola no le da hogar a un rey sin fortaleza");
+    assert.match(metaView({ ...o, my_fortress: null }, mh, REY), /Todavía no cuenta: un hogar es tu propia fortaleza/);
+    nextJob(K, { ...o, my_fortress: { name: "Casa de Otro", your_role: "miembro" } }, mh, 1e9 + 2, REY);
+    assert.ok(mh.meta, "vivir en la casa de otro tampoco");
+    nextJob(K, { ...o, my_fortress: { name: "Casa de Yo", your_role: "cabecilla" } }, mh, 1e9 + 3, REY);
+    assert.equal(mh.meta, null, "con su fortaleza propia, se cumple");
     // juntar: se mide por lo que tiene encima
     setMeta(K, ms, { texto: "Reserva de piedra", hacer: "juntar:stone", cantidad: 5 });
     const g5 = nextJob(K, { ...o, you: { ...o.you, inventory: { berries: 6, stone: 2 } } }, ms, 1e9);
@@ -468,7 +480,9 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(alejar.act, "move_to"); assert.ok(alejar.args.x > 100, "se aleja de la otra fortaleza");
   assert.ok(Math.max(Math.abs(alejar.args.x - 95), Math.abs(alejar.args.y - 100)) > R.FUNDAR_LEJOS, "hasta donde el mundo lo deja fundar");
   assert.equal(R.fundacion(yo({ time: { tick: 50, night: true } }), rf), null, "de noche no");
-  assert.equal(R.fundacion(yo({ you: { x: 1, y: 1, level: "piso -1 (galerías)" } }), rf), null, "bajo tierra no");
+  assert.equal(R.fundacion(yo({ you: { x: 1, y: 1, level: "piso -1 (galerías)" } }), rf), null, "bajo tierra no funda (y sin escalera a la vista, sigue con lo suyo)");
+  const subir = R.fundacion(yo({ you: { x: 1, y: 1, level: "piso -1 (galerías)" }, nearby_structures: [{ type: "stairs_up", x: 9, y: 9 }, { type: "stairs_up", x: 3, y: 2 }] }), rf);
+  assert.deepEqual(subir.args.steps, [{ action: "move_to", args: { x: 3, y: 2 } }, { action: "use_stairs", args: {} }], "bajo tierra y sin casa, el rey sube por la escalera más cercana");
   assert.equal(R.fundacion(yo({ you: { x: 1, y: 1, level: "superficie", doing: "cavar" } }), rf), null, "ocupado, después");
   for (const v of ["excavador", "herrero", "explorador"]) assert.ok(R.TIPO_POR_OFICIO[v], `tipo de casa para ${v}`);
   // y lo hace de verdad en el mundo: dos reyes cerca fundan cada uno la suya

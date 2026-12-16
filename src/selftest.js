@@ -1127,6 +1127,32 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.ok(g.setReino(S, "", "").ok && S.reino === null, "sin nombre, deja de ser de un reino");
 }
 
+// Cada rey funda su casa: ningún rey (tampoco el heredero coronado) recibe el encargo de unirse a otra fortaleza,
+// el mundo no lo deja unirse y los de su pueblo solo se unen a la casa de su rey
+{
+  const g = World.create(78);
+  const T = g.agents[g.join("Tolmo", "", { reino: { name: "Tolmo", cargo: "rey" } }).id];
+  assert.ok(g.act(T, "found_fortress", { name: "Forja de Prueba", type: "forja" }).ok);
+  const B = g.agents[g.join("Brasa", "", { reino: { name: "Brasa", cargo: "rey" } }).id];
+  const L = g.agents[g.join("Lofn", "", { reino: { name: "Brasa", cargo: "heredero", papel: "minero" } }).id];
+  const I = g.agents[g.join("Inge", "", { reino: { name: "Tolmo", cargo: "seguidor", papel: "guardia" } }).id];
+  const E = g.agents[g.join("Visita", "").id];
+  assert.match(g.colonyGoal(B).text, /^Fundá la fortaleza de tu pueblo/, "un rey sin casa recibe fundar, no unirse");
+  assert.equal(g.colonyGoal(L), null, "el heredero de Brasa no va a la casa de Tolmo");
+  assert.match(g.colonyGoal(I).text, /^Unite a la fortaleza Forja de Prueba/, "el seguidor de Tolmo va a la casa de su rey");
+  assert.match(g.colonyGoal(E).text, /^Unite a la fortaleza/, "uno de afuera sigue pudiendo unirse");
+  B.x = T.x; B.y = T.y;
+  const r = g.act(B, "join_fortress", { name: "Forja de Prueba" });
+  assert.ok(!r.ok && /un rey no se une a la casa de otro.*found_fortress/.test(r.message), r.message);
+  assert.ok(g.log.some(e => e.type === "king_join_refused"), "queda en el registro");
+  // el heredero coronado que vivía en la casa de otro: su encargo es fundar la suya
+  I.x = T.x; I.y = T.y; assert.ok(g.act(I, "join_fortress", { name: "Forja de Prueba" }).ok);
+  L.x = T.x; L.y = T.y; L.fortress = T.fortress; g.fortresses[T.fortress].members.push(L.id); g.fortresses[T.fortress].roles[L.id] = "miembro";
+  g.setReino(L, "Brasa", "rey");
+  assert.match(g.colonyGoal(L).text, /^Fundá la fortaleza de tu pueblo/, "el heredero coronado no se queda en la casa de otro");
+  assert.match(g.colonyGoal(T).text, /^(?!Fundá|Unite)/, "el rey con su casa sigue con los pasos del hogar");
+}
+
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);
 console.log("Crónica de Piedrahonda:"); for (const e of f.chronicle) console.log("  ", e.clock, e.text);
