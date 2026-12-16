@@ -474,8 +474,10 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(r2.rey.name, g.name); assert.equal(r2.rey.n, 2); assert.ok(!R.seguidor(r2, g.name), "el heredero deja de ser seguidor");
   assert.deepEqual(R.sucesion(r, "Brasa", false, 1000), { cae: true });
   assert.equal(r.rey, null); assert.ok(r.seguidores.every(s => s.disperso), "el pueblo se dispersa");
-  assert.ok(!R.nuevaEstirpe(r, base, 1000 + 3600_000), "hay una pausa antes de otra estirpe");
-  assert.ok(R.nuevaEstirpe(r, base, 1000 + R.PAUSA_HORAS * 3600_000));
+  assert.ok(!R.nuevaEstirpe(r, base, 1000 + 60_000, 432_000), "hay una pausa antes de que vuelva la estirpe (un día de juego)");
+  r.legado = { from: "Brasa", lessons: ["Cavar de a dos"], votes: {} };
+  assert.ok(R.nuevaEstirpe(r, base, 1000 + 432_000, 432_000));
+  assert.deepEqual(r.legado.lessons, ["Cavar de a dos"], "el rey de la estirpe que vuelve trae las lecciones del que cayó");
   assert.equal(r.rey.name, "Brasa II"); assert.equal(r.seguidores.length, 0);
   // una estirpe nueva vuelve a tener sus fundadores
   assert.equal(R.faltaSeguidor(r), "fundador", "la estirpe nueva arranca con fundadores");

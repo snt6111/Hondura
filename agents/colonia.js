@@ -17,7 +17,8 @@
 //   SEGUIDORES             seguidores de cada rey (default 3). Trabajan por reglas, sin llamar al modelo. Ver agents/reino.js
 //   MAX_PUEBLO             tope de seguidores vivos por reino (default 6). Después de los fundadores, llega gente solo si la
 //                          casa del rey tiene cama libre y comida guardada (la regla es del mundo: World.arrivalStatus)
-//   REINO_PAUSA_HORAS      después de que cae una estirpe (el rey muere sin heredero), cuánto tarda en nacer otra (default 24)
+//   REINO_PAUSA_DIAS       después de que cae una estirpe (el rey muere sin heredero), cuántos días de juego tarda en volver,
+//                          con un rey nuevo que trae las lecciones del que cayó (default 1, unos 7 minutos reales)
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
 import path from "node:path";
@@ -42,7 +43,6 @@ const PILOT = { ...PILOT_DEFAULTS, eatAt: EAT_AT, sleepAt: SLEEP_AT, nightSleepA
 const RESERVE = 0.15; // parte del tope diario que queda para urgencias
 const SEGUIDORES = Number(process.env.SEGUIDORES ?? R.SEGUIDORES);
 const MAX_PUEBLO = Number(process.env.MAX_PUEBLO ?? R.MAX_PUEBLO);
-const PAUSA_MS = Number(process.env.REINO_PAUSA_HORAS ?? R.PAUSA_HORAS) * 3600_000;
 const KING_CAPATAZ = { ...CAPATAZ_DEFAULTS, noJoin: true }; // el rey no trabaja el encargo de unirse a otra fortaleza: funda la suya
 const KING_PILOT = { ...PILOT, fleeHealth: Math.max(PILOT.fleeHealth, 60) }; // el rey huye antes: si muere sin heredero, cae su estirpe
 const CHAT_PER_HOUR = Number(process.env.CHAT_PER_HOUR ?? 4); // respuestas rápidas por hora y por enano cuando alguien lo nombra
@@ -194,6 +194,7 @@ async function api(p, body, token) {
 }
 
 const rules = await api("/api/rules");
+const PAUSA_MS = Number(process.env.REINO_PAUSA_DIAS ?? R.PAUSA_DIAS) * 144 * rules.tick_ms; // 144 ticks por día de juego
 const guide = `${await (await fetch(BASE + "/guia")).text()}\n\n${REGLA}`; // la regla del texto ajeno va en la parte fija (con caché)
 const tools = rules.actions.map(a => ({
   // Sin "strict": la API admite hasta 20 herramientas estrictas y el juego tiene más. El servidor valida cada acción igual.
@@ -266,7 +267,8 @@ async function connect(d, reino = null) {
 // sin llamar al modelo: el piloto los cuida (huir, comer, dormir), las reglas de su papel y las costumbres del pueblo van después,
 // y el capataz les da trabajo con las prioridades que les puso el rey. Ver agents/reino.js.
 // Cuando el rey muere: si su heredero vive, se corona (mismo cuerpo, con las lecciones del rey); si no, la estirpe termina,
-// el pueblo se dispersa y después de REINO_PAUSA_HORAS nace otra estirpe (Brasa II, Brasa III…).
+// el pueblo se dispersa y después de REINO_PAUSA_DIAS días de juego vuelve la estirpe con un rey nuevo (Brasa II, Brasa III…)
+// que trae las lecciones del que cayó.
 const nombresTomados = new Set(); // nombres de todos los pueblos, para no repetir entre reinos
 
 // Le avisa al mundo el reino y el cargo de un habitante (rey, heredero, seguidor, disperso), solo cuando cambia.
@@ -292,8 +294,8 @@ async function reino(base) {
   mantenerPueblo(P);
   while (true) {
     if (!r.rey) {
-      if (!R.nuevaEstirpe(r, base, Date.now(), PAUSA_MS)) { await sleep(10 * 60_000); continue; }
-      console.log(`[reino] Nace una estirpe nueva del linaje de ${base.name}: ${r.rey.name} es su primer rey.`);
+      if (!R.nuevaEstirpe(r, base, Date.now(), PAUSA_MS)) { await sleep(60_000); continue; }
+      console.log(`[reino] Vuelve la estirpe de ${base.name}: ${r.rey.name} es su rey nuevo${r.legado?.lessons?.length ? ` y trae ${r.legado.lessons.length} lecciones de ${r.legado.from}` : ""}.`);
       P.save();
     }
     const d = { name: r.rey.name, about: r.rey.about, vocation: r.rey.vocation };
@@ -307,7 +309,7 @@ async function reino(base) {
     const her = r.heredero && R.seguidor(r, r.heredero);
     const out = R.sucesion(r, muerto, !!her && P.estado[her.name]?.health > 0);
     if (out.corona) console.log(`[reino] Murió el rey ${muerto}. Su heredero ${out.corona} se corona con sus lecciones y las costumbres del pueblo.`);
-    else console.log(`[reino] Murió el rey ${muerto} sin heredero vivo: termina la estirpe y su pueblo se dispersa. En ${PAUSA_MS / 3600_000} horas nace otra.`);
+    else console.log(`[reino] Murió el rey ${muerto} sin heredero vivo: termina la estirpe y su pueblo se dispersa. En ${Math.round(PAUSA_MS / 60_000)} minutos vuelve con un rey nuevo que trae sus lecciones.`);
     P.save();
     await sleep(10_000);
   }

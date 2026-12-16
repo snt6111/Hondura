@@ -18,7 +18,7 @@ import { newPilotState, armed } from "./piloto.js";
 
 export const SEGUIDORES = 3;         // seguidores con los que arranca cada reino
 export const MAX_PUEBLO = 6;         // tope de seguidores vivos de un reino (la casa admite 8 miembros; queda lugar para otros)
-export const PAUSA_HORAS = 24;       // después de que cae una estirpe, cuánto tarda en nacer la siguiente
+export const PAUSA_DIAS = 1;         // después de que cae una estirpe, cuántos días de juego tarda en volver (antes, 24 horas reales)
 export const COSTUMBRE_VOTOS = 6;    // votos que necesita una lección para volverse costumbre
 export const COSTUMBRE_PIERDE = 4;   // con menos votos, la costumbre se pierde
 export const MAX_COSTUMBRES = 4;
@@ -316,13 +316,15 @@ export function sucesion(reino, muerto, herederoVivo, now = Date.now()) {
     reino.heredero = null;
     return { corona: s.name };
   }
-  reino.rey = null; reino.heredero = null; reino.costumbres = []; reino.caida = now; reino.legado = null;
+  // el legado (las lecciones del rey que murió, con sus votos) se guarda para el rey de la estirpe que vuelve: no empieza de cero
+  reino.rey = null; reino.heredero = null; reino.costumbres = []; reino.caida = now;
   for (const x of reino.seguidores) x.disperso = true;
   return { cae: true };
 }
 
-// Después de la pausa nace otra estirpe: un rey nuevo con el nombre del linaje (Brasa III, Brasa IV…).
-export function nuevaEstirpe(reino, base, now = Date.now(), pausaMs = PAUSA_HORAS * 3600_000) {
+// Después de la pausa vuelve la estirpe: un rey nuevo con el nombre del linaje (Brasa III, Brasa IV…), con las lecciones del
+// rey que cayó (reino.legado). pausaMs: PAUSA_DIAS días de juego en milisegundos reales (colonia.js lo calcula con tick_ms).
+export function nuevaEstirpe(reino, base, now = Date.now(), pausaMs = PAUSA_DIAS * 144 * 3000) {
   if (reino.rey || (reino.caida && now - reino.caida < pausaMs)) return false;
   reino.gen++; reino.estirpe++;
   reino.rey = { name: reino.gen > 1 ? `${base.name} ${roman(reino.gen)}` : base.name, about: base.about, vocation: base.vocation, n: 1 };

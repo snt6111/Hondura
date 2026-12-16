@@ -262,7 +262,7 @@ export const FORTRESS_TYPES = {
 // Jerarquía dentro de una fortaleza. "max" = cuántos puede haber.
 export const ROLES = {
   cabecilla: { max: 1, desc: "lidera: nombra cargos, expulsa, publica órdenes y escribe la crónica" },
-  intendente: { max: 1, desc: "administra las provisiones: ve el contenido de todos los cofres y puede sacar objetos valiosos" },
+  intendente: { max: 1, desc: "administra las provisiones: ve dónde está cada cofre de la casa y puede sacar objetos valiosos" },
   capataz: { max: 1, desc: "organiza el trabajo: publica órdenes para los miembros" },
   guardia: { max: 3, desc: "defiende: pelea mejor dentro del territorio" },
   cronista: { max: 1, desc: "escribe la crónica de la fortaleza" },
@@ -286,7 +286,10 @@ const PLAN_KEEPS = new Set(["say", "note", "eat", "sleep", "equip", "give", "off
 const describeStep = st => `${st.action}${Object.keys(st.args || {}).length ? " " + Object.values(st.args).join(" ") : ""}${st.times > 1 ? ` ×${st.times}` : ""}`;
 // Lo que está haciendo un habitante, contando la orden larga si está entre un paso y el siguiente.
 const doingOf = a => a.task?.label ? (a.plan ? `${a.task.label} (orden larga)` : a.task.label) : a.plan ? "seguir con su orden larga" : null;
-const FORT_RADIUS = 10;
+const FORT_RADIUS = 10; // radio con el que arranca el territorio de una fortaleza (ver radiusOf)
+// El territorio crece con el renombre total del pueblo (la suma del renombre de sus miembros vivos): una casilla más de radio
+// cada RENOMBRE_POR_CASILLA, hasta RADIO_MAX. Donde dos territorios se pisan, cada casilla es de la fortaleza más cercana.
+export const RENOMBRE_POR_CASILLA = 15, RADIO_MAX = 18;
 // pisos por los que anda cada tipo de criatura cuando usa una escalera (0 superficie, 1-3 abajo, 4 ladera, 5 cumbre)
 const CREATURE_FLOORS = { superficie: [0, DEPTHS + 1], rebaño: [0, DEPTHS + 1], cumbre: [0, DEPTHS + 1, DEPTHS + 2], caverna: [1, 2], profundidad: [2, 3] };
 const MAX_CREATURES = 40; // despiertas a la vez (las dormidas en cavernas no cuentan)
@@ -609,13 +612,33 @@ export class World {
 
   // ---------- fortalezas ----------
   fortressOf(agent) { return agent.fortress ? this.fortresses[agent.fortress] : null; }
-  fortressAt(x, y) { return Object.values(this.fortresses).find(f => colDist(f, { x, y }) <= FORT_RADIUS) || null; }
+  // La fortaleza dueña de una casilla (y de todo lo que hay ahí: estructuras y cofres): la más cercana de las que la tienen
+  // en su territorio. Es la regla general de quién es dueño de qué.
+  fortressAt(x, y) {
+    let best = null, bd = Infinity;
+    for (const f of Object.values(this.fortresses)) { const d = colDist(f, { x, y }); if (d <= this.radiusOf(f) && d < bd) { bd = d; best = f; } }
+    return best;
+  }
+  inTerritory(f, p) { return colDist(f, p) <= this.radiusOf(f) && this.fortressAt(p.x, p.y) === f; }
+  renownOf(f) { return f.members.reduce((n, id) => n + (this.agents[id]?.alive ? this.agents[id].renown || 0 : 0), 0); }
+  radiusOf(f) {
+    if (f._r?.tick === this.tick) return f._r.r;
+    const r = Math.min(RADIO_MAX, FORT_RADIUS + Math.floor(this.renownOf(f) / RENOMBRE_POR_CASILLA));
+    Object.defineProperty(f, "_r", { value: { tick: this.tick, r }, writable: true, configurable: true, enumerable: false });
+    return r;
+  }
+  // Inventario de la fortaleza: todo lo guardado en los cofres de su territorio (sin los restos de los muertos), sumado.
+  fortressInventory(f) {
+    const out = {};
+    for (const [, it] of this.fortressChests(f)) for (const [k, q] of Object.entries(it)) if (q > 0) out[k] = (out[k] || 0) + q;
+    return out;
+  }
 
   prestige(f) {
     let p = 0;
     for (const [k, s] of Object.entries(this.structures)) {
       const [x, y] = k.split(",").map(Number);
-      if (colDist(f, { x, y }) <= FORT_RADIUS) p += STRUCTURES[s.type].value * (FORTRESS_TYPES[f.type]?.prestige?.includes(s.type) ? 2 : 1);
+      if (this.inTerritory(f, { x, y })) p += STRUCTURES[s.type].value * (FORTRESS_TYPES[f.type]?.prestige?.includes(s.type) ? 2 : 1);
     }
     return p + f.slain * 5 + f.dug * 0.5 + f.members.length * 3 + this.wealthBonus(f) + (f.honor || 0);
   }
@@ -625,7 +648,7 @@ export class World {
     let v = 0;
     for (const [k, items] of Object.entries(this.chests)) {
       const [x, y] = k.split(",").map(Number);
-      if (colDist(f, { x, y }) > FORT_RADIUS) continue;
+      if (!this.inTerritory(f, { x, y })) continue;
       const q = this.chestQuality?.[k] || {};
       for (const [it, n] of Object.entries(items)) if (n > 0) v += valueOf(it) * n + (q[it] ? valueOf(it) * (QUALITY_VALUE[q[it]] - 1) : 0);
     }
@@ -699,7 +722,7 @@ export class World {
   }
 
   roleOf(a) { const f = this.fortressOf(a); return f ? (f.roles[a.id] || "miembro") : null; }
-  inOwnTerritory(a) { const f = this.fortressOf(a); return f && colDist(f, a) <= FORT_RADIUS ? f : null; }
+  inOwnTerritory(a) { const f = this.fortressOf(a); return f && this.inTerritory(f, a) ? f : null; }
 
   // Velocidad de trabajo: base 1, +1 con un compañero cerca, +0.5 por oficio y +0.5 por tipo de fortaleza.
   workRate(a, t) {
@@ -740,7 +763,7 @@ export class World {
     const inside = [];
     for (const [k, st] of Object.entries(this.structures)) {
       const [x, y] = k.split(",").map(Number);
-      if (colDist(f, { x, y }) <= FORT_RADIUS) inside.push([k, st]);
+      if (this.inTerritory(f, { x, y })) inside.push([k, st]);
     }
     const count = (...types) => inside.filter(([, st]) => types.includes(st.type)).length;
     const food = inside.filter(([, st]) => st.type === "chest" && !String(st.by || "").startsWith("restos") && st.by !== "la montaña")
@@ -795,7 +818,7 @@ export class World {
     return this.colonyGoal(a) || currentGoal(a);
   }
   // Cofres de una fortaleza (adentro de su territorio): [[clave, cosas]].
-  fortressChests(f) { return Object.entries(this.chests).filter(([k]) => { const [x, y] = k.split(",").map(Number); const st = this.structureAt(x, y); return colDist(f, { x, y }) <= FORT_RADIUS && st?.type === "chest" && !String(st.by || "").startsWith("restos"); }); } // los restos de un muerto no son de la casa
+  fortressChests(f) { return Object.entries(this.chests).filter(([k]) => { const [x, y] = k.split(",").map(Number); const st = this.structureAt(x, y); return this.inTerritory(f, { x, y }) && st?.type === "chest" && !String(st.by || "").startsWith("restos"); }); } // los restos de un muerto no son de la casa
   storedFood(f) { return this.fortressChests(f).reduce((n, [, it]) => n + Object.entries(it).filter(([k]) => FOOD[k] >= 15).reduce((m, [, q]) => m + q, 0), 0); }
   // Saca n unidades de comida de verdad de los cofres de la casa, la que menos llena primero. Devuelve lo que sacó.
   takeStoredFood(f, n) {
@@ -809,7 +832,7 @@ export class World {
   }
   // ¿Puede recibir a alguien nuevo? { ok, why, beds, free_beds, food, food_needed }
   arrivalStatus(f) {
-    const beds = Object.entries(this.structures).filter(([k, s]) => s.type === "bed" && (() => { const [x, y] = k.split(",").map(Number); return colDist(f, { x, y }) <= FORT_RADIUS; })()).length;
+    const beds = Object.entries(this.structures).filter(([k, s]) => s.type === "bed" && (() => { const [x, y] = k.split(",").map(Number); return this.inTerritory(f, { x, y }); })()).length;
     const free = beds - f.members.length, food = this.storedFood(f);
     const wait = f.lastArrival != null ? f.lastArrival + LLEGADA_CADA - this.tick : 0;
     const why = f.members.length >= MAX_MEMBERS ? `está completa (${MAX_MEMBERS} miembros)` : free <= 0 ? `no tiene cama libre (${beds} camas, ${f.members.length} miembros): construí otra cama (build bed)`
@@ -1448,14 +1471,14 @@ export class World {
           this.emit("goal", `${agent.name} cumplió su encargo: fundó la fortaleza ${name}.`, { agent: agent.id });
           for (const o of Object.values(this.agents)) if (o.alive && o.id !== agent.id && !o.fortress && this.mayJoin(o, f)) this.notify(o, `${agent.name} fundó la fortaleza ${name} en (${agent.x},${agent.y}). Unite con join_fortress estando adentro.`);
         }
-        return ok(`Fundaste ${name} y sos su cabecilla. Territorio: radio ${FORT_RADIUS} alrededor de (${agent.x},${agent.y}). Tipo ${args.type}: ${FORTRESS_TYPES[args.type].desc}. Máximo ${MAX_MEMBERS} miembros.`);
+        return ok(`Fundaste ${name} y sos su cabecilla. Territorio: radio ${FORT_RADIUS} (crece con el renombre de los tuyos) alrededor de (${agent.x},${agent.y}). Tipo ${args.type}: ${FORTRESS_TYPES[args.type].desc}. Máximo ${MAX_MEMBERS} miembros.`);
       }
       case "join_fortress": {
         const f = this.fortresses[String(args.name || "").toLowerCase()];
         if (!f) return fail("No existe esa fortaleza.");
         if (agent.fortress) return fail("Ya pertenecés a una fortaleza. Primero leave_fortress.");
         if (agent.reino?.cargo === "rey") { this.emit("king_join_refused", `${agent.name} quiso unirse a ${f.name}, pero un rey funda su propia casa.`, { agent: agent.id }); return fail(`Sos rey del pueblo de ${agent.reino.name}: un rey no se une a la casa de otro. Fundá la tuya con found_fortress en la superficie, a más de ${FORT_RADIUS * 2} casillas de otra fortaleza.`); }
-        if (colDist(f, agent) > FORT_RADIUS) return fail(`Tenés que estar dentro del territorio de ${f.name} (cerca de (${f.x},${f.y})).`);
+        if (!this.inTerritory(f, agent)) return fail(`Tenés que estar dentro del territorio de ${f.name} (cerca de (${f.x},${f.y})).`);
         if (f.members.length >= MAX_MEMBERS) return fail(`${f.name} está completa (${MAX_MEMBERS} miembros). Podés fundar tu propia fortaleza en otro lugar.`);
         if ((f.banned || []).includes(agent.id)) return fail(`Te expulsaron de ${f.name}.`);
         f.members.push(agent.id); agent.fortress = f.key; agent.memberSince = this.tick;
@@ -2306,7 +2329,7 @@ export class World {
     for (const [k, s] of Object.entries(this.structures)) {
       if (s.type !== type || s.by?.startsWith("restos")) continue;
       const [x, y] = k.split(",").map(Number);
-      if (colDist(f, { x, y }) <= FORT_RADIUS) best = Math.max(best, this.roomValue(x, y));
+      if (this.inTerritory(f, { x, y })) best = Math.max(best, this.roomValue(x, y));
     }
     return best;
   }
@@ -2529,11 +2552,11 @@ export class World {
     return howWell({ mood, prestige: this.prestige(f), deaths });
   }
   plotsOf(f) {
-    return Object.entries(this.structures).filter(([k, s]) => { if (s.type !== "plot" || !s.crop) return false; const [x, y] = k.split(",").map(Number); return colDist(f, { x, y }) <= FORT_RADIUS; }).map(([, s]) => s);
+    return Object.entries(this.structures).filter(([k, s]) => { if (s.type !== "plot" || !s.crop) return false; const [x, y] = k.split(",").map(Number); return this.inTerritory(f, { x, y }); }).map(([, s]) => s);
   }
   countBuilt(f, type) {
     let n = 0;
-    for (const [k, s] of Object.entries(this.structures)) { if (s.type !== type) continue; const [x, y] = k.split(",").map(Number); if (colDist(f, { x, y }) <= FORT_RADIUS) n++; }
+    for (const [k, s] of Object.entries(this.structures)) { if (s.type !== type) continue; const [x, y] = k.split(",").map(Number); if (this.inTerritory(f, { x, y })) n++; }
     return n;
   }
   directorNote(f, text) { (this.directorLog ||= []).push({ day: Math.floor(this.tick / TICKS_PER_DAY), fortress: f.name, text }); this.directorLog = this.directorLog.slice(-20); }
@@ -2605,14 +2628,14 @@ export class World {
   requestMet(f, r) {
     if (r.build) return this.countBuilt(f, r.build) > r.base;
     let n = 0;
-    for (const [k, items] of Object.entries(this.chests)) { const [x, y] = k.split(",").map(Number); if (colDist(f, { x, y }) <= FORT_RADIUS) n += items[r.item] || 0; }
+    for (const [k, items] of Object.entries(this.chests)) { const [x, y] = k.split(",").map(Number); if (this.inTerritory(f, { x, y })) n += items[r.item] || 0; }
     return n >= r.qty;
   }
   takeFromChests(f, item, qty) {
     for (const [k, items] of Object.entries(this.chests)) {
       if (qty <= 0) break;
       const [x, y] = k.split(",").map(Number);
-      if (colDist(f, { x, y }) > FORT_RADIUS || !items[item]) continue;
+      if (!this.inTerritory(f, { x, y }) || !items[item]) continue;
       const n = Math.min(qty, items[item]); items[item] -= n; qty -= n;
       if (!items[item]) { delete items[item]; delete this.chestQuality?.[k]?.[item]; }
     }
@@ -2698,7 +2721,7 @@ export class World {
     const f = this.fortressOf(agent);
     const fail = message => ({ ok: false, message }), ok = message => ({ ok: true, message });
     if (!f) return fail(`Con ${civ.name} se trata en nombre de una fortaleza: primero unite a una.`);
-    if (colDist(f, agent) > FORT_RADIUS) return fail(`Tenés que estar dentro del territorio de ${f.name}.`);
+    if (!this.inTerritory(f, agent)) return fail(`Tenés que estar dentro del territorio de ${f.name}.`);
     const inv = agent.inventory, missing = lacks(inv, give);
     if (missing) return fail(`Te falta: ${missing}.`);
     const drop = () => { take(inv, give); for (const it of Object.keys(give)) this.passQuality(agent.quality, inv, {}, it); };
@@ -3162,8 +3185,8 @@ export class World {
     let myFortress = null;
     if (f) {
       myFortress = {
-        name: f.name, type: f.type, type_effect: FORTRESS_TYPES[f.type].desc, center: { x: f.x, y: f.y }, radius: FORT_RADIUS,
-        your_role: role, role_effect: ROLES[role].desc, inside_territory: colDist(f, agent) <= FORT_RADIUS,
+        name: f.name, type: f.type, type_effect: FORTRESS_TYPES[f.type].desc, center: { x: f.x, y: f.y }, radius: this.radiusOf(f), renown: this.renownOf(f),
+        your_role: role, role_effect: ROLES[role].desc, inside_territory: this.inTerritory(f, agent),
         members: f.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: f.roles[m.id] || "miembro", vocation: m.vocation, best_skill: bestSkill(m), x: m.x, y: m.y, doing: doingOf(m) })),
         orders: f.orders, chronicle: f.chronicle.slice(-5).map(e => e.text), prestige: Math.round(this.prestige(f)),
       };
@@ -3179,8 +3202,10 @@ export class World {
       if (tc) myFortress.tribute = { to: tc.name, value: f.tribute.value, paid: f.tribute.paid, due_day: Math.floor(f.tribute.due / TICKS_PER_DAY) + 1 };
       if (f.request) myFortress.request = this.requestView(f);
       if (role === "cabecilla") myFortress.neighbors = this.civs.map(c => `${c.name} (${c.kind}): ${relationWord(this.relation(f, c))}`).join("; ");
+      // inventario de la casa: todo lo guardado en sus cofres, sumado (lo ven todos los miembros)
+      myFortress.inventory = this.fortressInventory(f);
       if (role === "cabecilla" || role === "intendente") {
-        myFortress.stock = Object.entries(this.chests).filter(([k]) => { const [x, y] = k.split(",").map(Number); return colDist(f, { x, y }) <= FORT_RADIUS; }).map(([k, items]) => ({ chest: k, items }));
+        myFortress.chests = this.fortressChests(f).map(([k]) => k); // dónde está cada cofre; lo que hay, sumado, en inventory
       }
     }
     const pendingBirths = agent.fortress ? this.births.filter(b => b.fortress === agent.fortress).length : 0;
@@ -3238,6 +3263,7 @@ export class World {
       creatures: Object.values(this.creatures).filter(c => this.visible(c)).map(c => ({ id: c.id, species: this.speciesOf(c).title, x: c.x, y: c.y, hp: Math.max(0, Math.round(c.hp)), asleep: c.asleep })),
       fortresses: Object.values(this.fortresses).map(o => ({
         name: o.name, type: o.type, x: o.x, y: o.y, region: o.region, founder: o.founder, prestige: Math.round(this.prestige(o)), slain: o.slain,
+        radius: this.radiusOf(o), renown: this.renownOf(o), inventory: this.fortressInventory(o),
         members: o.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: o.roles[m.id] || "miembro" })),
         orders: o.orders.slice(-1), chronicle: o.chronicle.slice(-8),
       })),
@@ -3271,6 +3297,7 @@ export class World {
       creatures: Object.values(this.creatures).filter(c => this.visible(c)).map(c => this.describeCreature(c)),
       fortresses: Object.values(this.fortresses).map(o => ({
         name: o.name, type: o.type, x: o.x, y: o.y, region: o.region, founder: o.founder, prestige: Math.round(this.prestige(o)), slain: o.slain,
+        radius: this.radiusOf(o), renown: this.renownOf(o), inventory: this.fortressInventory(o),
         members: o.members.map(id => this.agents[id]).filter(Boolean).map(m => ({ name: m.name, role: o.roles[m.id] || "miembro" })),
         orders: o.orders.slice(-3), chronicle: o.chronicle.slice(-8),
       })),

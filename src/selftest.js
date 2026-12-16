@@ -1,6 +1,6 @@
 // Prueba rápida de las reglas sociales, sin servidor: node src/selftest.js
 import assert from "node:assert/strict";
-import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, ZONA_DIAS } from "./world.js";
+import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -1247,6 +1247,20 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.throws(() => g.join("Otro Más", "", { llegada: "Casa Prueba" }), /acaba de llegar/, "y una llegada cada tanto");
   g.tick += LLEGADA_CADA;
   assert.ok(g.join("Otro Más", "", { llegada: "Casa Prueba" }).id, "pasado el rato, llega otro");
+  // territorio que crece con el renombre del pueblo, dueño de cada cofre por territorio e inventario de la casa
+  assert.equal(g.radiusOf(F), 10, "arranca con radio 10");
+  A.renown = 45; g.tick++;
+  assert.equal(g.radiusOf(F), 10 + Math.floor(g.renownOf(F) / RENOMBRE_POR_CASILLA), "crece con el renombre de los suyos");
+  A.renown = 9999; g.tick++;
+  assert.equal(g.radiusOf(F), RADIO_MAX, "hasta un tope");
+  const lejos = { x: F.x + RADIO_MAX, y: F.y };
+  assert.equal(g.fortressAt(lejos.x, lejos.y), F, "una casilla lejana ya es de la casa");
+  g.fortresses.vecina = { ...F, key: "vecina", name: "Vecina", x: F.x + RADIO_MAX + 2, members: [], roles: {} };
+  assert.equal(g.fortressAt(lejos.x, lejos.y)?.key, "vecina", "donde se pisan, la casilla es de la fortaleza más cercana");
+  delete g.fortresses.vecina;
+  const invF = g.observe(A).my_fortress.inventory;
+  assert.equal(invF.berries, 50 - LLEGADA_COMIDA, "el inventario de la casa suma lo de sus cofres");
+  assert.ok(g.snapshot().fortresses.find(x => x.name === "Casa Prueba").inventory, "la web ve el inventario y el radio");
 }
 
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
