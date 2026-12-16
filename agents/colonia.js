@@ -580,7 +580,7 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
     const day = Number(/Día (\d+)/.exec(o.time.clock)?.[1] || 0);
     const newDay = day && mem.data.planDay !== day;
     // lo que hace el capataz, en una línea (si lo que está haciendo se lo dio él)
-    const foreman = `${metaView(o, cs)} Tu capataz trabaja con estas prioridades: ${cs.prio.join(", ")}.${o.you.doing && ps.source === "capataz" ? ` Ahora te tiene haciendo: ${o.you.doing}.` : ""}\n`;
+    const foreman = `${metaView(o, cs, KING_CAPATAZ)} Tu capataz trabaja con estas prioridades: ${cs.prio.join(", ")}.${o.you.doing && ps.source === "capataz" ? ` Ahora te tiene haciendo: ${o.you.doing}.` : ""}\n`;
     let res;
     try {
       res = await client.beta.messages.create({
