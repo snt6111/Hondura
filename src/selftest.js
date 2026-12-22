@@ -1416,6 +1416,22 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.ok(g.snapshot().fortresses.find(x => x.name === "Casa Prueba").inventory, "la web ve el inventario y el radio");
 }
 
+// quedó afuera de su muralla, en un bolsillo sin salida: el mundo le marca el muro a derribar y el piloto lo hace solo
+{
+  const g = World.create(31), c = g.nearest(g.spawn, (x, y) => levelOfY(y) === 0 && g.passable(x, y) && !g.structureAt(x, y), false, 30);
+  for (const k in g.creatures) delete g.creatures[k];
+  for (let dy = -9; dy <= 9; dy++) for (let dx = -9; dx <= 12; dx++) { g.setTile(c.x + dx, c.y + dy, dx > 6 && !(dx <= 9 && Math.abs(dy) <= 3) ? "bedrock" : "grass"); delete g.structures[g.key(c.x + dx, c.y + dy)]; }
+  const A = g.agents[g.join("Orla", "", { vocation: "constructor" }).id]; place(A, c.x, c.y);
+  assert.ok(g.act(A, "found_fortress", { name: "Orlal", type: "bastion" }).ok);
+  for (let dy = -3; dy <= 3; dy++) g.structures[g.key(c.x + 7, c.y + dy)] = { type: "wall", by: "otro", hp: 60 };
+  A.hunger = 70; assert.equal(g.observe(A).needs_near?.salida, undefined, "adentro no hace falta");
+  place(A, c.x + 9, c.y); A.task = null;
+  const r = pilot(g.observe(A), newPilotState(), { food: {}, weapons: {} });
+  assert.equal(r.act, "demolish", JSON.stringify(r)); assert.ok(g.act(A, r.act, r.args).ok);
+  for (let i = 0; i < 15; i++) g.step();
+  assert.ok(g.path(A, c, true), "ya puede volver"); assert.equal(g.observe(A).needs_near?.salida, undefined);
+}
+
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
 console.log("Historia de Cira:"); for (const h of w.profile(C.id).history) console.log("  ", h.clock, h.text);
 console.log("Crónica de Piedrahonda:"); for (const e of f.chronicle) console.log("  ", e.clock, e.text);

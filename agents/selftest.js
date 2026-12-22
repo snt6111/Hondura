@@ -597,7 +597,7 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 
 // necesidades: cada estructura dice qué cubre (serves) y el piloto usa la más cercana sin saber qué es (src/necesidades.js)
 {
-  const { NEEDS, USOS } = await import("../src/necesidades.js");
+  const { NEEDS, USOS, OTRAS } = await import("../src/necesidades.js");
   const { STRUCTURES } = await import("../src/world.js");
   const usados = new Set();
   for (const [k, st] of Object.entries(STRUCTURES)) for (const sv of st.serves || []) {
@@ -606,7 +606,7 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
     usados.add(sv.how);
   }
   for (const u of Object.keys(USOS)) assert.ok(usados.has(u), `el uso ${u} lo tiene alguna estructura (si no, sobra)`);
-  for (const n of Object.keys(NEEDS)) assert.ok(Object.values(STRUCTURES).some(st => st.serves?.some(x => x.need === n)), `algo cubre ${n}`);
+  for (const n of Object.keys(NEEDS)) assert.ok(OTRAS[n] || Object.values(STRUCTURES).some(st => st.serves?.some(x => x.need === n)), `algo cubre ${n}`);
   const { structuresBrief } = await import("./catalogo.js");
   assert.match(structuresBrief(rules().structures), /bed \(plank 4\): en un cuarto cerrado, dormir rinde el doble \[cubre descanso\]/, "el catálogo dice qué cubre");
 
@@ -716,6 +716,14 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(regla(o(brava))?.act, "attack");
   assert.notEqual(regla(o(brava, 5))?.act, "attack", "sin energía no pelea: moría de agotamiento");
   assert.notEqual(regla(o(oveja))?.act, "attack", "una oveja no es un peligro");
+}
+
+// muerto de hambre y de sueño, termina de juntar comida antes de acostarse (antes iba y venía hasta morirse)
+{
+  const o = { time: { tick: 100, night: true }, you: { name: "Eli", x: 5, y: 5, hunger: 90, energy: 12, health: 80, inventory: {}, doing: "juntar berries en (9,9)" }, needs_near: { descanso: { type: "bed", x: 6, y: 5, dist: 1, use: [{ action: "sleep" }] } } };
+  const ctx = { food: { berries: 15 }, weapons: {}, now: 1 };
+  assert.equal(pilot(o, newPilotState(), ctx), null, "sigue juntando");
+  assert.equal(pilot({ ...o, you: { ...o.you, energy: 3 } }, newPilotState(), ctx).act, "sleep", "sin nada de fuerzas, duerme");
 }
 
 console.log("Enanos: piloto, capataz y memoria social bien ✔");

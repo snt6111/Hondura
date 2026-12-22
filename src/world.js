@@ -3059,6 +3059,30 @@ export class World {
     }
     return walls.size ? [...walls.values()] : null;
   }
+  // Quedó del lado de afuera de su propia muralla, o en un bolsillo sin salida: no llega caminando a su casa. Devuelve el muro
+  // que tiene que derribar, o la roca que tiene que cavar, para volver a pasar: { x, y, type, do }; o null si no hace falta.
+  // Se mira solo cuando algo le falló o tiene hambre, porque recorre todo lo que alcanza (hasta max casillas).
+  salidaDe(agent, max = 500) {
+    const f = this.fortressOf(agent);
+    if (!f || agent.task || levelOfY(agent.y) !== levelOfY(f.y) || !(agent.hunger >= 60 || /No hay camino|No encontrás|No llegás/.test(agent.lastResult || ""))) return null;
+    const seen = new Set([this.key(agent.x, agent.y)]), q = [[agent.x, agent.y]], borde = [];
+    for (let i = 0; i < q.length; i++) {
+      const [x, y] = q[i];
+      if (q.length > max || dist({ x, y }, f) <= 2) return null;
+      for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        const nx = x + dx, ny = y + dy, k = this.key(nx, ny);
+        if (seen.has(k) || !this.inBounds(nx, ny)) continue;
+        if (this.passable(nx, ny)) { seen.add(k); q.push([nx, ny]); }
+        else borde.push({ x: nx, y: ny, ox: nx + dx, oy: ny + dy });
+      }
+    }
+    const abre = borde.filter(b => this.inBounds(b.ox, b.oy) && !seen.has(this.key(b.ox, b.oy)) && this.passable(b.ox, b.oy)).map(b => {
+      const s = this.structureAt(b.x, b.y);
+      if (s) return ["wall", "brick_wall"].includes(s.type) && this.demolishRight(agent, b.x, b.y, s) ? { x: b.x, y: b.y, type: s.type, do: "demolish" } : null;
+      return DIGGABLE[this.tile(b.x, b.y)] ? { x: b.x, y: b.y, type: this.tile(b.x, b.y), do: "dig" } : null;
+    }).filter(Boolean);
+    return abre.sort((p, r) => dist(p, f) - dist(r, f))[0] || null;
+  }
   // Por qué puede derribar esa construcción: "propia", "fortaleza" o "encerrado" (si es uno de los muros que lo encierran); o null.
   demolishRight(agent, x, y, s) {
     if (s.by === agent.name) return "propia";

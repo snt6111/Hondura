@@ -234,13 +234,18 @@ function decidir(o, s, ctx, cfg) {
     if (idle) { const b = usar(o, "descanso", cfg.needFar, "herida: acostarse a esperar que pare"); if (b) return b; }
   }
 
+  // 1c. Quedó del otro lado de un muro o de la roca: abrir un paso para volver a su casa.
+  if (idle) { const u = usar(o, "salida", cfg.needFar, "quedó afuera: abrir un paso"); if (u) return u; }
+
   // 2. Comer (reflejo): con hambre y comida encima. Si está ocupado, espera a tener mucha hambre.
   const foods = foodsOf(you.inventory, ctx.food);
   if (you.hunger >= cfg.eatAt && foods.length && (idle || you.hunger >= 75)) return { act: "eat", args: { item: foods[0] }, why: "hambre" };
 
   // 3. Dormir: muy cansado siempre; de noche, si está sin hacer nada y algo cansado. Si tiene a mano algo que cubre el
   //    descanso (una cama), va y se acuesta ahí; muy cansado, solo si está a pocos pasos. Si no, duerme donde está.
-  if (!sleeping && (you.energy <= cfg.sleepAt || (o.time?.night && idle && you.energy <= cfg.nightSleepAt))) {
+  //    Muerto de hambre y ya juntando comida, termina de juntar: antes iba y venía entre las bayas y la cama hasta morirse.
+  const comiendoYa = you.hunger >= (cfg.starveAt ?? 80) && !foods.length && you.energy > 4;
+  if (!sleeping && !(comiendoYa && gatheringFood(you.doing, ctx.food)) && (you.energy <= cfg.sleepAt || (o.time?.night && idle && you.energy <= cfg.nightSleepAt))) {
     const cansado = you.energy <= cfg.sleepAt;
     const why = o.time?.night && !cansado ? "es de noche" : "cansancio";
     return usar(o, "descanso", cansado ? cfg.needNear : cfg.needFar, why) || { act: "sleep", args: {}, why };
@@ -249,7 +254,7 @@ function decidir(o, s, ctx, cfg) {
   // 3b. Muerto de hambre y sin comida encima: cortar lo que esté haciendo (una orden larga, una excavación, dormir) e ir a
   //     buscar comida. Sin esto, un enano ocupado lejos de casa podía pasar días con la tarea y morirse de hambre.
   //     No corta una pelea ni una tanda de comida que ya está juntando. Reintenta cada 6 ticks como mucho.
-  if (!idle && you.hunger >= (cfg.starveAt ?? 80) && !foods.length && !/^pelear|^cosechar/.test(you.doing) && !gatheringFood(you.doing, ctx.food)
+  if (!idle && !(sleeping && you.energy <= 4) && you.hunger >= (cfg.starveAt ?? 80) && !foods.length && !/^pelear|^cosechar/.test(you.doing) && !gatheringFood(you.doing, ctx.food)
       && !((o.time?.tick ?? 0) - (s.starveTry ?? -99) < 6)) {
     s.starveTry = o.time?.tick ?? 0;
     return usar(o, "comida", cfg.needFar, "muerto de hambre: cortar la tarea")

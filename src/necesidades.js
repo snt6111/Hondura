@@ -18,6 +18,11 @@ export const NEEDS = {
   animo: "levantar el ánimo",
   refugio: "esconderse de una criatura brava",
   curacion: "tratar una herida que sangra o se infectó (con lo que pide: venda, tablilla o ungüento)",
+  salida: "volver a pasar a tu casa cuando un muro o la roca te dejó afuera",
+};
+// Las que no cubre una estructura que las declare: opcion(w, a) devuelve lo mismo que arma needsNear para las demás, o null.
+export const OTRAS = {
+  salida: (w, a) => { const s = w.salidaDe(a); return s && { type: s.type, x: s.x, y: s.y, dist: cheb(s, a), use: [{ action: s.do, args: { x: s.x, y: s.y } }] }; },
 };
 
 const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
@@ -131,6 +136,7 @@ export function needsNear(w, a, seeRadius, levelOf, STRUCTURES) {
       out[need] = { type: s.type, x: at.x, y: at.y, dist: d, use: d > u.reach ? [{ action: "move_to", args: { x: at.x, y: at.y } }, ...u.steps(w, a, st)] : u.steps(w, a, st) };
     }
   }
+  for (const [need, opcion] of Object.entries(OTRAS)) { const n = opcion(w, a); if (n) out[need] = n; }
   return out;
 }
 
