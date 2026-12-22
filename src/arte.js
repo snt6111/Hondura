@@ -95,9 +95,11 @@ export function encargoDe(w, f, agent) {
 }
 
 // ---------- la obra ----------
+// El título adentro de una frase: "La muerte de Runa" → "la muerte de Runa"; un nombre propio queda igual.
+const enFrase = t => /^(La|El|Cuando) /.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t;
 const LETRA = [
-  (t, d) => `Canten ${t.charAt(0).toLowerCase() + t.slice(1)}, que fue el ${d}, y que nadie lo olvide.`,
-  (t, d) => `Fue el ${d}, bajo esta misma piedra: ${t.charAt(0).toLowerCase() + t.slice(1)}. Brindemos otra vez.`,
+  (t, d) => `Fue el ${d}, y lo cantamos hoy: ${enFrase(t)}. Que nadie lo olvide.`,
+  (t, d) => `Bajo esta misma piedra, el ${d}: ${enFrase(t)}. Brindemos otra vez.`,
 ];
 export function terminarObra(w, f, a, t) {
   const nivel = nivelArte(a) + ((a.mood ?? 60) >= 75 ? 1 : 0), calidad = rollQuality(nivel);
