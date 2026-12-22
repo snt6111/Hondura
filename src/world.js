@@ -3305,7 +3305,7 @@ export class World {
       .filter(c => this.visible(c) && dist(c, agent) <= radius)
       .sort((p, q) => dist(p, agent) - dist(q, agent))
       .filter(c => !this.speciesOf(c).tame || herd++ < NEAR_HERD_MAX)
-      .map(c => this.describeCreature(c));
+      .map(c => this.describeCreature(c)).map((c, i, l) => c.description && l.findIndex(o => o.species === c.species) < i ? { ...c, description: undefined, weapons: undefined } : c); // de varias iguales, la descripción va una sola vez
     const f = this.fortressOf(agent);
     const role = this.roleOf(agent);
     const fortresses = Object.values(this.fortresses).map(o => ({ name: o.name, type: o.type, x: o.x, y: o.y, members: o.members.length, max_members: this.maxMembersOf(o), prestige: Math.round(this.prestige(o)), distance: colDist(o, agent) }))

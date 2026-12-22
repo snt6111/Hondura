@@ -187,6 +187,12 @@ function decidir(o, s, ctx, cfg) {
         if (u) { s.siegeTry = (o.time?.tick ?? 0) + 24; return u; }
         return { act: "attack", args: { target: threat.id }, why: `sitiado y sin comida: salir a pelear con ${threat.species || "la criatura"}` };
       }
+      // malherido y muerto de hambre: pelear no puede y quedarse es morir; sale a buscar comida aunque haya peligro
+      if (!hay.length && you.hunger >= 90) {
+        if (gatheringFood(you.doing, ctx.food) || /orden larga/.test(you.doing || "") || (o.time?.tick ?? 0) < (s.salirTry || 0)) return null;
+        s.salirTry = (o.time?.tick ?? 0) + 6;
+        return usar(o, "comida", cfg.needFar, "sitiado y muerto de hambre") || gatherFood(o, s, "sitiado y muerto de hambre: salir a buscar comida");
+      }
       if (sleeping && refugio) return null;
     }
     const weak = you.health < cfg.fleeHealth || (!armed(you.inventory, ctx.weapons) && (threat.danger || 0) >= cfg.fleeDanger);

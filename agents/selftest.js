@@ -663,6 +663,7 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(pilot(mira({ energy: 10 }), newPilotState(), pc).act, "sleep");
   assert.equal(pilot(mira({ hunger: 85 }), newPilotState(), pc).act, "attack", "sin comida, sale a pelear");
   assert.notEqual(pilot(mira({ hunger: 85, health: 20 }), newPilotState(), pc)?.act, "attack", "salvo que esté malherido");
+  assert.equal(pilot(mira({ hunger: 92, health: 20 }), newPilotState(), pc)?.act, "gather", "y malherido, sale a buscar comida antes de morir de hambre");
 }
 
 // sin camino a la cama: esa noche duerme en el suelo en vez de insistir hasta morir de agotamiento
