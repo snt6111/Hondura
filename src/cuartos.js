@@ -53,7 +53,7 @@ export const ETAPAS = [
 export const MIEMBROS_MAX = Math.max(...ETAPAS.map(e => e.max));
 
 const DIR8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-const MACIZO = new Set(["rock", "wet_rock", "ore", "copper_ore", "tin_ore", "coal_seam", "silver_ore", "gem_vein", "bedrock"]);
+export const MACIZO = new Set(["rock", "wet_rock", "ore", "copper_ore", "tin_ore", "coal_seam", "silver_ore", "gem_vein", "bedrock"]);
 const PLANTAS = new Set(["tree", "bush"]); // hay que sacarlas (dig) antes de construir ahí
 const LADOS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 

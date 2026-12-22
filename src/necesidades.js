@@ -9,6 +9,7 @@
 import { FOOD, RECIPES } from "./world.js";
 import { roomEffect } from "./cuartos.js";
 import { companiaDe, fiestaPara } from "./sociedad.js";
+import { arteParaAnimo } from "./arte.js";
 import { worstWound, supplyFor } from "./wounds.js";
 
 // Lo que le puede faltar a un habitante. desc: lo que lee el enano.
@@ -27,6 +28,7 @@ export const NEEDS = {
 export const OTRAS = {
   salida: (w, a) => { const s = w.salidaDe(a); return s && { type: s.type, x: s.x, y: s.y, dist: cheb(s, a), use: [{ action: s.do, args: { x: s.x, y: s.y } }] }; },
   compania: companiaDe, fiesta: fiestaPara, // la gente de la casa (src/sociedad.js)
+  animo: arteParaAnimo, // una obra de su casa (src/arte.js), si queda más cerca que la mesa o el altar
 };
 
 const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
@@ -140,7 +142,7 @@ export function needsNear(w, a, seeRadius, levelOf, STRUCTURES) {
       out[need] = { type: s.type, x: at.x, y: at.y, dist: d, use: d > u.reach ? [{ action: "move_to", args: { x: at.x, y: at.y } }, ...u.steps(w, a, st)] : u.steps(w, a, st) };
     }
   }
-  for (const [need, opcion] of Object.entries(OTRAS)) { const n = opcion(w, a); if (n) out[need] = n; }
+  for (const [need, opcion] of Object.entries(OTRAS)) { const n = opcion(w, a); if (n && !(out[need]?.dist <= n.dist)) out[need] = n; }
   return out;
 }
 

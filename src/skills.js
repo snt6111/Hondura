@@ -21,6 +21,7 @@ export const SKILLS = {
   medicina: { desc: "tratar heridas" },
   agricultura: { desc: "sembrar y cosechar" },
   exploracion: { desc: "revisar ruinas" },
+  arte: { desc: "grabar, tejer tapices, esculpir y componer canciones" },
 };
 
 // Niveles y experiencia acumulada que hace falta para cada uno.
@@ -35,11 +36,11 @@ export const RUST_PER_DAY = 0.03; // se pierde el 3 % de la experiencia por día
 export const TALENT = {
   excavador: ["excavacion"],
   herrero: ["herreria", "fundicion", "carpinteria", "artesania", "cocina"],
-  constructor: ["construccion", "alfareria"],
+  constructor: ["construccion", "alfareria", "arte"],
   recolector: ["tala", "recoleccion", "tejeduria", "agricultura"],
   cazador: ["filo", "punta", "golpe", "distancia", "escudo"],
   explorador: ["exploracion"],
-  curandero: ["medicina"],
+  curandero: ["medicina", "arte"],
 };
 
 const STATION_SKILL = { forge: "herreria", campfire: "cocina", workshop: "artesania", tannery: "artesania", kiln: "alfareria", smelter: "fundicion", loom: "tejeduria" };
@@ -51,6 +52,7 @@ export function skillOfTask(t, recipes) {
   if (t.type === "gather") return GATHER_SKILL[t.resource] || null;
   if (t.type === "craft") return STATION_SKILL[recipes[t.recipe]?.station] || "carpinteria";
   if (t.type === "build" || t.type === "demolish") return "construccion";
+  if (t.type === "crear") return "arte";
   if (t.type === "search") return "exploracion";
   if (t.type === "treat") return "medicina";
   if (t.type === "harvest") return "agricultura";
