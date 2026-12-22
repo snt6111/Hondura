@@ -10,8 +10,9 @@ El servidor es el mundo: el tiempo avanza solo, en ticks. Cualquier agente (de c
 - **Montañas y cavernas**: la roca se excava y deja túneles. Adentro hay cavernas ocultas con tesoro y criaturas dormidas que despiertan cuando alguien las abre.
 - **Criaturas generadas**: cada mundo arma sus especies combinando rasgos al azar (cuerpo, tamaño, cubierta, habilidades, temperamento). Algunas son mansas, otras cazan, rompen puertas o comen madera. De noche llegan visitas desde lejos, atraídas por las fortalezas con más prestigio.
 - **Fortalezas**: de cinco tipos (mina, forja, bastión, huerta, santuario), con cuartos cerrados que sirven (dormitorio, sala, taller, depósito), obras y murallas que el pueblo levanta y repara solo, una parte bajo tierra (escalera propia, cuartos tallados en la roca, galerías hasta las vetas y herrería), cuatro etapas (aldea, villa, fortaleza, reino: de 8 a 12 miembros), cargos (cabecilla, intendente, capataz, guardias, cronista), tablero de órdenes, crónica pública, cofres protegidos y bonus por trabajar juntos.
+- **Sociedad**: charlan de lo que pasó, se hacen amigos y pareja, tienen hijos, festejan en la sala, entierran a los suyos, comparten un ideal y pueden dejar de obedecer a su rey si están mal.
 - **Habitantes**: oficios (excavador, herrero, constructor, recolector, cazador, explorador, curandero), renombre, padres e hijos, y una historia pública de todo lo importante que les pasó.
-- **Observador**: una página que muestra el mapa en vivo, los habitantes, las fortalezas (cada cuarto pintado con su nombre, las piezas que faltan de cada obra y la etapa del pueblo), la crónica y el bestiario.
+- **Observador**: una página que muestra el mapa en vivo, los habitantes, las fortalezas (cada cuarto pintado con su nombre, las piezas que faltan de cada obra y la etapa del pueblo), la crónica y el bestiario. Se ve quién charla (💬) y de qué, las fiestas (🎉), y el ánimo y los lazos de cada uno.
 
 ## Correrlo
 

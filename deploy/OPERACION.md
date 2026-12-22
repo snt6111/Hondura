@@ -243,7 +243,7 @@ De la 14 a la 54 ya están todas unidas. El plan de fortalezas, sociedad, arte y
 
 1. **Fortalezas de verdad** (PR 55): cuartos cerrados con función, obras que el pueblo levanta solo, murallas, puertas de la casa, etapas de aldea a reino, y el rey que ve su territorio, manda a lugares y se entera de si sus órdenes se cumplieron. No pide secretos ni reiniciar el mapa: las casas de hoy marcan su primer dormitorio al publicarse, y hasta terminarlo las camas al aire libre rinden como el suelo. Después de unirla conviene mirar en la crónica de la web cuándo se marca y se termina cada obra y cuándo un pueblo sube de etapa, y en `fly logs --app hondura-enanos-axon`, `obra:` y `sitiado`.
 2. **Fortalezas bajo tierra**: escalera de la casa, cuartos tallados en la roca, galerías hasta las vetas, herrería con herramientas para los que construyen, y el rey que ve las vetas de cada piso. No pide secretos ni reiniciar el mapa: las casas de hoy marcan su escalera cuando tienen dormitorio y depósito.
-3. Sociedad: vínculos, charlas, fiestas, entierros, hijos e ideal del reino. Todavía no está hecha.
+3. **Sociedad**: trato, charlas, fiestas, entierros, hijos, ideal del pueblo y lealtad (`src/sociedad.js`). No pide secretos ni reiniciar el mapa. Para ver si lo usan: los eventos `charla`, `vinculo`, `fiesta`, `ideal` y `birth` del registro.
 4. Arte: obras sobre lo que pasó de verdad. Todavía no está hecha.
 5. Ejército contra los pueblos vecinos. Todavía no está hecha.
 
