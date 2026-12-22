@@ -24,6 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Memoria, Saber } from "./memoria.js";
 import { Vinculos } from "./social.js";
+import { lej } from "./pisos.js";
 import { structuresBrief, recipesBrief, itemsBrief } from "./catalogo.js";
 import { pilot, newPilotState, fleeFailed, askedAbout, PILOT_DEFAULTS } from "./piloto.js";
 import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, setMeta, metaView, WORKS, META_MAX, CAPATAZ_DEFAULTS } from "./capataz.js";
@@ -385,7 +386,7 @@ async function seguidorLoop(P, s) {
       }
       const cfg = R.cfgSeguidor(P.r, s, PILOT, CAPATAZ_DEFAULTS);
       const casa = R.casaDe(P.rey);
-      P.estado[s.name] = { health: o.you.health, doing: o.you.doing, trabado: P.estado[s.name]?.trabado, meta: R.avance(o, s), lejos: !!casa && Math.max(Math.abs(o.you.x - casa.x), Math.abs(o.you.y - casa.y)) > 10 };
+      P.estado[s.name] = { health: o.you.health, doing: o.you.doing, trabado: P.estado[s.name]?.trabado, meta: R.avance(o, s), lejos: !!casa && lej(o.you, casa) > 10 };
       if (s.name === P.r.heredero) P.heredero = { x: o.you.x, y: o.you.y };
       if ((s.sinCamino || 0) - o.time.tick > R.SIN_CAMINO_TICKS) s.sinCamino = 0; // mundo nuevo (el reloj volvió a empezar)
       const ctx = { food: rules.food, weapons: rules.combat?.weapons, heredero: P.heredero, sinCamino: o.time.tick < (s.sinCamino || 0) };
