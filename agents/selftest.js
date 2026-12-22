@@ -1,5 +1,6 @@
 // Pruebas de lo que corre en la app de los enanos (agents/), sin red y sin llamar al modelo.
 // Las corre node src/selftest.js (la importa al principio), igual que en la publicación.
+import { missingOf } from "../src/cuartos.js";
 import assert from "node:assert/strict";
 import { World, FOOD, RECIPES } from "../src/world.js";
 import { WEAPONS } from "../src/combat.js";
@@ -16,6 +17,13 @@ import * as R from "./reino.js";
 
 const w = World.create(321);
 const place = (a, x, y) => { a.x = x; a.y = y; };
+// levanta un cuarto de 3×3 alrededor de p (para las pruebas), con la puerta al sur
+const encerrar = (w, p, by) => { for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+  const k = w.key(p.x + dx, p.y + dy), borde = Math.max(Math.abs(dx), Math.abs(dy)) === 2;
+  if (borde) w.structures[k] = { type: dx === 0 && dy === 2 ? "door" : "wall", by, tick: 0, hp: 60 };
+  else { if (!w.structureAt(p.x + dx, p.y + dy)) w.setTile(p.x + dx, p.y + dy, "grass"); }
+  if (dy === 2 && !dx) w.setTile(p.x, p.y + 3, "grass");
+} };
 const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 // piloto automático de los enanos (agents/piloto.js): lo rutinario sin llamar al modelo
 {
@@ -161,12 +169,20 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.deepEqual(j.args.steps.map(st => st.action), ["gather", "build"], `fogón: juntar madera y construir (${JSON.stringify(j.args.steps)})`);
   assert.equal(j.args.steps[0].times, 3);
   assert.ok(!w.act(C, "plan", j.args).error, "el mundo acepta el plan");
-  // una cama: madera, tablones y construir en la fortaleza
+  // la casa se levanta por obras: el mundo marca un dormitorio y dice qué piezas faltan; el capataz junta la piedra y las pone
   C.task = null; C.plan = null;
-  const bed = nextJob(K, { ...o, you: { ...o.you, goal: { text: K.home.find(h => h.key === "camas").text, progress: "0/1" } } }, newCapatazState(), 1e9);
-  assert.deepEqual(bed.args.steps.map(st => `${st.action}${st.times ? "×" + st.times : ""}`), ["gather×2", "craft×2", "build"], JSON.stringify(bed.args.steps));
-  const b = bed.args.steps.at(-1).args;
-  assert.ok(Math.max(Math.abs(b.x - o.my_fortress.center.x), Math.abs(b.y - o.my_fortress.center.y)) <= 6, "dentro de la fortaleza");
+  const fc = w.fortresses[C.fortress];
+  fc.homeDone = ["fogon"]; w.worksStep();
+  assert.equal(fc.planos[0].kind, "dormitorio", "lo primero que marca la casa es dónde dormir");
+  o = w.observe(C);
+  assert.ok(o.my_fortress.work.pieces.length > 0 && o.my_fortress.work.left >= 9, JSON.stringify(o.my_fortress.work));
+  const obra = nextJob(K, { ...o, you: { ...o.you, goal: { text: K.home.find(h => h.key === "dormitorio").text, progress: "0/1" } } }, newCapatazState(), 1e9);
+  assert.match(obra.why, /^obra: dormitorio/);
+  const piezas = o.my_fortress.work.pieces;
+  assert.deepEqual(obra.args.steps.slice(-piezas.length).map(st => [st.args.x, st.args.y]), piezas.map(p => [p.x, p.y]), "pone las piezas donde van");
+  assert.ok(obra.args.steps.length <= 10);
+  assert.match(nextJob(K, o, { ...newCapatazState(), prio: ["construir:bed"] }, 1e9).why, /^obra/, "pedir una cama suelta también va a la obra: en el pasto no rinde");
+  delete fc.planos; delete fc.homeDone;
   // una receta con estación que no está a la vista: no la inventa
   const ingot = nextJob(K, { ...o, my_fortress: null, nearby_structures: [], you: { ...o.you, goal: { text: K.chains.herrero[4].text, progress: "0/1" } } }, newCapatazState(), 1e9);
   assert.ok(!/encargo/.test(ingot?.why || ""), "sin forja a la vista, el encargo de fundir no se arma");
@@ -237,7 +253,7 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
     // una meta de "tener hogar" no se cumple con una cama suelta: para un rey, hace falta su propia fortaleza
     const REY = { ...CAPATAZ_DEFAULTS, noJoin: true }, hecho = "Construiste bed. Terminaste tu orden larga.";
     const mh = newCapatazState();
-    setMeta(K, mh, { texto: "Tener hogar: fundar o unirme a una fortaleza con cama y cofre", hacer: "construir:bed", cantidad: 1 });
+    setMeta(K, mh, { texto: "Tener hogar: fundar o unirme a una fortaleza con mesa y cofre", hacer: "construir:table", cantidad: 1 });
     nextJob(K, o, mh, 1e9, REY);
     nextJob(K, { ...o, my_fortress: null, last_result: hecho }, mh, 1e9 + 1, REY);
     assert.ok(mh.meta && !mh.news.length, "la cama sola no le da hogar a un rey sin fortaleza");
@@ -283,7 +299,8 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.ok(C.alive, "sigue vivo");
   assert.ok(idle / T < 0.15, `parado ${idle} de ${T} ticks`);
   assert.deepEqual(csim.done, ["Dos mesas para la casa"], "y cumplió su meta propia");
-  assert.ok(done.includes("fogon") && done.includes("camas"), `la casa avanzó solo con el capataz: ${done.join(", ")} (${jobs} trabajos)`);
+  const fo = w.fortresses[C.fortress], pd = fo.planos?.find(p => p.kind === "dormitorio"), faltan = pd ? missingOf(w, fo, pd).length : Infinity;
+  assert.ok(done.includes("fogon") && (done.includes("dormitorio") || faltan < 25), `la casa avanzó solo con el capataz: ${done.join(", ")}, al dormitorio le faltan ${faltan} piezas (${jobs} trabajos)`);
   // con el capataz trabajando, cuando le toca pensar se llama al modelo aunque esté ocupado; con una orden del modelo, no
   const ob = w.observe(C);
   const busyO = { ...ob, you: { ...ob.you, doing: "juntar wood (orden larga)" } };
@@ -407,7 +424,20 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.deepEqual(rec.cs.prio, ["comida", "juntar:wood", "guardar"]);
   assert.match(R.ordenar(r, { seguidor: min.name, meta: { texto: "Camas", hacer: "construir:bed", cantidad: 2 } }, Kr), new RegExp(min.name));
   assert.ok(min.cs.meta, "la meta queda en su capataz");
-  assert.match(R.ordenar(r, { seguidor: g.name }, Kr), /poné papel, prioridades o meta/);
+  assert.match(R.ordenar(r, { seguidor: g.name }, Kr), /poné papel, prioridades, meta o lugar/);
+  // cómo va cada orden: avance, causa si no pudo, y mandar a varios o a un lugar
+  assert.match(R.lineasRey(r, { [min.name]: { health: 90, doing: "talar", meta: 1 } }), /orden: meta Camas 1\/2/, "el rey ve cuánto avanzó lo que mandó");
+  min.cs.falla = { key: "meta", why: "le falta tener cerca: forge" };
+  assert.match(R.lineasRey(r, {}), /no pudo: le falta tener cerca: forge/, "y por qué no pudo");
+  min.cs.falla = null; min.cs.meta = null;
+  assert.equal((R.ordenar(r, { seguidor: "todos", prioridades: ["comida", "obra"] }, Kr).match(/prioridades: comida, obra/g) || []).length, r.seguidores.length, "una orden a todos");
+  assert.match(R.ordenar(r, { seguidor: "minero", lugar: { x: 12, y: 5 } }, Kr, { x: 0, y: 0 }), new RegExp(`${min.name}: junta en \\(12,5\\)`), "una orden a un papel, con lugar");
+  assert.match(R.ordenar(r, { seguidor: "minero", lugar: { x: 90, y: 5 } }, Kr, { x: 0, y: 0 }), /queda a 90 casillas.*es a 30/, "demasiado lejos: dice hasta dónde");
+  assert.deepEqual(R.enSuLugar({ why: "prioridad: juntar ore", args: { steps: [{ action: "gather", args: { resource: "ore" } }] } }, min, { x: 0, y: 0 }).args.steps[0], { action: "move_to", args: { x: 12, y: 5 } }, "primero va al lugar");
+  assert.equal(R.enSuLugar({ why: "comida de reserva", args: { steps: [{ action: "gather", args: {} }] } }, min, { x: 0, y: 0 }).args.steps.length, 1, "la comida no se busca allá");
+  assert.match(R.ordenar(r, { seguidor: g.name, lugar: { x: 9, y: 0 } }, Kr), /su puesto es/);
+  assert.match(R.reglaSeguidor({ you: { x: 0, y: 0, health: 100 }, my_fortress: { name: "X" } }, g, r, { x: 0, y: 0, fortaleza: { cabecilla: true, name: "X", x: 0, y: 0 } }, {}).why, /a su puesto/, "el guardia va a su puesto en vez de seguir al rey");
+  R.ordenar(r, { seguidor: min.name, papel: "minero" }, Kr); assert.equal(min.lugar, null, "con papel y sin lugar, vuelve a lo normal");
   // heredero: el guardia que se vuelve heredero deja de pelear, y se queda cerca de casa
   assert.equal(R.nombrarHeredero(r, "Nadie").ok, false);
   assert.ok(R.nombrarHeredero(r, g.name).ok);
@@ -432,8 +462,8 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.match(R.lineasRey(sinHer, {}), /No tenés heredero/);
   assert.ok(R.lineasRey(r, { [rec.name]: { health: 80, doing: "juntar madera" } }).length < 700, "las líneas del reino son cortas");
   assert.deepEqual(fichasFor({ you: {} }, { food: FOOD, reino: sinHer }).map(f => f.id), ["sin_heredero", "reino_sin_casa"], "la ficha del heredero aparece sola");
-  assert.ok(fichasFor({ you: {}, my_fortress: { your_role: "cabecilla", newcomers: "3 camas y 3 miembros (camas libres: 0); comida guardada 4 de 10. Cada cama libre con 10 de comida en el cofre trae a alguien nuevo. Falta: no tiene cama libre." } }, { food: FOOD, reino: r }).some(f => f.id === "pueblo_crece"), "el rey sabe cómo crece su pueblo cuando no le llega gente");
-  assert.ok(!fichasFor({ you: {}, my_fortress: { your_role: "cabecilla", newcomers: "4 camas y 3 miembros (camas libres: 1); comida guardada 12 de 10. Cada cama libre con 10 de comida en el cofre trae a alguien nuevo. Ahora puede llegar alguien." } }, { food: FOOD, reino: r }).some(f => f.id === "pueblo_crece"), "y no si ya puede llegar");
+  assert.ok(fichasFor({ you: {}, my_fortress: { your_role: "cabecilla", newcomers: "3 camas y 3 miembros (camas libres: 0); comida guardada 4 de 10. Falta: no tiene cama libre." } }, { food: FOOD, reino: r }).some(f => f.id === "pueblo_crece"), "el rey sabe cómo crece su pueblo cuando no le llega gente");
+  assert.ok(!fichasFor({ you: {}, my_fortress: { your_role: "cabecilla", newcomers: "4 camas y 3 miembros (camas libres: 1); comida guardada 12 de 10. Ahora puede llegar alguien." } }, { food: FOOD, reino: r }).some(f => f.id === "pueblo_crece"), "y no si ya puede llegar");
   // las herramientas del rey no chocan con las acciones del mundo
   const acciones = new Set(rules().actions.map(a => a.name));
   for (const t of R.TOOLS) assert.ok(!acciones.has(t.name), `${t.name} no es una acción del mundo`);
@@ -545,12 +575,13 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   for (const u of Object.keys(USOS)) assert.ok(usados.has(u), `el uso ${u} lo tiene alguna estructura (si no, sobra)`);
   for (const n of Object.keys(NEEDS)) assert.ok(Object.values(STRUCTURES).some(st => st.serves?.some(x => x.need === n)), `algo cubre ${n}`);
   const { structuresBrief } = await import("./catalogo.js");
-  assert.match(structuresBrief(rules().structures), /bed \(plank 4\): dormir rinde el doble \[cubre descanso\]/, "el catálogo dice qué cubre");
+  assert.match(structuresBrief(rules().structures), /bed \(plank 4\): en un cuarto cerrado, dormir rinde el doble \[cubre descanso\]/, "el catálogo dice qué cubre");
 
   const wn = World.create(55);
   const N = wn.agents[wn.join("Nido", "", { vocation: "constructor" }).id];
   const spot = wn.randomNear(wn.spawn, 20); place(N, spot.x, spot.y);
   for (const c of Object.values(wn.creatures)) if (dist2(c, N) <= 30) delete wn.creatures[c.id];
+  for (let dy = -10; dy <= 10; dy++) for (let dx = -10; dx <= 10; dx++) if (wn.inBounds(N.x + dx, N.y + dy)) { delete wn.structures[wn.key(N.x + dx, N.y + dy)]; wn.setTile(N.x + dx, N.y + dy, "grass"); } // un claro: el lugar es al azar
   assert.ok(wn.act(N, "found_fortress", { name: "Nido", type: "huerta" }).ok);
   const libre = (dx, dy) => { for (let r = 0; r < 6; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { const x = N.x + dx + i, y = N.y + dy + j; if (wn.passable(x, y) && !wn.structureAt(x, y) && wn.path(N, { x, y })) return { x, y }; } };
   const poner = (type, p) => { wn.structures[wn.key(p.x, p.y)] = { type, by: "Nido", hp: 20 }; return p; };
@@ -561,6 +592,8 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.deepEqual(pilot(noche(), newPilotState(), pc()), { act: "sleep", args: {}, why: "es de noche" });
   // con una cama de su fortaleza a unos pasos: va y se acuesta ahí, sin que nadie le explique qué es una cama
   const cama = poner("bed", libre(4, 2));
+  assert.equal(noche().needs_near?.descanso, undefined, "una cama en el pasto no cubre el descanso");
+  encerrar(wn, cama, "Nido");
   const o1 = noche();
   assert.equal(o1.needs_near?.descanso?.type, "bed", "el mundo le marca la cama para descansar");
   const ir = pilot(o1, newPilotState(), pc());
@@ -617,6 +650,27 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   R.sucesion(r, b.name, false);
   assert.equal(R.cargoDe(r, a.name).cargo, "disperso", "sin heredero, el pueblo queda disperso");
   assert.equal(R.cargoDe(r, "Nadie"), null);
+}
+
+// sitiado: con una criatura rondando el refugio se sigue comiendo y durmiendo; sin comida, se sale a pelear antes de morir de hambre
+{
+  const cr = { id: "c1", species: "Bicho", x: 3, y: 0, temper: "feroz", danger: 30, asleep: false };
+  const base = { x: 0, y: 0, health: 100, energy: 80, hunger: 20, inventory: {}, doing: null };
+  const mira = (you, steps = 0) => ({ you: { ...base, ...you }, time: { tick: 1 }, nearby_creatures: [cr], danger: { creature: "c1", refuge: { x: 0, y: 0, steps } } });
+  const pc = { now: 1e9, food: FOOD, weapons: WEAPONS, canThink: false, canUrge: false };
+  assert.equal(pilot(mira({}), newPilotState(), pc), null, "a salvo y sin necesidades: se queda quieto");
+  assert.equal(pilot(mira({ hunger: 65, inventory: { berries: 2 } }), newPilotState(), pc).act, "eat");
+  assert.equal(pilot(mira({ energy: 10 }), newPilotState(), pc).act, "sleep");
+  assert.equal(pilot(mira({ hunger: 85 }), newPilotState(), pc).act, "attack", "sin comida, sale a pelear");
+  assert.notEqual(pilot(mira({ hunger: 85, health: 20 }), newPilotState(), pc)?.act, "attack", "salvo que esté malherido");
+}
+
+// sin camino a la cama: esa noche duerme en el suelo en vez de insistir hasta morir de agotamiento
+{
+  const o = { you: { x: 0, y: 0, health: 100, energy: 10, hunger: 0, inventory: {}, doing: null }, time: { tick: 5 }, needs_near: { descanso: { type: "bed", x: 4, y: 0, dist: 4, use: [{ action: "move_to", args: { x: 4, y: 0 } }, { action: "sleep" }] } } };
+  const s = newPilotState(), c = { now: 1e9, food: FOOD, weapons: WEAPONS };
+  assert.equal(pilot(o, s, c).act, "plan");
+  assert.equal(pilot({ ...o, last_result: "Tu orden larga se cortó en el paso 1 de 2 (move_to 4 0): No hay camino hasta ahí." }, s, c).act, "sleep");
 }
 
 console.log("Enanos: piloto, capataz y memoria social bien ✔");

@@ -15,7 +15,7 @@
 //   NIGHT_SLEEP_AT         de noche, un enano sin nada que hacer se acuesta con energía <= esto (default 60). Ver agents/piloto.js
 //   REFLECT_EVERY          cada cuántas entradas nuevas del diario el enano reflexiona y actualiza sus lecciones (default 30, 0 = nunca)
 //   SEGUIDORES             seguidores de cada rey (default 3). Trabajan por reglas, sin llamar al modelo. Ver agents/reino.js
-//   MAX_PUEBLO             tope de seguidores vivos por reino (default 6). Después de los fundadores, llega gente solo si la
+//   MAX_PUEBLO             tope de seguidores vivos por reino (default 11). Después de los fundadores, llega gente solo si la
 //                          casa del rey tiene cama libre y comida guardada (la regla es del mundo: World.arrivalStatus)
 //   REINO_PAUSA_DIAS       después de que cae una estirpe (el rey muere sin heredero), cuántos días de juego tarda en volver,
 //                          con un rey nuevo que trae las lecciones del que cayó (default 1, unos 7 minutos reales)
@@ -229,7 +229,7 @@ En cada turno recibís lo que percibís. Elegí UNA acción de juego (y si quer�
 Tenés un capataz que te hace trabajar mientras no estás decidiendo: cada vez que terminás algo, arma solo los pasos de tu encargo (juntar, fabricar, ir y construir), junta comida de reserva, lleva lo que te sobra al cofre de tu fortaleza y, si no queda nada, trabaja de tu oficio. Vos mandás: con la herramienta prioridades ordenás en qué trabaja, y con tus acciones hacés lo que él no sabe (fundar, pelear, curar, hablar, comerciar, elegir adónde ir). Además de tus encargos, proponete metas propias con la herramienta meta (qué querés construir, fabricar o juntar, y para qué): el capataz las trabaja solo. Si lo que está haciendo ya va bien, respondé solo con prioridades o meta (o note) y no lo cortes. Para algo tuyo, preferí órdenes largas (plan, hasta 10 pasos, o gather con amount): cuando terminan, vuelve el capataz. Tu libreta sirve para planes, lugares y acuerdos.
 Comer y dormir son reflejos: tu cuerpo come solo cuando el hambre llega a ${EAT_AT} (si tenés comida) y duerme solo cuando la energía baja a ${SLEEP_AT}. No gastes turnos en eso: asegurate de tener comida de reserva y ocupate de tu oficio y tus metas.
 Tu encargo (you.goal) es tu próximo paso para mejorar en tu oficio: cumplirlo te da méritos, fama y estima entre los tuyos, y destraba el siguiente. Trabajar en tu oficio también da méritos, que podés canjear con train (una vez por día) para subir una habilidad. Tu rango (you.rank) muestra cuánto te valoran los demás.
-Sos el rey de un pueblo chico (al final dice cómo está): tus seguidores no piensan, trabajan solos con su propio capataz y cumplen tus órdenes. Con la herramienta ordenes le das a cada uno un papel (guardia, recolector, minero, artesano), el orden de sus prioridades y una meta; les llega en el acto. Tu estirpe es lo primero: nombrá un heredero con la herramienta heredero y mantenelo a salvo. Si morís con tu heredero vivo, él se corona con tus lecciones y las costumbres del pueblo; si morís sin heredero, tu estirpe termina y tu pueblo se dispersa. Por eso no te expongas solo: tus guardias te siguen y pelean por vos. Una lección tuya confirmada muchas veces se puede volver costumbre del pueblo (herramienta costumbre): una regla que todos cumplen solos. Hacé crecer tu reino para que no lo destruyan otros más fuertes: una fortaleza propia con muros y puerta, comida en los cofres y armas para tus guardias. Cada rey encabeza su propia fortaleza: si sos miembro de la de otro, conviene fundar la tuya cerca, así tu pueblo vive con vos.
+Sos el rey de un pueblo chico (al final dice cómo está): tus seguidores no piensan, trabajan solos con su propio capataz y cumplen tus órdenes. Con la herramienta ordenes le das a cada uno un papel (guardia, recolector, minero, artesano), el orden de sus prioridades, una meta y un lugar; también a todos juntos o a un papel entero. Pensás pocas veces por día y ellos siguen con la última orden: que dure. Abajo ves cuánto avanzó cada una o por qué no pudo: si no pudo, resolvé la causa o cambiala. Tu estirpe es lo primero: nombrá un heredero con la herramienta heredero y mantenelo a salvo. Si morís con tu heredero vivo, él se corona con tus lecciones y las costumbres del pueblo; si morís sin heredero, tu estirpe termina y tu pueblo se dispersa. Por eso no te expongas solo: tus guardias te siguen y pelean por vos. Una lección tuya confirmada muchas veces se puede volver costumbre del pueblo (herramienta costumbre): una regla que todos cumplen solos. Hacé crecer tu reino para que no lo destruyan otros más fuertes: una fortaleza propia que suba de etapa (aldea, villa, fortaleza, reino: my_fortress.stage dice qué falta), comida en los cofres y armas para tus guardias. Tu gente levanta sola la obra abierta (my_fortress.work); con la acción plano elegís cuál va primero. Para mandar, mirá my_fortress.territory: qué cuartos y recursos hay en todo tu territorio, de qué lado, y qué criaturas ven los tuyos aunque vos no las veas. Cada rey encabeza su propia fortaleza: si sos miembro de la de otro, conviene fundar la tuya cerca, así tu pueblo vive con vos.
 La fortaleza es la casa de tu gente (you.home): adentro dormís mejor, los que trabajan juntos rinden el doble, tus cofres están a salvo, tu heredero nace ahí y solo a una fortaleza le llegan caravanas y pueblos vecinos. Si no tenés, fundala o unite; si tenés, completá lo que le falta y hacela crecer.
 Hablar (say) es para pedir algo, ofrecer algo, cerrar un acuerdo o avisar un peligro, nombrando a quién le hablás. No anuncies tu hambre, tu energía ni lo que tenés: nadie lo necesita. Si prometés algo (por ejemplo dar comida), hacelo con give. Si le hablás a alguien que está ocupado, te contesta cuando termine lo que está haciendo: no repitas el pedido.
 Leyenda del mapa: ${JSON.stringify(rules.legend || {})}
@@ -378,14 +378,14 @@ async function seguidorLoop(P, s) {
         s.alive = false; delete P.estado[s.name];
         const her = s.name === P.r.heredero;
         if (her) { P.r.heredero = null; P.urgente = true; }
-        P.diario.push(her ? `Murió ${s.name}, mi heredero. Si muero ahora, mi estirpe termina: tengo que nombrar otro.` : `Murió ${s.name}, mi ${s.papel}.`);
+        P.diario.push(her ? `Murió ${s.name}, mi heredero (${o.you.died || "no sé de qué"}). Si muero ahora, mi estirpe termina: tengo que nombrar otro.` : `Murió ${s.name}, mi ${s.papel}: ${o.you.died || "no sé de qué"}.`);
         console.log(`[reino] Murió ${s.name}, ${her ? "heredero" : s.papel} de ${P.r.rey?.name || P.base.name}.`);
         P.save();
         return;
       }
       const cfg = R.cfgSeguidor(P.r, s, PILOT, CAPATAZ_DEFAULTS);
       const casa = R.casaDe(P.rey);
-      P.estado[s.name] = { health: o.you.health, doing: o.you.doing, trabado: P.estado[s.name]?.trabado, lejos: !!casa && Math.max(Math.abs(o.you.x - casa.x), Math.abs(o.you.y - casa.y)) > 10 };
+      P.estado[s.name] = { health: o.you.health, doing: o.you.doing, trabado: P.estado[s.name]?.trabado, meta: R.avance(o, s), lejos: !!casa && Math.max(Math.abs(o.you.x - casa.x), Math.abs(o.you.y - casa.y)) > 10 };
       if (s.name === P.r.heredero) P.heredero = { x: o.you.x, y: o.you.y };
       if ((s.sinCamino || 0) - o.time.tick > R.SIN_CAMINO_TICKS) s.sinCamino = 0; // mundo nuevo (el reloj volvió a empezar)
       const ctx = { food: rules.food, weapons: rules.combat?.weapons, heredero: P.heredero, sinCamino: o.time.tick < (s.sinCamino || 0) };
@@ -400,7 +400,7 @@ async function seguidorLoop(P, s) {
           else {
             let j = nextJob(K, o, s.cs, Date.now(), cfg.capataz);
             if (R.alejaDeCasa(j, cfg)) { jobRefused(s.cs, j.key); j = nextJob(K, o, s.cs, Date.now(), cfg.capataz); if (R.alejaDeCasa(j, cfg)) { jobRefused(s.cs, j.key); j = null; } }
-            if (j) { step = j; key = j.key; }
+            if (j) { step = R.enSuLugar(j, s, o.you); key = j.key; }
           }
         }
       }
@@ -411,7 +411,7 @@ async function seguidorLoop(P, s) {
       // sin camino hacia el rey o la casa: 6 horas de juego sin insistir (trabaja donde está)
       else if (step.act === "move_to" && !res.ok && /No hay camino/.test(res.message || res.error || "")) { s.sinCamino = o.time.tick + R.SIN_CAMINO_TICKS; console.log(`[reino] ${tag()} no encuentra camino hacia ${step.args.x},${step.args.y}: deja de insistir por ${R.SIN_CAMINO_TICKS / 6} horas de juego.`); }
       if (res.ok) s.ps.source = key ? "capataz" : "piloto";
-      else { if (key) jobRefused(s.cs, key); P.estado[s.name].trabado = String(res.message || res.error || "").slice(0, 80); }
+      else { if (key) jobRefused(s.cs, key, Date.now(), CAPATAZ_DEFAULTS, res.message || res.error); P.estado[s.name].trabado = String(res.message || res.error || "").slice(0, 80); }
       if (res.ok && P.estado[s.name].trabado && key) P.estado[s.name].trabado = null;
       if (step.act !== "plan" || !res.ok) console.log(`[reino] ${tag()} ${step.why}: ${step.act} → ${res.message || res.error}`);
       for (const n of (s.cs.news || []).splice(0)) P.diario.push(`${s.name}: ${n}`); // metas cumplidas
@@ -627,7 +627,7 @@ Tu oficio: ${o0?.you?.vocation || d.vocation}.${o0?.you?.vocation_effect ? ` ${o
         continue;
       }
       if (b.name === "ordenes" || b.name === "heredero" || b.name === "costumbre") {
-        const msg = b.name === "ordenes" ? R.ordenar(P.r, b.input, K)
+        const msg = b.name === "ordenes" ? R.ordenar(P.r, b.input, K, R.casaDe(P.rey))
           : b.name === "heredero" ? R.nombrarHeredero(P.r, b.input?.seguidor).message
           : R.costumbre(P.r, b.input, mem.data.lessons, l => mem.votesOf(l));
         console.log(`[reino] [${o.time.clock}] ${d.name} ${b.name} ${JSON.stringify(b.input)} → ${msg}`);

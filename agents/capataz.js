@@ -25,14 +25,15 @@ export const CAPATAZ_DEFAULTS = {
 };
 
 // Prioridades que el modelo puede poner, en orden. Las genéricas y las que nombran algo concreto.
-export const WORKS = ["comida", "meta", "encargo", "reserva", "guardar", "oficio", "explorar"];
-export const DEFAULT_PRIO = ["comida", "meta", "reserva", "encargo", "guardar", "oficio"];
+export const WORKS = ["comida", "meta", "encargo", "reserva", "obra", "guardar", "oficio", "explorar"];
+export const DEFAULT_PRIO = ["comida", "meta", "reserva", "obra", "encargo", "guardar", "oficio"];
 const SPECIFIC = /^(juntar|fabricar|construir):([a-z_]+)$/;
 
 // Casillas donde se puede construir, según la leyenda: pasto, arena, tierra, túnel.
 const BUILDABLE = new Set([".", ":", "_", "o", ";", "'", "u", "n"]);
 // Para una huerta, cuánto conviene cada suelo (menos es mejor): tierra negra primero; arena y pedregal, último.
 const SOIL = { ";": -4, ":": 3, "'": 2 };
+const DE_OBRA = new Set(["bed", "wall", "brick_wall", "door"]); // lo que en casa solo se levanta como parte de una obra
 const TOOLS = new Set(["pickaxe", "axe", "bone_pickaxe"]);
 const FAIL = /se cortó|No pudiste|no podés|ya no está|te falta|Te falta|No hay |no hay |No encontrás|Necesitás|Tenés que/;
 const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
@@ -63,7 +64,7 @@ export function setMeta(K, s, input = {}) {
 }
 
 // Cuánto lleva de su meta. Juntar se mide por lo que tiene encima; construir y fabricar, por los trabajos terminados.
-function metaProgress(o, meta) {
+export function metaProgress(o, meta) {
   return meta.kind === "juntar" ? Math.min(meta.n, o.you.inventory?.[meta.what] || 0) : meta.hechos;
 }
 // Una meta que habla de tener hogar (casa, fortaleza) no se cumple con una cama suelta: hace falta la fortaleza.
@@ -92,7 +93,7 @@ function metaJob(K, o, s, cfg) {
   if (m.kind === "juntar") j = gatherJob(m.what, m.n - metaProgress(o, m), why);
   else if (m.kind === "fabricar") j = makeJob(K, o, m.what, 1, cfg, why);
   else j = buildJob(K, o, m.what, !!o.my_fortress, cfg, why);
-  if (j) j.meta = j.key === `${m.kind}:${m.what}`; // este trabajo, si termina bien, suma uno a la meta
+  if (j) j.meta = j.key === `${m.kind}:${m.what}` || j.args.steps.some(s => m.kind === "construir" && s.args?.structure === m.what); // este trabajo, si termina bien, suma uno a la meta
   return j;
 }
 
@@ -212,6 +213,7 @@ const fortressOf = o => o.my_fortress ? { ...o.my_fortress.center, name: o.my_fo
 function buildJob(K, o, structure, home, cfg, why) {
   const S = K.structures[structure];
   if (!S) return null;
+  if (o.my_fortress && DE_OBRA.has(structure)) return obraJob(K, o, cfg); // una cama en el pasto o un muro solo no sirven: van en una obra (o nada)
   const f = home ? fortressOf(o) : null;
   if (home && !f) return null;
   const stations = stationsOf(o);
@@ -275,14 +277,36 @@ export function goalCond(K, o) {
   return null;
 }
 
+// Obra de la casa (my_fortress.work): el mundo dice qué piezas faltan y dónde. Junta el material (del cofre de la casa si hay)
+// y las pone en un solo viaje. No sabe de cuartos: cualquier plano nuevo de src/cuartos.js se levanta igual.
+function obraJob(K, o, cfg) {
+  const w = o.my_fortress?.work;
+  if (!w?.pieces?.length || !/superficie/.test(o.you.level || "superficie")) return null;
+  const why = `obra: ${w.plan} (faltan ${w.left} piezas)`, key = `obra:${w.plan}`;
+  if (w.pieces[0].do === "dig") return job(w.pieces.map(p => ({ action: "dig", args: { x: p.x, y: p.y } })), why, key);
+  const stations = stationsOf(o);
+  for (let n = w.pieces.length; n > 0; n--) { // si el viaje entero no entra en una orden larga, menos piezas
+    const inv = { ...(o.you.inventory || {}) }, steps = [], first = [], pieces = w.pieces.slice(0, n);
+    if (w.chest) {
+      first.push({ action: "move_to", args: { x: w.chest.x, y: w.chest.y } });
+      for (const [item, qty] of Object.entries(w.chest.has)) { first.push({ action: "withdraw", args: { item, qty } }); inv[item] = (inv[item] || 0) + qty; }
+    }
+    const need = {};
+    for (const p of pieces) for (const [item, q] of Object.entries(K.structures[p.do]?.cost || {})) need[item] = (need[item] || 0) + q;
+    if (!Object.entries(need).every(([item, q]) => supply(K, item, q, inv, steps, stations))) continue;
+    const plan = [...first, ...toPlan(steps, stations, cfg)];
+    if (plan.length + n <= cfg.maxSteps) return job([...plan, ...pieces.map(p => ({ action: "build", args: { structure: p.do, x: p.x, y: p.y } }))], why, key);
+  }
+  return null;
+}
+
 function homeJob(K, o, key, cfg) {
   const f = fortressOf(o);
   if (!f) return null;
   const inside = (o.nearby_structures || []).filter(st => cheb(st, f) <= 10);
   const why = `hogar (${key})`;
   if (key === "fogon") return buildJob(K, o, "campfire", true, cfg, why);
-  if (key === "camas") return buildJob(K, o, "bed", true, cfg, why);
-  if (key === "defensa") return buildJob(K, o, "wall", true, cfg, why);
+  if (K.home.find(h => h.key === key)?.obra) return obraJob(K, o, cfg);
   if (key === "cofre") {
     const chest = inside.find(st => st.type === "chest");
     if (!chest) return cheb(o.you, f) > 7 ? job([{ action: "move_to", args: { x: f.x, y: f.y } }], `${why}: ir a la fortaleza`, `${why}:ir`) : buildJob(K, o, "chest", true, cfg, why);
@@ -397,8 +421,6 @@ function reserveJob(K, o, cfg) {
   if (!chest) return null;
   const store = [{ action: "move_to", args: { x: chest.x, y: chest.y } }];
   const why = `reserva de la casa: ${r.item} (${r.have}/${r.want})`;
-  // cama (para recibir a alguien nuevo): construirla en la casa, como un paso del hogar
-  if (r.item === "cama") { const b = buildJob(K, o, "bed", true, cfg, why); return b && { ...b, key: "reserva:cama" }; }
   // comida (para recibir a alguien nuevo): guarda la que le sobra de su reserva encima, o sale a juntar bayas
   if (r.item === "comida") {
     const inv = o.you.inventory || {};
@@ -439,29 +461,54 @@ function specificJob(K, o, kind, what, cfg) {
   return null;
 }
 
+// Por qué no puede ni empezar la meta: la estación que le falta a la vista, si es eso. Es lo que lee quien dio la orden.
+function porQueNoMeta(K, o, m) {
+  if (m.kind === "construir" && DE_OBRA.has(m.what) && o.my_fortress) return `${m.what} va en una obra y no hay ninguna abierta: marcala con plano`;
+  const st = stationsOf(o), falta = new Set();
+  const mirar = (item, depth = 0) => {
+    if (depth > 3 || K.resources[item] || o.you.inventory?.[item]) return;
+    const r = K.recipes[(K.makers[item] || [])[0]];
+    if (!r) return;
+    if (r.station && !st[r.station]) falta.add(r.station);
+    for (const i of Object.keys(r.in || {})) mirar(i, depth + 1);
+  };
+  if (m.kind === "construir") for (const i of Object.keys(K.structures[m.what]?.cost || {})) mirar(i); else mirar(m.what);
+  return falta.size ? `le falta tener cerca: ${[...falta].join(", ")}` : "no encuentra dónde o con qué hacerlo";
+}
+// El último trabajo que falló y por qué: { key, why }. Se borra cuando ese mismo trabajo sale bien. Lo lee el rey (lineasRey).
+const falla = (s, key, why) => { s.falla = { key, why: String(why || "").replace(/^Tu orden larga[^:]*: ?/, "").slice(0, 90) }; };
+
 // El próximo trabajo, recorriendo las prioridades en orden. Devuelve { act, args, why, key } o null.
 // Llamarlo solo con el enano sin hacer nada. now: para los trabajos que fallaron hace poco.
 export function nextJob(K, o, s, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
   for (const [k, until] of Object.entries(s.fails || {})) if (until <= now) delete s.fails[k];
   // el último trabajo terminó mal: queda de lado un rato
-  if (s.last && failed(o.last_result)) { s.fails[s.last] = now + cfg.failMs; if (/^explorar|buscar ruinas|regiones/.test(s.last)) s.dir = (s.dir || 0) + 1; }
+  if (s.last && failed(o.last_result)) { s.fails[s.last] = now + cfg.failMs; falla(s, s.last, o.last_result); if (/^explorar|buscar ruinas|regiones/.test(s.last)) s.dir = (s.dir || 0) + 1; }
   // terminó bien un trabajo de su meta: suma uno (y si llegó, la meta queda cumplida)
   else if (s.lastMeta && s.meta && /Terminaste tu /.test(String(o.last_result || ""))) { s.meta.hechos++; if (metaReady(o, s.meta, cfg)) metaDone(s); }
+  else if (s.last && s.falla?.key === s.last) s.falla = null;
   s.last = null; s.lastMeta = false;
   const prio = [...(s.prio || DEFAULT_PRIO)];
   if (s.meta && !prio.includes("meta")) prio.splice(prio[0] === "comida" ? 1 : 0, 0, "meta"); // prioridades guardadas antes de las metas
   // la reserva de la casa va justo después de la comida (y la meta), salvo que el enano la haya ubicado en otro lugar: es lo que
   // salva a un herido, y cuando está completa no cuesta nada (no hay trabajo)
   if (!prio.includes("reserva")) { const i = prio.indexOf("meta") >= 0 ? prio.indexOf("meta") + 1 : prio[0] === "comida" ? 1 : 0; prio.splice(i, 0, "reserva"); }
+  // la obra de la casa, después de la reserva: también en las prioridades que el rey puso antes de que existieran las obras
+  if (!prio.includes("obra")) prio.splice(prio.indexOf("reserva") + 1, 0, "obra");
   for (const p of [...prio, "oficio", "explorar"]) {
     let j = null;
     const m = SPECIFIC.exec(p);
     if (m) j = specificJob(K, o, m[1], m[2], cfg);
     else if (p === "comida") j = foodJob(K, o, cfg);
     else if (p === "encargo") j = goalJob(K, o, s, cfg);
-    else if (p === "meta") j = metaJob(K, o, s, cfg);
+    else if (p === "meta") {
+      j = metaJob(K, o, s, cfg);
+      if (!j && s.meta && metaProgress(o, s.meta) < s.meta.n) falla(s, "meta", porQueNoMeta(K, o, s.meta));
+      else if (j && s.falla?.key === "meta") s.falla = null;
+    }
     else if (p === "guardar") j = haulJob(K, o, cfg);
     else if (p === "reserva") j = reserveJob(K, o, cfg);
+    else if (p === "obra") j = obraJob(K, o, cfg);
     else if (p === "oficio") j = tradeJob(K, o, s, cfg);
     else if (p === "explorar") j = exploreJob(o, s);
     if (j && !s.fails[j.key]) { s.last = j.key; s.lastMeta = !!j.meta; return j; }
@@ -470,7 +517,8 @@ export function nextJob(K, o, s, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
 }
 
 // Lo que no arrancó: queda de lado un rato (si arrancó, se juzga cuando termine).
-export function jobRefused(s, key, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
+export function jobRefused(s, key, now = Date.now(), cfg = CAPATAZ_DEFAULTS, why = "") {
+  if (why) falla(s, key, why);
   s.fails[key] = now + cfg.failMs;
   if (/^explorar/.test(key)) s.dir = (s.dir || 0) + 1;
   s.last = null;

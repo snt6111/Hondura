@@ -13,11 +13,11 @@
 //     lección baja de COSTUMBRE_PIERDE votos o se borra), la costumbre se pierde.
 //
 // Todo lo de este archivo son funciones de lo que percibe cada enano (o) y del estado del reino: se prueba sin red.
-import { newCapatazState, setPriorities, setMeta, DEFAULT_PRIO } from "./capataz.js";
+import { newCapatazState, setPriorities, setMeta, metaProgress, DEFAULT_PRIO } from "./capataz.js";
 import { newPilotState, armed } from "./piloto.js";
 
 export const SEGUIDORES = 3;         // seguidores con los que arranca cada reino
-export const MAX_PUEBLO = 6;         // tope de seguidores vivos de un reino (la casa admite 8 miembros; queda lugar para otros)
+export const MAX_PUEBLO = 11;        // tope de seguidores vivos de un reino (con el rey, los 12 miembros de la última etapa; el mundo limita según la etapa)
 export const PAUSA_DIAS = 1;         // después de que cae una estirpe, cuántos días de juego tarda en volver (antes, 24 horas reales)
 export const COSTUMBRE_VOTOS = 6;    // votos que necesita una lección para volverse costumbre
 export const COSTUMBRE_PIERDE = 4;   // con menos votos, la costumbre se pierde
@@ -86,18 +86,22 @@ export function seguidorNuevo(reino, tomados = new Set(), rnd = Math.random) {
 
 export const seguidor = (reino, name) => reino.seguidores.find(s => s.alive !== false && s.name.toLowerCase() === String(name || "").trim().toLowerCase());
 
+export const LUGAR_MAX = 30; // hasta dónde de la casa se puede mandar a alguien: más lejos, muere solo
+const cuantos = reino => [...new Set(reino.seguidores.filter(s => s.alive !== false).map(s => s.papel))];
+
 // ---------- herramientas del rey ----------
 export const TOOLS = [
   {
     name: "ordenes",
-    description: `Darle una orden a un seguidor de tu pueblo: su papel (${Object.entries(PAPELES).map(([k, p]) => `${k}: ${p.desc}`).join("; ")}), el orden de sus prioridades y, si querés, una meta. Le llega en el acto y la trabaja solo. No gasta tu turno.`,
+    description: `Dar una orden a un seguidor, a todos o a un papel entero: su papel (${Object.entries(PAPELES).map(([k, p]) => `${k}: ${p.desc}`).join("; ")}), el orden de sus prioridades, una meta y dónde. Le llega en el acto y la trabaja solo; en "Tu pueblo" ves cuánto avanzó o por qué no pudo. No gasta tu turno.`,
     input_schema: {
       type: "object", additionalProperties: false, required: ["seguidor"],
       properties: {
-        seguidor: { type: "string", description: "nombre del seguidor" },
+        seguidor: { type: "string", description: "su nombre, todos, o un papel (a todos los que lo tienen)" },
         papel: { type: "string", enum: Object.keys(PAPELES) },
         prioridades: { type: "array", maxItems: 6, items: { type: "string" }, description: "como en tu herramienta prioridades, por ejemplo [\"comida\", \"juntar:wood\", \"guardar\"]" },
         meta: { type: "object", additionalProperties: false, properties: { texto: { type: "string" }, hacer: { type: "string", description: "construir:<estructura>, fabricar:<objeto>, juntar:<recurso> o ninguna" }, cantidad: { type: "integer" } } },
+        lugar: { type: "object", additionalProperties: false, required: ["x", "y"], properties: { x: { type: "integer" }, y: { type: "integer" } }, description: "casilla donde juntar (usá my_fortress.territory) o el puesto de un guardia. Con papel y sin lugar, vuelve a lo normal" },
       },
     },
   },
@@ -117,27 +121,41 @@ export const TOOLS = [
 ];
 
 // Aplica una orden del rey. K: lo que prepara el capataz. Devuelve el mensaje que ve el rey (dice la causa si no se pudo).
-export function ordenar(reino, input = {}, K) {
+// casa: dónde vive el pueblo ({ x, y }), para no mandar a nadie demasiado lejos.
+export function ordenar(reino, input = {}, K, casa = null) {
+  const a = String(input.seguidor || "").trim().toLowerCase();
+  if (a === "todos" || PAPELES[a]) {
+    const varios = reino.seguidores.filter(s => s.alive !== false && !s.disperso && (a === "todos" || s.papel === a));
+    if (!varios.length) return `No tenés ningún ${a === "todos" ? "seguidor" : a} vivo. Papeles que hay: ${cuantos(reino).join(", ") || "ninguno"}.`;
+    return varios.map(s => ordenar(reino, { ...input, seguidor: s.name }, K, casa)).join(" ");
+  }
   const s = seguidor(reino, input.seguidor);
   if (!s) return `No tenés un seguidor vivo llamado ${clean(input.seguidor, 30) || "así"}. Tu pueblo: ${vivosTexto(reino)}.`;
-  const partes = [];
+  const partes = [], l = input.lugar && { x: Math.round(Number(input.lugar.x)), y: Math.round(Number(input.lugar.y)) };
+  if (l) {
+    if (!Number.isFinite(l.x) || !Number.isFinite(l.y)) return `Para mandar a ${s.name} a un lugar poné x e y.`;
+    if (s.name === reino.heredero) return `${s.name} es tu heredero y no se aleja de casa: mandá a otro.`;
+    if (casa && cheb(l, casa) > LUGAR_MAX) return `(${l.x},${l.y}) queda a ${cheb(l, casa)} casillas de tu casa y lo más lejos que se puede mandar es a ${LUGAR_MAX}: elegí algo más cerca.`;
+  }
   if (input.papel) {
     if (!PAPELES[input.papel]) return `Papel desconocido. Opciones: ${Object.keys(PAPELES).join(", ")}.`;
     if (input.papel === "guardia" && s.papel !== "guardia" && reino.seguidores.filter(x => x.alive !== false && x.papel === "guardia").length >= 3) return "Ya tenés 3 guardias: primero cambiale el papel a uno.";
-    s.papel = input.papel;
+    s.papel = input.papel; s.lugar = null;
     if (!input.prioridades) s.cs.prio = PAPELES[s.papel].prio.slice();
     partes.push(`ahora es ${s.papel}`);
   }
   if (input.prioridades) partes.push(`prioridades: ${setPriorities(s.cs, input.prioridades).join(", ")}`);
   if (input.meta?.hacer) partes.push(setMeta(K, s.cs, input.meta).replace(/^Tu meta/, "meta").replace(/Tu capataz la va a trabajar solo\./, "").trim());
-  if (!partes.length) return `Para darle una orden a ${s.name}, poné papel, prioridades o meta.`;
+  if (l) { s.lugar = l; partes.push(s.papel === "guardia" ? `su puesto es (${l.x},${l.y})` : `junta en (${l.x},${l.y})`); }
+  if (!partes.length) return `Para darle una orden a ${s.name}, poné papel, prioridades, meta o lugar.`;
+  s.mandado = !!(input.prioridades || (s.mandado && !input.papel));
   return `${s.name}: ${partes.join("; ")}.`;
 }
 
 export function nombrarHeredero(reino, name) {
   const s = seguidor(reino, name);
   if (!s) return { ok: false, message: `No tenés un seguidor vivo llamado ${clean(name, 30) || "así"}. Tu pueblo: ${vivosTexto(reino)}.` };
-  reino.heredero = s.name;
+  reino.heredero = s.name; s.lugar = null;
   if (s.papel === "guardia") { s.papel = "artesano"; s.cs.prio = PAPELES.artesano.prio.slice(); } // el heredero no sale a pelear
   return { ok: true, message: `${s.name} es tu heredero: se queda cerca de casa y, si morís, se corona.` };
 }
@@ -183,9 +201,12 @@ export function lineasRey(reino, estado = {}) {
   const lineas = [`Tu reino: sos ${n === 1 ? "el primer rey" : `el rey número ${n}`} de la estirpe de ${reino.base}.`];
   lineas.push(her ? `- Heredero: ${her.name}${eh ? ` (salud ${eh.health}${eh.lejos ? ", lejos de casa" : ""})` : ""}.` : "- ¡No tenés heredero! Si morís ahora, tu estirpe termina y tu pueblo se dispersa: nombrá uno con la herramienta heredero.");
   lineas.push(`- Tu pueblo: ${vivos.length ? vivos.map(s => {
-    const e = estado[s.name];
-    return `${s.name} (${s.papel}, ${s.rasgo}${s.name === reino.heredero ? ", heredero" : ""}): ${e ? `${e.doing || "sin hacer nada"}, salud ${e.health}${e.trabado ? `, trabado: ${e.trabado}` : ""}` : "llegando"}`;
-  }).join("; ") : "nadie"}.`);
+    const e = estado[s.name], m = s.cs?.meta;
+    // lo que le mandaste y cómo va: sin esto el rey no sabía si sus órdenes se cumplían
+    const orden = [m && `meta ${m.texto} ${e?.meta ?? m.hechos}/${m.n}`, s.mandado && s.cs?.prio?.length && `prioridades ${s.cs.prio.join(">")}`, s.lugar && `en (${s.lugar.x},${s.lugar.y})`].filter(Boolean).join(", ");
+    const no = e?.trabado || s.cs?.falla?.why;
+    return `${s.name} (${s.papel}, ${s.rasgo}${s.name === reino.heredero ? ", heredero" : ""}): ${e ? `${e.doing || "sin hacer nada"}, salud ${e.health}` : "llegando"}${orden ? `; orden: ${orden}` : ""}${no ? `; no pudo: ${no}` : ""}`;
+  }).join(" | ") : "nadie"}.`);
   lineas.push(`- Costumbres: ${reino.costumbres.length ? reino.costumbres.map(x => x.regla).join(", ") : `ninguna (una lección con ${COSTUMBRE_VOTOS} votos o más se puede volver costumbre)`}.`);
   return lineas.join("\n") + "\n";
 }
@@ -252,8 +273,10 @@ export function reglaSeguidor(o, s, reino, rey, cfg, ctx = {}) {
   }
   if (casa.fortaleza && o.my_fortress && o.my_fortress.name !== casa.name) return { act: "leave_fortress", args: {}, why: "dejar una fortaleza que no es la del rey" };
   // Guardias: cerca del rey. Heredero y costumbre "cerca": cerca de casa. Costumbre o rasgo "noche": adentro de noche.
+  // con un puesto puesto por el rey, el guardia cuida ese lugar en vez de seguirlo
+  if (s.papel === "guardia" && s.lugar) return cheb(you, s.lugar) > 4 && !(o.time?.night && cfg.noche) ? ir(pasoHacia(you, s.lugar), "guardia: a su puesto") : null;
   if (s.papel === "guardia" && rey && cheb(you, rey) > 6 && !ctx.sinCamino) return ir(pasoHacia(you, rey), "guardia: volver al lado del rey");
-  const lejos = cheb(you, casa) > (cfg.radio ?? (cfg.heredero ? 8 : CERCA_RADIO));
+  const lejos = !(s.lugar && cheb(you, s.lugar) <= 12) && cheb(you, casa) > (cfg.radio ?? (cfg.heredero ? 8 : CERCA_RADIO));
   // Zona peligrosa (acá murió alguien hace poco, you.danger_zone): si no es su casa, se vuelve.
   if (!ctx.sinCamino && you.danger_zone && cheb(you, casa) > 10) return { act: "move_to", args: pasoHacia(you, casa), why: "zona peligrosa: volver a casa" };
   if (!ctx.sinCamino && ((cfg.cerca && lejos) || (cfg.noche && o.time?.night && cheb(you, casa) > 10) || (!casa.fortaleza && cheb(you, casa) > 20))) {
@@ -269,6 +292,16 @@ export function reglaSeguidor(o, s, reino, rey, cfg, ctx = {}) {
   }
   return null;
 }
+
+// Si el rey le puso un lugar, los trabajos de juntar empiezan caminando hasta ahí (después junta lo más cercano).
+// Solo su meta, sus prioridades y su oficio: la comida, la reserva y la obra se hacen donde corresponde.
+export function enSuLugar(j, s, you) {
+  const steps = j?.args?.steps;
+  if (!s.lugar || !steps || steps[0].action !== "gather" || !/^(meta|prioridad|oficio)/.test(j.why) || cheb(you, s.lugar) <= 4) return j;
+  return { ...j, args: { ...j.args, steps: [{ action: "move_to", args: pasoHacia(you, s.lugar) }, ...steps].slice(0, 10) } };
+}
+// Lo que se ve de un seguidor en cada vuelta y le sirve a su rey: cuánto lleva de su meta.
+export const avance = (o, s) => s.cs?.meta ? metaProgress(o, s.cs.meta) : null;
 
 // Un trabajo del capataz que lo alejaría de casa no sirve para el heredero, los guardias ni con la costumbre "cerca".
 export const alejaDeCasa = (job, cfg) => !!job && cfg.cerca && /^explorar|buscar ruinas|regiones|encargo:ruinas|encargo:ir/.test(`${job.key || ""} ${job.why || ""}`);

@@ -5,6 +5,7 @@ import { VALUE, QUALITY, QUALITY_DMG, QUALITY_ARMOR, QUALITY_VALUE } from "./mat
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from "./skills.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, CHAINS, trainCost, trainGain } from "./merits.js";
 import { HOME_STEPS } from "./hogar.js";
+import { PLANOS, CUARTOS, ETAPAS } from "./cuartos.js";
 import { ITEM_USE, KEEP_ON } from "./objetos.js";
 import { RELIC_EFFECTS } from "./terreno.js";
 
@@ -17,7 +18,7 @@ export const MAX_PLAN_STEPS = 10, MAX_STEP_TIMES = 20;
 export const ACTIONS = [
   { name: "move_to", description: "Caminar hasta una casilla (x, y). Si no se puede pisar, llegás al lado.", params: { x: integer("columna"), y: integer("fila") } },
   { name: "gather", description: "Ir al recurso más cercano de ese tipo y juntarlo (o cosechar una parcela lista que lo dé). Con amount junta varias unidades seguidas. stone y los minerales excavan la montaña y dejan un túnel.", params: { resource: str("recurso", { enum: [...new Set([...Object.keys(RESOURCES), ...Object.values(CROPS).flatMap(c => Object.keys(c.yield))])] }), amount: integer(`cuántas veces juntar, una detrás de otra sin volver a decidir (1 a ${MAX_STEP_TIMES}; si no lo ponés, una)`) }, optional: ["amount"] },
-  { name: "dig", description: "Excavar una casilla concreta de roca (^) o mineral (*) y dejar un túnel. Sirve para meterse en la montaña. Puede abrir cavernas ocultas.", params: { x: integer("columna"), y: integer("fila") } },
+  { name: "dig", description: "Excavar una casilla concreta de roca (^) o mineral (*) y dejar un túnel. Sirve para meterse en la montaña; en un árbol (T) o una mata (b), los saca para poder construir ahí. Puede abrir cavernas ocultas.", params: { x: integer("columna"), y: integer("fila") } },
   { name: "demolish", description: "Derribar una construcción (x, y): caminás hasta el lado y la desarmás, y te devuelve la mitad de lo que costó. Podés derribar lo que construiste vos, lo que está dentro del territorio de tu fortaleza o, si quedaste encerrado (you.enclosed), cualquier muro que te encierre. No sirve para escaleras ni para cofres con cosas adentro.", params: { x: integer("columna"), y: integer("fila") } },
   { name: "dig_tunnel", description: `Cavar una galería en línea recta desde donde estás hasta (x, y), casilla por casilla, sin volver a decidir (hasta ${MAX_TUNNEL} casillas, en el mismo piso). Se corta si aparece un peligro o si una casilla no se puede cavar.`, params: { x: integer("columna del final de la galería"), y: integer("fila del final de la galería") } },
   { name: "craft", description: "Fabricar un objeto con una receta. Algunas necesitan estar cerca de una estación.", params: { recipe: str("receta", { enum: Object.keys(RECIPES) }) } },
@@ -25,7 +26,7 @@ export const ACTIONS = [
   { name: "use_stairs", description: "Usar una escalera que tengas al lado o debajo: > baja un piso, < sube uno. Las escaleras se construyen con build stairs y bajan hasta el piso -3.", params: {} },
   { name: "plant", description: "Sembrar en una parcela vacía (p) que tengas al lado, gastando su semilla. Los hongos solo crecen bajo tierra; lo demás, afuera y nunca en invierno. Se cosecha con gather.", params: { crop: str("cultivo", { enum: Object.keys(CROPS) }) } },
   { name: "eat", description: "Comer algo del inventario.", params: { item: str("comida", { enum: Object.keys(FOOD) }) } },
-  { name: "sleep", description: "Dormir hasta recuperar energía. En una cama (B) se descansa el doble.", params: {} },
+  { name: "sleep", description: "Dormir hasta recuperar energía. En una cama (B) dentro de un cuarto cerrado se descansa el doble.", params: {} },
   { name: "attack", description: "Pelear contra una criatura cercana (por id). Con honda o ballesta tirás desde lejos. Pelear junto a otros hace más daño.", params: { target: str("id de la criatura, por ejemplo c12") } },
   { name: "tame", description: "Domar un animal de rebaño (los que dicen \"Se puede domar\") por id, dándole berries, tuber o mushroom. Domado, se queda en un corral (pen) cercano o te sigue, da lana, leche o huevos cada día (al cofre a 3 casillas o a vos) y con dos en un corral nacen crías.", params: { target: str("id del animal, por ejemplo c12") } },
   { name: "equip", description: "Elegir con qué pelear: un arma o un escudo que tengas. Cada familia de armas (filo, punta, golpe, distancia) sirve contra distintas criaturas. \"auto\" usa lo mejor de cuerpo a cuerpo; \"no_shield\" pelea sin escudo. Armaduras y cascos se usan solos.", params: { item: str("arma, escudo, auto o no_shield", { enum: [...Object.keys(WEAPONS), ...Object.keys(SHIELDS), "auto", "no_shield"] }) } },
@@ -37,11 +38,12 @@ export const ACTIONS = [
   { name: "deposit", description: "Guardar objetos en un cofre (C) adyacente.", params: { item: str("objeto"), qty: integer("cantidad") } },
   { name: "withdraw", description: "Sacar objetos de un cofre (C) adyacente.", params: { item: str("objeto"), qty: integer("cantidad") } },
   { name: "found_fortress", description: "Fundar una fortaleza donde estás parado y ser su cabecilla. Territorio: radio de 10 casillas. Cada tipo favorece algo distinto.", params: { name: str("nombre de la fortaleza"), type: str("tipo de fortaleza", { enum: Object.keys(FORTRESS_TYPES) }) } },
-  { name: "join_fortress", description: `Unirte a una fortaleza estando dentro de su territorio (máximo ${MAX_MEMBERS} miembros).`, params: { name: str("nombre de la fortaleza") } },
+  { name: "join_fortress", description: `Unirte a una fortaleza estando dentro de su territorio (de 8 a ${MAX_MEMBERS} miembros según su etapa).`, params: { name: str("nombre de la fortaleza") } },
   { name: "leave_fortress", description: "Dejar tu fortaleza.", params: {} },
   { name: "appoint", description: "(Cabecilla) Nombrar a un miembro en un cargo. Nombrar a otro cabecilla le cede el liderazgo. El heredero toma el mando si el cabecilla muere o se va.", params: { who: str("nombre del miembro"), role: str("cargo", { enum: Object.keys(ROLES) }) } },
   { name: "expel", description: "(Cabecilla) Expulsar a un miembro de la fortaleza.", params: { who: str("nombre del miembro") } },
   { name: "post_order", description: "(Cabecilla o capataz) Publicar una orden en el tablero de la fortaleza. Les llega a todos los miembros.", params: { text: str("la orden (máx. 240 caracteres)") } },
+  { name: "plano", description: `(Cabecilla o capataz) Marcar una obra: el mundo elige el lugar y tu gente la levanta y la repara sola, pieza por pieza. ${Object.entries(PLANOS).map(([k, p]) => `${k}: ${p.use}`).join("; ")}. Si no elegís, la casa marca sola lo que le falta.`, params: { kind: str("qué obra", { enum: Object.keys(PLANOS) }) } },
   { name: "send_envoy", description: "(Cabecilla) Mandar un enviado a un pueblo vecino con un mensaje: pedir paz, un trato o una caravana. Su líder contesta en un rato y la relación sube o baja. Uno cada 3 días por fortaleza.", params: { to: str("nombre del pueblo"), message: str("lo que les mandás a decir (máx. 300 caracteres)") } },
   { name: "write_chronicle", description: "(Cronista o cabecilla) Escribir una entrada en la crónica pública de la fortaleza.", params: { text: str("el texto (máx. 400 caracteres)") } },
   { name: "search", description: "Revisar unas ruinas (R) que tengas al lado. La primera persona que lo hace encuentra una reliquia.", params: {} },
@@ -117,6 +119,8 @@ export function rules() {
     wounds: { zones: Object.keys(ZONES), kinds: KINDS, scars: SCARS },
     combat: { weapons: WEAPONS, families: FAMILIES, shields: SHIELDS, armors: ARMORS, helmets: HELMETS },
     skills: { list: SKILLS, levels: LEVELS.map((name, i) => ({ name, xp: XP_FOR[i] })), speed_per_level: SPEED_PER_LEVEL, talent_by_vocation: TALENT, teach_min_level: LEVELS[TEACH_MIN_LEVEL] },
+    // qué da cada tipo de cuarto cerrado, qué trae cada plano y cómo crece un pueblo
+    rooms: CUARTOS, plans: PLANOS, stages: ETAPAS.map(e => ({ name: e.name, max_members: e.max, extra_radius: e.radio })),
     fortress_types: FORTRESS_TYPES, roles: ROLES, max_members: MAX_MEMBERS,
     materials: { value: VALUE, quality: QUALITY.map((name, i) => ({ name, weapon_damage: QUALITY_DMG[i], armor: QUALITY_ARMOR[i], value: QUALITY_VALUE[i] })), wealth: "cada 25 piezas de valor guardadas en cofres del territorio suman 1 de prestigio (hasta 200)" },
     merits: {
@@ -126,6 +130,6 @@ export function rules() {
     },
     // Encargos con su condición, para que un cliente pueda trabajar en ellos por reglas (ver agents/capataz.js).
     // No va en lo que percibe cada habitante: así no encarece cada turno.
-    goals: { chains: CHAINS, home: HOME_STEPS.map(h => ({ key: h.key, text: h.text })) },
+    goals: { chains: CHAINS, home: HOME_STEPS.map(h => ({ key: h.key, text: h.text, ...(h.obra && { obra: true }) })) },
   };
 }
