@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, AYUDA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
 import { missingOf, cellsOf, CUARTOS, PLANOS, ETAPAS, roomAt, quedaAbierto } from "./cuartos.js";
+import { validate as valida } from "./actions.js";
 import { IDEALES, GRADOS, trato, acercar, lealtad, sociedadStep } from "./sociedad.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
 import fs from "node:fs";
@@ -1500,6 +1501,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   const libre = g.nearest(c, (x, y) => g.passable(x, y) && !g.structureAt(x, y) && !roomAt(g, x, y), false, 9), k = g.key(libre.x, libre.y); g.structures[k] = { type: "chest", by: "Jara" }; g.chests[k] = { stew: 1 };
   assert.match(g.act(J, "fiesta", {}).message, /de comida en los cofres y hay 1/);
   g.chests[k] = { stew: 30 };
+  assert.ok(!valida("fiesta", {}), "el motivo es opcional");
   const fr = g.act(J, "fiesta", { por: "terminamos la sala" }); assert.ok(fr.ok, fr.message);
   assert.equal(g.snapshot().fortresses.find(x => x.name === "Jaral").party.por, "terminamos la sala", "la web la ve");
   R.task = null; const fp = pilot(g.observe(R), newPilotState(), { food: {}, weapons: {} });
