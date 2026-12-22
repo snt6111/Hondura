@@ -1504,6 +1504,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.ok(!valida("fiesta", {}), "el motivo es opcional");
   const fr = g.act(J, "fiesta", { por: "terminamos la sala" }); assert.ok(fr.ok, fr.message);
   assert.equal(g.snapshot().fortresses.find(x => x.name === "Jaral").party.por, "terminamos la sala", "la web la ve");
+  { const v = g.liveFrame().frame.agents.find(x => x.name === "Paco"); assert.ok(v.mood >= 0 && /pareja/.test(v.bonds), "en vivo también se ven el ánimo y los lazos"); }
   R.task = null; const fp = pilot(g.observe(R), newPilotState(), { food: {}, weapons: {} });
   assert.match(fp.why, /hay fiesta/);
   for (const a of [J, P, Q, R]) { a.task = null; a.plan = null; place(a, f.fiesta.x, f.fiesta.y); a.charla = g.tick; a.energy = 90; a.hunger = 0; }

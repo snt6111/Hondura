@@ -3585,6 +3585,13 @@ export class World {
     };
   }
 
+  // Cómo se lleva y cómo está cada uno, para la web (igual en el cuadro en vivo y en la vista completa).
+  socialPublico(a) {
+    return {
+      mood: Math.round(a.mood ?? MOOD_START), bonds: lazosDe(this, a, 5) || undefined, said: a.dijo && this.tick - a.dijo.tick < 6 ? a.dijo.t : undefined, loyalty: a.lealtad || undefined,
+    };
+  }
+
   // Vista completa para el observador humano (sin secretos).
   // Cuadro liviano para el observador en vivo: lo que cambia en cada tick.
   // Mapa, estructuras y bestiario van solo si cambiaron; la crónica, solo los eventos nuevos.
@@ -3595,6 +3602,7 @@ export class World {
     const frame = {
       delta: true, tick: this.tick, clock: this.clock(), night: this.isNight,
       agents: Object.values(this.agents).map(a => ({
+        ...this.socialPublico(a),
         id: a.id, name: a.name, x: a.x, y: a.y, alive: a.alive,
         hunger: Math.round(a.hunger), energy: Math.round(a.energy), health: Math.round(a.health),
         doing: doingOf(a), online: this.tick - a.lastSeenTick < 30,
@@ -3631,7 +3639,7 @@ export class World {
         inventory: a.inventory, doing: doingOf(a), stats: a.stats,
         online: this.tick - a.lastSeenTick < 30, fortress: a.fortress ? this.fortresses[a.fortress]?.name : null,
         role: this.roleOf(a), vocation: a.vocation, generation: a.generation, parents: a.parents, renown: a.renown,
-        mood: Math.round(a.mood ?? MOOD_START), bonds: lazosDe(this, a, 5) || undefined, said: a.dijo && this.tick - a.dijo.tick < 6 ? a.dijo.t : undefined, loyalty: a.lealtad || undefined,
+        ...this.socialPublico(a),
         rank: rankOf(a), estima: estimaOf(a), title: titleOf(a), merits: a.merit || 0, goal: this.goalOf(a)?.text || null, reino: a.reino || null,
       })),
       regions: this.regions.map(r => ({ name: r.name, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 })),
