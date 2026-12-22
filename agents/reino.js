@@ -15,6 +15,7 @@
 // Todo lo de este archivo son funciones de lo que percibe cada enano (o) y del estado del reino: se prueba sin red.
 import { newCapatazState, setPriorities, setMeta, metaProgress, DEFAULT_PRIO } from "./capataz.js";
 import { newPilotState, armed } from "./piloto.js";
+import { lej, pisoDe } from "./pisos.js";
 
 export const SEGUIDORES = 3;         // seguidores con los que arranca cada reino
 export const MAX_PUEBLO = 11;        // tope de seguidores vivos de un reino (con el rey, los 12 miembros de la última etapa; el mundo limita según la etapa)
@@ -135,7 +136,7 @@ export function ordenar(reino, input = {}, K, casa = null) {
   if (l) {
     if (!Number.isFinite(l.x) || !Number.isFinite(l.y)) return `Para mandar a ${s.name} a un lugar poné x e y.`;
     if (s.name === reino.heredero) return `${s.name} es tu heredero y no se aleja de casa: mandá a otro.`;
-    if (casa && cheb(l, casa) > LUGAR_MAX) return `(${l.x},${l.y}) queda a ${cheb(l, casa)} casillas de tu casa y lo más lejos que se puede mandar es a ${LUGAR_MAX}: elegí algo más cerca.`;
+    if (casa && lej(l, casa) > LUGAR_MAX) return `(${l.x},${l.y}) queda a ${lej(l, casa)} casillas de tu casa y lo más lejos que se puede mandar es a ${LUGAR_MAX}: elegí algo más cerca.`;
   }
   if (input.papel) {
     if (!PAPELES[input.papel]) return `Papel desconocido. Opciones: ${Object.keys(PAPELES).join(", ")}.`;
@@ -239,10 +240,10 @@ export function casaDe(rey) {
   return { x: rey.x, y: rey.y, fortaleza: false };
 }
 
-// Un paso hacia (x, y): si está lejos, hasta 30 casillas en esa dirección (move_to busca camino hasta un límite).
+// Un paso hacia (x, y) (a otro piso, move_to va solo por la escalera): si está lejos, hasta 30 casillas en esa dirección (move_to busca camino hasta un límite).
 export function pasoHacia(from, to, max = 30) {
   const dx = to.x - from.x, dy = to.y - from.y, d = Math.max(Math.abs(dx), Math.abs(dy));
-  if (d <= max) return { x: to.x, y: to.y };
+  if (d <= max || (pisoDe(from) !== pisoDe(to) && lej(from, to) <= max)) return { x: to.x, y: to.y };
   return { x: Math.round(from.x + dx * max / d), y: Math.round(from.y + dy * max / d) };
 }
 
@@ -276,10 +277,10 @@ export function reglaSeguidor(o, s, reino, rey, cfg, ctx = {}) {
   // con un puesto puesto por el rey, el guardia cuida ese lugar en vez de seguirlo
   if (s.papel === "guardia" && s.lugar) return cheb(you, s.lugar) > 4 && !(o.time?.night && cfg.noche) ? ir(pasoHacia(you, s.lugar), "guardia: a su puesto") : null;
   if (s.papel === "guardia" && rey && cheb(you, rey) > 6 && !ctx.sinCamino) return ir(pasoHacia(you, rey), "guardia: volver al lado del rey");
-  const lejos = !(s.lugar && cheb(you, s.lugar) <= 12) && cheb(you, casa) > (cfg.radio ?? (cfg.heredero ? 8 : CERCA_RADIO));
+  const lejos = !(s.lugar && lej(you, s.lugar) <= 12) && lej(you, casa) > (cfg.radio ?? (cfg.heredero ? 8 : CERCA_RADIO));
   // Zona peligrosa (acá murió alguien hace poco, you.danger_zone): si no es su casa, se vuelve.
-  if (!ctx.sinCamino && you.danger_zone && cheb(you, casa) > 10) return { act: "move_to", args: pasoHacia(you, casa), why: "zona peligrosa: volver a casa" };
-  if (!ctx.sinCamino && ((cfg.cerca && lejos) || (cfg.noche && o.time?.night && cheb(you, casa) > 10) || (!casa.fortaleza && cheb(you, casa) > 20))) {
+  if (!ctx.sinCamino && you.danger_zone && lej(you, casa) > 10) return { act: "move_to", args: pasoHacia(you, casa), why: "zona peligrosa: volver a casa" };
+  if (!ctx.sinCamino && ((cfg.cerca && lejos) || (cfg.noche && o.time?.night && lej(you, casa) > 10) || (!casa.fortaleza && lej(you, casa) > 20))) {
     return { act: "move_to", args: pasoHacia(you, casa), why: cfg.heredero ? "heredero: volver a casa" : o.time?.night && cfg.noche ? "de noche, adentro" : "volver cerca de casa" };
   }
   // Recolector: la comida que le sobra va al cofre del reino.
@@ -406,8 +407,8 @@ export const nombreCasa = (reino, intento = 0) => `Casa de ${reino.rey?.name || 
 // ¿Es la casa de este reino? (la fundó un rey de la estirpe, o es la que heredó el heredero coronado)
 export const esCasaDelReino = (reino, f) => !!f && (reino.casa === f.name || f.your_role === "cabecilla");
 // o: lo que percibe el rey. intento: cuántas veces falló fundar o alejarse (cambia la dirección y el nombre).
-// Devuelve { act, args, why } o null.
-export function fundacion(o, reino, intento = 0) {
+// nombre: cuántas veces el nombre estaba tomado (no cambia por fallar el camino). Devuelve { act, args, why } o null.
+export function fundacion(o, reino, intento = 0, nombre = intento) {
   const you = o.you, mf = o.my_fortress;
   if (!you || you.doing) return null;
   if (mf) {
@@ -431,5 +432,5 @@ export function fundacion(o, reino, intento = 0) {
     return { act: "move_to", args: { x: Math.round(you.x + Math.cos(ang) * d), y: Math.round(you.y + Math.sin(ang) * d) }, why: `fundar la casa del reino: alejarse de ${otra.name}` };
   }
   const tipo = TIPO_POR_OFICIO[reino.rey?.vocation] || "huerta";
-  return { act: "found_fortress", args: { name: nombreCasa(reino, intento), type: tipo }, why: "fundar la casa del reino" };
+  return { act: "found_fortress", args: { name: nombreCasa(reino, nombre), type: tipo }, why: "fundar la casa del reino" };
 }

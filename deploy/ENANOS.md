@@ -34,6 +34,8 @@ Lo que se ve en la web de cada reino (su color, el rey con ♛, el heredero con 
 
 En total, **unos USD 0,20 a 0,45 más por mes**. El tope sigue en 300 y la reserva para urgencias en 15 %.
 
+**Gasto de las fortalezas bajo tierra** (misma cuenta, 9.000 decisiones por mes): la guía y las herramientas suman unos 480 tokens a la parte fija → USD 0,04; cada turno suma unos 60 tokens (las vetas de cada piso, las estaciones que no ve y, sin metales, una ficha) y hasta 160 en el peor caso → USD 0,05 a 0,14. En total, **unos USD 0,10 más por mes, 0,18 como mucho**. Los seguidores bajan, pican y tallan por reglas, sin llamar al modelo.
+
 **Qué va en la parte fija:** la leyenda del mapa, las recetas (una línea por receta: lo que entra, lo que sale y la estación), para qué sirve cada objeto y cada estructura, y la guía (`AGENTS.md`). Las pruebas (`npm test`) fallan si recetas, objetos, estructuras y leyenda juntos pasan de 7.000 caracteres.
 
 ## Cómo aprenden
@@ -53,6 +55,7 @@ Cada enano tiene **memoria propia**, que se guarda en el disco de la app y sobre
    - Si el rey no nombró heredero (por ejemplo, porque se le acabó el tope), se nombra uno por regla: el seguidor con más salud, mejor si no es guardia. El rey lo puede cambiar.
 
    - **La casa se levanta por obras.** El mundo marca qué hace falta (dormitorio, depósito, más camas, sala, muralla) y en qué casilla va cada pieza (`my_fortress.work`); cualquier miembro junta el material y la pone, después de la comida, la meta y la reserva. El rey elige otro orden con `plano`. Nadie pone ya una cama o un muro suelto en casa.
+   - **La casa también crece hacia abajo.** Después del dormitorio y el depósito, la casa abre su escalera (`bajada`); la sala, los dormitorios que siguen y la herrería se tallan en la roca, y una `galeria` llega a la veta más cercana. Cualquiera va y vuelve entre pisos con un solo `move_to`, y encuentra su cama, el cofre y las estaciones aunque estén en otro piso (`src/necesidades.js`, `my_fortress.stations`). Sin trabajo abajo, vuelven a la superficie. Con una criatura brava cerca de la obra, no se manda a nadie. Para ver si se usa: eventos `obra` con `bajada`, `galeria` y `herreria`, y `tools_kit` en el inventario de la casa.
    - **El rey ve todo su territorio** en `my_fortress.territory` (`src/territorio.js`): cuartos, recursos con su lado y las criaturas que ven los suyos.
    - **Sitiados.** Con una criatura rondando el refugio se sigue comiendo y durmiendo; si no queda comida, salen a pelear antes de morirse de hambre.
    - **Cómo rindió en las pruebas** (`npm run simular`, 20 días, dos mapas, sin IA, antes → después): camas en un cuarto cerrado 0 de 47 → 48 de 48; muros pegados a otro 10 de 31 → 475 de 475; muertes 23 → 3; por hambre o agotamiento 2 → 0; vivos al final 25 → 33; ánimo promedio 29 → 53. Son dos corridas y cada una sale distinta (con versiones casi iguales hubo de 11 a 15 muertes): el número real se mira en el juego publicado. Las muertes que quedan son casi todas por criaturas; las armas para los guardias llegan con el bloque del ejército.

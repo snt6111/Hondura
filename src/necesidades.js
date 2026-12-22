@@ -98,29 +98,33 @@ function bestCook(w, a, st) {
   return best;
 }
 
-// Para cada necesidad, la opción más cercana que le sirve ahora a este habitante, en el mismo piso: las de su fortaleza
+// Para cada necesidad, la opción más cercana que le sirve ahora a este habitante, de todos los pisos adonde llega la escalera de su casa: las de su fortaleza
 // hasta FAR casillas, las demás hasta las que ve. { need: { type, x, y, dist, use: [acciones] } }.
 export const FAR = 40;
+export const PISO_LEJOS = 8;
 export function needsNear(w, a, seeRadius, levelOf, STRUCTURES) {
   const out = {}, best = {}, atMemo = {};
-  const lvl = levelOf(a.y), home = w.fortressOf(a);
+  const lvl = levelOf(a.y), home = w.fortressOf(a), pies = new Set(home ? w.piesDe(home).map(p => p.lvl) : []);
   for (const [k, s] of Object.entries(w.structures)) {
     const serves = STRUCTURES[s.type]?.serves;
     if (!serves) continue;
     const [x, y] = k.split(",").map(Number);
     const st = { x, y, type: s.type };
-    if (levelOf(y) !== lvl) continue;
+    // en otro piso, solo lo de su casa y si la escalera de la casa llega: cada piso cuenta como PISO_LEJOS casillas más
+    const pisos = levelOf(y) - lvl;
+    if (pisos && !(home && (lvl === 0 || pies.has(lvl)) && (levelOf(y) === 0 || pies.has(levelOf(y))))) continue;
     const suya = w.fortressAt(x, y);
     if (suya && suya !== home && suya.planos?.length) continue; // detrás de las puertas de otra casa: no lo dejan pasar
-    const d0 = cheb(st, a);
-    const mine = home && cheb(st, home) <= 10;
+    const d0 = (pisos ? w.colDist(st, a) : cheb(st, a)) + Math.abs(pisos) * PISO_LEJOS;
+    const mine = home && w.colDist(st, home) <= w.radiusOf(home);
+    if (pisos && (!mine || w.hostileNear(st, 8))) continue;
     if (d0 > (mine ? FAR : seeRadius * 2)) continue;
     for (const { need, how } of serves) {
       const u = USOS[how];
       if (!u || !u.ok(w, a, st)) continue;
       const at = u.at ? (atMemo[how] ??= u.at(w, a, st) || false) : st; // at no depende de la estructura: una vez por uso
       if (!at) continue;
-      const d = cheb(at, a);
+      const d = at === st ? d0 : cheb(at, a);
       const score = d - (u.gain || 0) - (mine ? 2 : 0);
       if (best[need] != null && best[need] <= score) continue;
       best[need] = score;

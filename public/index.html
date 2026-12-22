@@ -300,7 +300,8 @@ function clampCam() {
 function centerOn(x, y) { camX = x + .5 - VW / CELL / 2; camY = y + .5 - VH / CELL / 2; clampCam(); }
 function goTo(o) { if (state.stride) LV = levelOf(o); centerOn(o.x, o.y % (state.stride || 1e9)); draw(); levels(); }
 
-function fortsHere() { return state.fortresses.filter(f => levelOf(f) === LV); }
+// Las fortalezas del piso que se mira. En los pisos adonde llega su escalera (f.floors) se dibujan justo debajo de su lugar.
+function fortsHere() { return state.fortresses.filter(f => levelOf(f) === LV || f.floors?.includes(LV)).map(f => levelOf(f) === LV ? f : { ...f, y: f.y + off() }); }
 function draw() {
   if (!state || !VW) return;
   const t = performance.now(), now = Date.now(), c = CELL;
@@ -381,7 +382,7 @@ function draw() {
     const tag = (text, x, y, col) => { const w = ctx.measureText(text).width + 6; ctx.fillStyle = "#14110fcc"; ctx.fillRect(x - w / 2, y - 7, w, 13); ctx.fillStyle = col; ctx.fillText(text, x, y); };
     for (const f of fortsHere()) {
       for (const r of f.rooms || []) if (ROOMS[r.type]) { const xs = r.cells.map(k => k[0]), ys = r.cells.map(k => k[1]); tag(r.type, X((Math.min(...xs) + Math.max(...xs) + 1) / 2), Y(Math.min(...ys) - off() - 1) + c / 2, ROOMS[r.type][0]); }
-      for (const w of f.works || []) tag(`obra: ${w.kind} ${w.total - w.missing.filter(m => m.type !== "dig").length}/${w.total}`, X(w.x) + c / 2, Y(w.y - off() + (w.kind === "muralla" ? -9 : 0)) + c / 2, "#ffe9a8");
+      for (const w of f.works || []) tag(`obra: ${w.kind} ${w.done}/${w.total}`, X(w.x) + c / 2, Y(w.y - off() + (w.kind === "muralla" ? -9 : 0)) + c / 2, "#ffe9a8");
     }
   }
 
@@ -487,7 +488,7 @@ const inv = i => Object.entries(i || {}).map(([k, n]) => `${n} ${k}`).join(", ")
 // cuántas cosas de cada tipo hay dentro del territorio de una fortaleza
 function builtIn(f) {
   const n = {};
-  for (const s of state.structures) if (s.type !== "ruin" && levelOf(s) === levelOf(f) && Math.max(Math.abs(f.x - s.x), Math.abs(f.y - s.y)) <= (f.radius || 10)) n[s.type] = (n[s.type] || 0) + 1;
+  for (const s of state.structures) if (s.type !== "ruin" && (levelOf(s) === levelOf(f) || f.floors?.includes(levelOf(s))) && Math.max(Math.abs(f.x - s.x), Math.abs(f.y % state.stride - s.y % state.stride)) <= (f.radius || 10)) n[s.type] = (n[s.type] || 0) + 1;
   const order = Object.keys(SNAME);
   return Object.entries(n).sort((p, q) => order.indexOf(p[0]) - order.indexOf(q[0])).map(([k, v]) => `${v} ${SNAME[k] || k}`).join(", ") || "todavía nada construido";
 }
@@ -526,7 +527,7 @@ function panels() {
      <div class="muted">${esc(f.type)} · ${esc(f.region)} · fundada por ${esc(f.founder)}</div>
      ${pueblosEn(f)}
      ${f.stage_next ? `<div class="built">🏰 ${esc(f.stage_next)} · ${f.members.length} de ${f.max_members} lugares</div>` : ""}
-     ${f.rooms?.some(r => r.type) ? `<div class="built">🚪 cuartos: ${esc(f.rooms.filter(r => r.type).map(r => r.type).join(", "))}</div>` : ""}
+     ${f.rooms?.some(r => r.type) ? `<div class="built">🚪 cuartos: ${esc(f.rooms.filter(r => r.type).map(r => r.type + (r.cells[0][1] >= state.stride ? " (tallado abajo)" : "")).join(", "))}</div>` : ""}
      ${f.works?.length ? `<div class="built">🧱 en obra: ${esc(f.works.map(w => `${w.kind} (faltan ${w.missing.length} piezas)`).join(", "))}</div>` : ""}
      <div class="built">🏗 ${esc(builtIn(f))}</div>
      <div class="built">📦 ${esc(inv(f.inventory))} <span class="muted">· territorio: radio ${f.radius || 10} (renombre ${f.renown ?? 0})</span></div>
@@ -562,7 +563,7 @@ function detail() {
   if (selected.kind === "a") d.innerHTML = `<b style="color:${agentCol(o)}">${esc(o.alive ? agentLabel(o) : o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\n${o.reino ? `${esc(cargoText(o))}\n` : ""}En (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}${o.rank ? ` · ${esc(o.rank)} (estima ${o.estima})` : ""}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\n<div id="hist" class="muted">cargando…</div>`;
   if (selected.kind === "a") loadHistory(o.id);
   else if (selected.kind === "s") {
-    const f = state.fortresses.find(f => levelOf(f) === levelOf(o) && Math.max(Math.abs(f.x - o.x), Math.abs(f.y - o.y)) <= (f.radius || 10));
+    const f = state.fortresses.find(f => (levelOf(f) === levelOf(o) || f.floors?.includes(levelOf(o))) && Math.max(Math.abs(f.x - o.x), Math.abs(f.y % state.stride - o.y % state.stride)) <= (f.radius || 10));
     const r = recent.find(r => r.x === o.x && r.y === o.y);
     d.innerHTML = o.type === "ruin" ? `<b>${esc(o.name)}</b>${o.searched ? " (ya revisadas)" : ""}\nRuinas de los antiguos. Quien las revisa puede encontrar una reliquia.`
       : `<b>${esc(SNAME[o.type] || o.type)}</b> de ${esc(o.by)}\nEn (${o.x},${o.y})${f ? ` · dentro de ${esc(f.name)}` : " · fuera de toda fortaleza"}${(k => k ? `\nEn un cuarto cerrado: ${k}, ${ROOMS[k][1]}` : "")(roomAt(o.x, o.y))}${r ? `\nLa viste aparecer: ${esc(r.clock)}` : ""}`;

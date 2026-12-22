@@ -182,10 +182,11 @@ function toPlan(steps, stations, cfg) {
 
 const job = (steps, why, key) => steps.length ? { act: "plan", args: { steps }, why, key } : null;
 
-// Estaciones a la vista (la más cercana de cada tipo).
+// Estaciones a la vista (la más cercana de cada tipo) y las de la casa que no ve.
 function stationsOf(o) {
-  const st = {};
-  for (const s of (o.nearby_structures || []).slice().sort((p, q) => cheb(p, o.you) - cheb(q, o.you))) st[s.type] ||= { x: s.x, y: s.y };
+  const vistas = new Set();
+  const st = { ...(o.my_fortress?.stations || {}) }; // las de la casa, aunque estén en otro piso
+  for (const s of (o.nearby_structures || []).slice().sort((p, q) => cheb(p, o.you) - cheb(q, o.you))) if (!vistas.has(s.type)) { vistas.add(s.type); st[s.type] = { x: s.x, y: s.y }; }
   return st;
 }
 
@@ -281,10 +282,14 @@ export function goalCond(K, o) {
 // y las pone en un solo viaje. No sabe de cuartos: cualquier plano nuevo de src/cuartos.js se levanta igual.
 function obraJob(K, o, cfg) {
   const w = o.my_fortress?.work;
-  if (!w?.pieces?.length || !/superficie/.test(o.you.level || "superficie")) return null;
+  if (!w?.pieces?.length) return null;
   const why = `obra: ${w.plan} (faltan ${w.left} piezas)`, key = `obra:${w.plan}`;
-  if (w.pieces[0].do === "dig") return job(w.pieces.map(p => ({ action: "dig", args: { x: p.x, y: p.y } })), why, key);
   const stations = stationsOf(o);
+  if (w.pieces[0].do === "dig") {
+    const steps = [];
+    if (w.needs && !(o.you.inventory?.[w.needs] > 0) && !supply(K, w.needs, 1, { ...(o.you.inventory || {}) }, steps, stations)) return null; // una veta pide pico
+    return job([...toPlan(steps, stations, cfg), ...w.pieces.map(p => ({ action: "dig", args: { x: p.x, y: p.y } }))].slice(0, cfg.maxSteps), why, key);
+  }
   for (let n = w.pieces.length; n > 0; n--) { // si el viaje entero no entra en una orden larga, menos piezas
     const inv = { ...(o.you.inventory || {}) }, steps = [], first = [], pieces = w.pieces.slice(0, n);
     if (w.chest) {
@@ -377,10 +382,14 @@ function goalJob(K, o, s, cfg) {
 // ---------- otros trabajos ----------
 const realFood = (inv, food) => Object.keys(food).filter(k => food[k] >= 15).reduce((n, k) => n + (inv[k] || 0), 0);
 
+// Volver a la superficie, al centro de su casa (move_to va por la escalera).
+const subir = (o, why) => { const f = fortressOf(o); return job([{ action: "move_to", args: { x: f.x, y: f.y } }], why, "subir"); };
+
 function foodJob(K, o, cfg) {
   if (realFood(o.you.inventory || {}, K.food) >= cfg.foodReserve) return null;
   const under = !/superficie/.test(o.you.level || "superficie");
   const seen = (o.map?.rows || []).join("");
+  if (under && !seen.includes("h") && fortressOf(o)) return subir(o, "comida de reserva: subir a juntar"); // abajo casi no crece nada
   const res = under ? (seen.includes("h") || !seen.includes("b") ? "mushroom" : "berries") : (seen.includes("b") || !seen.includes("h") ? "berries" : "mushroom");
   return gatherJob(res, res === "berries" ? 2 : 3, "comida de reserva");
 }
@@ -417,7 +426,7 @@ function haulJob(K, o, cfg) {
 function reserveJob(K, o, cfg) {
   const f = fortressOf(o), r = o.my_fortress?.reserves?.[0];
   if (!f || !r) return null;
-  const chest = (o.nearby_structures || []).filter(st => st.type === "chest" && cheb(st, f) <= 10).sort((p, q) => cheb(p, o.you) - cheb(q, o.you))[0];
+  const chest = (o.nearby_structures || []).filter(st => st.type === "chest" && cheb(st, f) <= 10).sort((p, q) => cheb(p, o.you) - cheb(q, o.you))[0] || r.chest;
   if (!chest) return null;
   const store = [{ action: "move_to", args: { x: chest.x, y: chest.y } }];
   const why = `reserva de la casa: ${r.item} (${r.have}/${r.want})`;
@@ -435,17 +444,29 @@ function reserveJob(K, o, cfg) {
   const have = o.you.inventory?.[r.item] || 0;
   const falta = Math.min(3, r.want - r.have);
   if (have >= 2) return job([...store, { action: "deposit", args: { item: r.item, qty: Math.min(have - 1, falta) } }], why, `reserva:${r.item}`);
+  // los materiales que haya en el cofre se sacan primero
+  const saca = r.chest ? [{ action: "move_to", args: { x: r.chest.x, y: r.chest.y } }, ...Object.entries(r.chest.has).map(([item, qty]) => ({ action: "withdraw", args: { item, qty } }))] : [];
+  if (saca.length) {
+    const inv = { ...(o.you.inventory || {}) };
+    for (const [i, q] of Object.entries(r.chest.has)) inv[i] = (inv[i] || 0) + q;
+    const j = makeJob(K, { ...o, you: { ...o.you, inventory: inv } }, r.item, 1, cfg, why);
+    if (j && saca.length + j.args.steps.length <= cfg.maxSteps) return job([...saca, ...j.args.steps], why, `reserva:${r.item}`);
+  }
   const make = makeJob(K, o, r.item, falta + 1 - have, cfg, why);
   if (!make || make.args.steps.length > cfg.maxSteps - 2) return make && { ...make, key: `reserva:${r.item}` };
   return job([...make.args.steps, ...store, { action: "deposit", args: { item: r.item, qty: falta } }], why, `reserva:${r.item}`);
 }
 
+const VETA_CH = { "*": "ore", "%": "copper_ore", "&": "tin_ore", c: "coal", s: "silver_ore" }; // vetas en el mapa
 // Trabajo de su oficio: lo que lo hace mejorar y le da méritos, y deja materiales útiles para la casa.
 function tradeJob(K, o, s, cfg) {
   const inv = o.you.inventory || {};
   const seen = (o.map?.rows || []).join("");
   switch (o.you.vocation) {
-    case "excavador": return inv.pickaxe && seen.includes("*") ? gatherJob("ore", 4, "oficio: sacar mineral") : gatherJob("stone", 6, "oficio: excavar piedra");
+    case "excavador": {
+      const veta = inv.pickaxe && Object.entries(VETA_CH).find(([ch]) => seen.includes(ch))?.[1];
+      return veta ? gatherJob(veta, 4, "oficio: sacar mineral") : gatherJob("stone", 6, "oficio: excavar piedra");
+    }
     case "recolector": return gatherJob(seen.includes("b") ? "berries" : "wood", 4, "oficio: juntar");
     case "explorador": return exploreJob(o, s, "oficio: explorar");
     case "herrero": case "constructor": return makeJob(K, o, "plank", 4, cfg, "oficio: hacer tablones");
@@ -495,8 +516,11 @@ export function nextJob(K, o, s, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
   if (!prio.includes("reserva")) { const i = prio.indexOf("meta") >= 0 ? prio.indexOf("meta") + 1 : prio[0] === "comida" ? 1 : 0; prio.splice(i, 0, "reserva"); }
   // la obra de la casa, después de la reserva: también en las prioridades que el rey puso antes de que existieran las obras
   if (!prio.includes("obra")) prio.splice(prio.indexOf("reserva") + 1, 0, "obra");
+  const abajo = /piso -/.test(o.you.level || "") && fortressOf(o);
   for (const p of [...prio, "oficio", "explorar"]) {
     let j = null;
+    // abajo se trabaja en obras y vetas; para su oficio de arriba, o sin nada que hacer, vuelve a la superficie de su casa
+    if ((p === "oficio" || p === "explorar") && abajo && !(o.you.vocation === "excavador" && /[*%&cs]/.test((o.map?.rows || []).join("")) && p === "oficio")) { s.last = "subir"; return subir(o, "volver a la superficie"); }
     const m = SPECIFIC.exec(p);
     if (m) j = specificJob(K, o, m[1], m[2], cfg);
     else if (p === "comida") j = foodJob(K, o, cfg);
