@@ -2,9 +2,8 @@
 import assert from "node:assert/strict";
 import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, AYUDA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
 import { missingOf, cellsOf, CUARTOS, PLANOS, ETAPAS, roomAt, quedaAbierto } from "./cuartos.js";
-import { validate as valida } from "./actions.js";
+import { rules, validate as valida } from "./actions.js";
 import { IDEALES, GRADOS, TRATO_POR, trato, acercar, lealtad, sociedadStep } from "./sociedad.js";
-import { rules } from "./actions.js";
 import { FORMAS, artistaDe, encargoDe, hechoDe, arteStep, verArte, cancionViaja } from "./arte.js";
 import { nextJob, prepare, newCapatazState } from "../agents/capataz.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
@@ -1583,7 +1582,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   const o = g.observe(P); assert.equal(o.my_fortress.art_work.forma, "grabado");
   const cs = newCapatazState(); cs.prio = ["arte"]; const K = prepare(rules());
   o.my_fortress.work = undefined; o.my_fortress.reserves = [];
-  const j = nextJob(K, o, cs); assert.match(j.key, /^arte:grabado/); assert.ok(g.act(P, j.act, j.args).ok);
+  const j = nextJob(K, o, cs); assert.match(j.key, /^arte:grabado/); assert.ok(!valida(j.act, j.args), "el servidor acepta lo que arma el capataz"); assert.ok(g.act(P, j.act, j.args).ok);
   const hon = f.honor || 0; terminar(P); if (P.plan) terminar(P);
   const [k, obra] = Object.entries(g.arte)[0]; assert.equal(obra.titulo, "La fundación de Jara"); assert.equal(obra.autor, "Paco");
   assert.ok((f.honor || 0) > hon, "da prestigio"); assert.ok(P.skills.arte.xp > 0, "se aprende haciendo"); assert.ok(g.log.some(e => e.type === "arte"));
