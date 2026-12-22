@@ -24,6 +24,7 @@ import { parteTerritorio } from "./territorio.js";
 import { HOME_STEPS, HOME_HONOR, FOUND_MERITS, JOIN_MERITS, HOME_FOOD, HOME_BED_ENERGY, HOME_SLEEP_MOOD, NO_HOME, FOUND_KING_TEXT } from "./hogar.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, trainCost, trainGain, estimaOf, rankOf, titleOf, baseOf, progressOf, currentGoal, isLastOfChain } from "./merits.js";
 import { acercar, trato, puedeCharlar, companiaDe, charlaTerminada, fiestaPara, faltaFiesta, empezarFiesta, sociedadStep, sociedadDay, sociedadView, idealDa, ponerIdeal, padresPosibles, LUGAR_HIJOS, lealtad, lazosDe, IDEALES, IDEAL_CADA, CHARLA_CADA, CHARLA_TICKS } from "./sociedad.js"; // trato, charlas, fiestas, entierros e ideal
+import { reservaArmas, puedeSalir, salir, ejercitoStep, ejercitoView, campamentosDay, armado, PRACTICA_CADA, PRACTICA_TICKS, PRACTICA_XP, PRACTICA_HAMBRE } from "./ejercito.js"; // armas, defensa en grupo y expediciones
 import { FORMAS, puedeCrear, terminarObra, encargoDe, verArte, arteCerca, arteStep, arteView, tituloDe, cancionViaja, artePublico } from "./arte.js"; // obras sobre lo que pasó
 import { needsNear } from "./necesidades.js"; // cada estructura dice qué necesidad cubre (serves) y el mundo arma la más cercana
 
@@ -213,19 +214,19 @@ export { WEAPONS, ARMORS, SHIELDS, HELMETS, FAMILIES };
 // más cercana para cada necesidad (needs_near), y el piloto y el capataz la usan solos, sin reglas aparte por estructura.
 export const STRUCTURES = {
   campfire: { ch: "f", cost: { wood: 3 }, ticks: 4, passable: true, hp: 10, wooden: true, value: 1, use: "cocina (comida, guiso, ungüento) y calienta", serves: [{ need: "comida", how: "cocinar" }, { need: "calor", how: "arrimarse" }] },
-  wall: { ch: "#", cost: { stone: 2 }, ticks: 3, passable: false, hp: 60, value: 1, use: "no pasa nadie, ni criaturas ni habitantes" },
+  wall: { ch: "#", cost: { stone: 2 }, ticks: 3, passable: false, hp: 60, value: 1, use: "no pasa nadie" },
   door: { ch: "+", cost: { plank: 2 }, ticks: 3, passable: true, blocksCreatures: true, hp: 30, wooden: true, value: 2, use: "pasan habitantes, no criaturas; la de una fortaleza, solo los suyos", serves: [{ need: "refugio", how: "resguardarse" }] },
   floor: { ch: "=", cost: { plank: 1 }, ticks: 1, passable: true, hp: 10, wooden: true, value: 1, use: "en la superficie abriga a medias" },
   bed: { ch: "B", cost: { plank: 4 }, ticks: 5, passable: true, hp: 15, wooden: true, value: 3, use: "en un cuarto cerrado, dormir rinde el doble", serves: [{ need: "descanso", how: "acostarse" }] },
-  chest: { ch: "C", cost: { plank: 4 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3, use: "guarda cosas para todos; la reserva de vendas de la casa va acá", serves: [{ need: "comida", how: "sacar_comida" }, { need: "curacion", how: "sacar_cura" }] },
+  chest: { ch: "C", cost: { plank: 4 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3, use: "guarda lo de todos: comida, vendas, armas", serves: [{ need: "comida", how: "sacar_comida" }, { need: "curacion", how: "sacar_cura" }] },
   workshop: { ch: "W", cost: { plank: 4, stone: 2 }, ticks: 8, passable: true, hp: 30, wooden: true, value: 6, use: "taller: escudos, ballestas, vendas, joyas y más" },
-  forge: { ch: "F", cost: { stone: 6 }, ticks: 8, passable: true, hp: 50, value: 8, use: "lingotes, armas y herramientas de metal; calienta", serves: [{ need: "calor", how: "arrimarse" }] },
+  forge: { ch: "F", cost: { stone: 6 }, ticks: 8, passable: true, hp: 50, value: 8, use: "lingotes, armas y herramientas de metal", serves: [{ need: "calor", how: "arrimarse" }] },
   trap: { ch: "x", cost: { plank: 1, spear: 1 }, ticks: 4, passable: true, hp: 15, wooden: true, value: 2, trap: 10, use: "lastima a la criatura que la pisa" },
   banner: { ch: "P", cost: { plank: 2, hide: 2 }, ticks: 4, passable: true, hp: 10, wooden: true, value: 5, use: "prestigio" },
   statue: { ch: "S", cost: { bronze: 3, stone: 4 }, ticks: 20, passable: false, hp: 100, value: 40, use: "mucho prestigio y renombre" },
   trophy_hall: { ch: "M", cost: { stone: 10, plank: 6, trophy: 1 }, ticks: 25, passable: true, hp: 80, value: 60, use: "mucho prestigio y renombre" },
-  kiln: { ch: "K", cost: { stone: 4, clay: 2 }, ticks: 8, passable: true, hp: 50, value: 5, use: "carbón, ladrillo, vasija, vidrio; calienta", serves: [{ need: "calor", how: "arrimarse" }] },
-  smelter: { ch: "U", cost: { brick: 4, stone: 4 }, ticks: 10, passable: true, hp: 60, value: 8, use: "bronce, acero, plata; calienta", serves: [{ need: "calor", how: "arrimarse" }] },
+  kiln: { ch: "K", cost: { stone: 4, clay: 2 }, ticks: 8, passable: true, hp: 50, value: 5, use: "carbón, ladrillo, vasija, vidrio", serves: [{ need: "calor", how: "arrimarse" }] },
+  smelter: { ch: "U", cost: { brick: 4, stone: 4 }, ticks: 10, passable: true, hp: 60, value: 8, use: "bronce, acero, plata", serves: [{ need: "calor", how: "arrimarse" }] },
   loom: { ch: "L", cost: { plank: 4 }, ticks: 6, passable: true, hp: 20, wooden: true, value: 4, use: "tela, ropa abrigada, vendas" },
   tannery: { ch: "N", cost: { plank: 3, stone: 2 }, ticks: 6, passable: true, hp: 25, wooden: true, value: 4, use: "cuero, armaduras de cuero, abrigo" },
   brick_wall: { ch: "H", cost: { brick: 2 }, ticks: 3, passable: false, hp: 90, value: 2, use: "muro más fuerte" },
@@ -236,6 +237,7 @@ export const STRUCTURES = {
   pen: { ch: "Y", cost: { plank: 3 }, ticks: 4, passable: true, hp: 20, wooden: true, value: 3, use: "corral: animales domados, crías" },
   table: { ch: "t", cost: { plank: 2 }, ticks: 3, passable: true, hp: 15, wooden: true, value: 3, use: "comer ahí levanta el ánimo", serves: [{ need: "animo", how: "comer_en_la_mesa" }] },
   altar: { ch: "A", cost: { stone: 4 }, ticks: 8, passable: false, hp: 60, value: 8, use: "rezar cerca levanta el ánimo", serves: [{ need: "animo", how: "rezar" }] },
+  dummy: { ch: "D", cost: { plank: 2 }, ticks: 4, passable: false, hp: 20, wooden: true, value: 2, use: "practicar con el arma (entrenar)", serves: [{ need: "practica", how: "practicar" }] },
   tomb: { ch: "J", cost: { stone: 3 }, ticks: 5, passable: false, hp: 80, value: 4, use: "entierra a un muerto" },
   ruin: { ch: "R", cost: {}, ticks: 0, passable: true, hp: 9999, value: 0, natural: true , use: "tiene una reliquia (search)" },
 };
@@ -673,6 +675,8 @@ export class World {
 
   // ---------- cuartos, planos y etapas (src/cuartos.js) ----------
   get structureDefs() { return STRUCTURES; }
+  get recipes() { return RECIPES; }
+  mismoPiso(a, b) { return levelOfY(a.y) === levelOfY(b.y); }
   get pisos() { return { stride: STRIDE, alto: H, hondos: DEPTHS }; }
   colDist(a, b) { return colDist(a, b); }
   // Los cuartos de la casa, una vez por tick (se recalculan si cambió la cantidad de construcciones).
@@ -710,7 +714,7 @@ export class World {
   worksView(f) {
     return {
       stage: this.stageOf(f).name, stage_next: this.stageView(f), max_members: this.maxMembersOf(f),
-      rooms: this.roomsOf(f).map(r => ({ type: r.type, cells: r.cells })), floors: this.piesDe(f).map(p => p.lvl), ideal: f.ideal?.kind, party: f.fiesta || undefined, songs: (f.canciones || []).map(c => ({ title: c.titulo, by: c.autor, q: QUALITY[c.calidad], text: c.letra })),
+      rooms: this.roomsOf(f).map(r => ({ type: r.type, cells: r.cells })), floors: this.piesDe(f).map(p => p.lvl), ideal: f.ideal?.kind, party: f.fiesta || undefined, expedition: f.expedicion ? { x: f.expedicion.x, y: f.expedicion.y, name: f.expedicion.name, phase: f.expedicion.fase, who: f.expedicion.gente.map(id => this.agents[id]?.name) } : undefined, songs: (f.canciones || []).map(c => ({ title: c.titulo, by: c.autor, q: QUALITY[c.calidad], text: c.letra })),
       works: (f.planos || []).map(p => {
         const missing = missingOf(this, f, p).map(c => ({ x: c.x, y: c.y, type: c.do }));
         const total = cellsOf(f, p).filter(c => c.pieza || p.celdas).length; // en la escalera y las galerías, cavar es la obra
@@ -725,6 +729,7 @@ export class World {
       if (!f.members.some(id => this.agents[id]?.alive)) continue;
       let open = 0;
       sociedadStep(this, f);
+      ejercitoStep(this, f);
       for (const p of f.planos || []) {
         if (missingOf(this, f, p).length) { if (p.kind !== "tumba") open++; continue; }
         if (p.done) continue;
@@ -1007,6 +1012,7 @@ export class World {
       const have = chests.reduce((n, [, it]) => n + (it[r.item] || 0), 0), want = Math.max(r.min, r.por * f.members.length);
       return { need, item: r.item, have, want, desc: r.desc };
     }).filter(r => r.have < r.want);
+    out.push(...reservaArmas(this, f)); // un arma por habitante, y con qué cubrirse (src/ejercito.js)
     // con una cama libre, la comida para recibir a alguien nuevo también es reserva de la casa (item "comida": cualquiera de verdad)
     const g = this.arrivalStatus(f);
     if (g.free_beds > 0 && g.food < g.food_needed) out.push({ need: "gente", item: "comida", have: g.food, want: g.food_needed, desc: "comida para recibir a alguien nuevo" });
@@ -1773,6 +1779,23 @@ export class World {
         if (!p && kind === "bajada") return fail(this.piesDe(f).length >= DEPTHS ? "Tu escalera ya llega al piso más hondo." : "No hay lugar para la escalera: abajo hace falta un cuadrado de 5×5 de roca sana, sin cuevas ni agua, dentro de tu territorio.");
         if (!p) return fail(`No hay lugar para ${kind} cerca del centro: hace falta un cuadrado libre de 5×5 (sin agua, árboles ni construcciones). Talá o derribá algo con demolish.`);
         return ok(`Marcaste ${kind} en (${p.x},${p.y}): ${missingOf(this, f, p).length} piezas. Tu gente la levanta sola con piedra y tablones; vos podés ayudar con my_fortress.work.`);
+      }
+      case "entrenar": {
+        const d = this.nearStructure(agent, "dummy", 1);
+        if (!d) return fail("Para practicar hay que estar al lado de un muñeco (dummy): va en el cuartel (plano cuartel).");
+        if (!armado(agent)) return fail("Sin un arma de verdad no hay qué practicar: sacá una del cofre o hacé spear.");
+        const espera = (agent.practica ?? -1e9) + PRACTICA_CADA - this.tick;
+        if (espera > 0) return fail(`Ya practicaste hace poco: esperá ${Math.ceil(espera / 6)} horas.`);
+        agent.task = { type: "entrenar", tx: d.x, ty: d.y, path: [], work: PRACTICA_TICKS, label: "practicar con el arma" };
+        return ok("Empezás a practicar con el muñeco.");
+      }
+      case "expedicion": {
+        const f = this.fortressOf(agent);
+        if (!f || !["cabecilla", "capataz"].includes(this.roleOf(agent))) return fail("La tropa la manda el cabecilla o el capataz de una fortaleza.");
+        const p = puedeSalir(this, f, args.contra);
+        if (p.falta) return fail(`La expedición no sale: ${p.falta}.`);
+        salir(this, f, p, agent.name);
+        return ok(`Salen ${p.gente.map(a => a.name).join(", ")} contra ${p.obj.name}: se juntan en la casa y van. Vos quedate: si morís, tu casa se queda sin quien mande.`);
       }
       case "crear": {
         const f = this.fortressOf(agent), F = FORMAS[args.forma];
@@ -2998,6 +3021,7 @@ export class World {
   }
   // Una vez por día: se van las caravanas y se cobra (o se ataca) por los tributos vencidos.
   civsDay() {
+    campamentosDay(this);
     for (const f of Object.values(this.fortresses)) {
       if (f.caravan && this.tick >= f.caravan.until) {
         const civ = this.civs.find(c => c.id === f.caravan.civ);
@@ -3262,6 +3286,16 @@ export class World {
     if (t.type === "move") { a.task = null; a.lastResult = `Llegaste a (${a.x},${a.y}).`; return; } // una caminata sin pasos (de un guardado viejo) termina
     const inv = a.inventory;
     switch (t.type) {
+      case "entrenar": {
+        if (this.structureAt(t.tx, t.ty)?.type !== "dummy") { a.task = null; a.lastResult = "El muñeco ya no está."; return; }
+        if ((t.work -= 1) > 0) return;
+        const xp = Math.round(PRACTICA_XP * (roomEffect(this, a.x, a.y, "practica") || 1));
+        a.task = null; a.practica = this.tick; a.hunger = Math.min(100, a.hunger + PRACTICA_HAMBRE);
+        this.gainXp(a, familyOf(a), xp); if (shieldOf(a)) this.gainXp(a, "escudo", Math.ceil(xp / 2));
+        this.tstat("ejercito", "práctica"); this.emit("practica", `${a.name} practicó con el arma.`, { agent: a.id });
+        a.lastResult = `Practicaste con el arma: ${describeSkill(a.skills[familyOf(a)])}. Te dio hambre.`;
+        return;
+      }
       case "crear": {
         if ((t.work -= this.workRate(a, t)) > 0) return;
         const f = this.fortressOf(a), F = FORMAS[t.forma], missing = lacksHow(inv, F.cost);
@@ -3566,7 +3600,7 @@ export class World {
       const work = this.workFor(f, agent);
       if (work) myFortress.work = work;
       const rs = this.reservesOf(f);
-      if (rs.length) myFortress.reserves = rs.map((r, i) => ({ need: r.need, item: r.item, ...(r.build && { build: r.build }), have: r.have, want: r.want, ...(!i && r.item && r.item !== "comida" && (c => c && { chest: c })(this.materialesDe(f, r.item, agent))) }));
+      if (rs.length) myFortress.reserves = rs.slice(0, 3).map((r, i) => ({ need: r.need, item: r.item, ...(r.build && { build: r.build }), have: r.have, want: r.want, ...(!i && r.item && r.item !== "comida" && (c => c && { chest: c })(this.materialesDe(f, r.item, agent))) }));
       // las estaciones de la casa que no tiene a la vista (en otro piso o lejos): para fabricar, va hasta ahí
       const lejos = Object.entries(this.stationsOf(f)).filter(([t]) => t !== "campfire" && !nearbyStructures.some(s => s.type === t));
       if (lejos.length) myFortress.stations = Object.fromEntries(lejos);
@@ -3577,6 +3611,7 @@ export class World {
       if (f.request) myFortress.request = this.requestView(f);
       if (role === "cabecilla") myFortress.territory = parteTerritorio(this, f, agent); // la vista de conjunto del que manda (src/territorio.js)
       if (role === "cabecilla") myFortress.society = sociedadView(this, f); // cómo está su gente (src/sociedad.js)
+      if (role === "cabecilla") myFortress.army = ejercitoView(this, f);
       if (role === "cabecilla") myFortress.neighbors = this.civs.map(c => `${c.name} (${c.kind}): ${relationWord(this.relation(f, c))}`).join("; ");
       // inventario de la casa: todo lo guardado en sus cofres, sumado (lo ven todos los miembros)
       myFortress.inventory = this.fortressInventory(f);
@@ -3654,7 +3689,7 @@ export class World {
         orders: o.orders.slice(-1), chronicle: o.chronicle.slice(-8),
       })),
       births: this.births.map(b => ({ id: b.id, parents: b.parents.map(p => p.name), fortress: b.fortressName, clock: b.clock })),
-      art: artePublico(this),
+      art: artePublico(this), camps: (this.campamentos || []).map(c => ({ x: c.x, y: c.y, name: c.name })),
       log: this.log.filter(e => e.id > since.lastEvent).slice(-60),
     };
     if (this.grid.version !== since.mapVer) frame.chunks = this.grid.changedSince(since.mapVer || 0, CH_OF);
@@ -3691,7 +3726,7 @@ export class World {
       })),
       history: this.prehistory?.events || [],
       world_chronicle: (this.worldChronicle || []).slice(-20),
-      masterworks: (this.masterworks || []).slice(-20), art: artePublico(this),
+      masterworks: (this.masterworks || []).slice(-20), art: artePublico(this), camps: (this.campamentos || []).map(c => ({ x: c.x, y: c.y, name: c.name })),
       director: (this.directorLog || []).slice(-10),
       bestiary: this.discovered.map(i => ({ title: this.species[i].title, description: this.species[i].description, danger: this.species[i].danger, habitat: this.species[i].habitat })),
       log: this.log.slice(-60),

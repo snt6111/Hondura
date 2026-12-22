@@ -177,6 +177,10 @@ function decidir(o, s, ctx, cfg) {
   const noHay = /No encontrás (\S+) a tu alcance/.exec(o.last_result || "");
   if (noHay) (s.foodBad ||= {})[noHay[1]] = (o.time?.tick ?? 0) + 36; // 6 horas de juego sin buscar eso acá
   const threat = threatOf(o, cfg.dangerRadius);
+  // 1a. Defensa en grupo: el mundo hizo la cuenta y entre todos le ganan. Van juntos (y no de a uno a esconderse).
+  const def = o.needs_near?.defensa;
+  if (def && !/^pelear/.test(you.doing || "") && !sleeping) return { act: "attack", args: { ...def.use[0].args }, why: `defender con los demás: ${def.type}` };
+  if (def && /^pelear/.test(you.doing || "")) return null;
   // 1. Peligro. Huir por reglas si está flojo, desarmado ante algo fuerte o sin tope; si puede pelear, que decida el modelo.
   if (threat) {
     // Sitiado: está donde la criatura no llega (o ya no aguanta más). Comer y dormir siguen valiendo, y sin comida hay que
@@ -288,9 +292,14 @@ function decidir(o, s, ctx, cfg) {
   // 5b. Otras necesidades, todas igual: si la tiene y hay algo a mano que la cubre, va y lo usa.
   //     Frío: arrimarse a un fuego. Ánimo bajo: una mesa para comer o un altar. Con hambre y algo para cocinar, cocinarlo.
   //     La gente de la casa: a la fiesta van todos y se quedan; y si hace rato que no charla con nadie, va y charla.
+  //     Antes que nada, la expedición: con ella se va y se vuelve.
+  const ex = o.needs_near?.expedicion;
+  if (ex) return usar(o, "expedicion", 200, "expedición");
   const fiesta = o.needs_near?.fiesta, junto = o.needs_near?.compania;
   if (fiesta?.dist === 0 && !(junto?.dist <= 3)) return null; // ya está en la fiesta: se queda
   for (const [need, when, why] of [
+    ["armas", true, "armarse"],
+    ["practica", true, "practicar"],
     ["fiesta", fiesta && fiesta.dist > 0, "hay fiesta"],
     ["compania", junto, "charlar un rato"],
     ["calor", you.cold, "frío"],

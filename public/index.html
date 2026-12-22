@@ -120,7 +120,7 @@ const NAMES = { ".":"pasto", ":":"arena", "_":"tierra", "o":"túnel", "T":"árbo
 const SNAME = { wall: "muro", brick_wall: "muro de ladrillo", door: "puerta", window: "ventana", floor: "piso de madera", campfire: "fogón", bed: "cama", chest: "cofre",
   workshop: "taller", forge: "forja", kiln: "horno", smelter: "fundición", loom: "telar", tannery: "curtiembre", trap: "trampa", banner: "estandarte",
   statue: "estatua", trophy_hall: "sala de trofeos", plot: "huerta", stairs: "escalera que baja", stairs_up: "escalera que sube", ruin: "ruinas",
-  pen: "corral", table: "mesa", altar: "altar", tomb: "tumba", well: "pozo" };
+  pen: "corral", table: "mesa", altar: "altar", tomb: "tumba", dummy: "muñeco de práctica", well: "pozo" };
 // cuartos cerrados: el color con que se pintan en el mapa y para qué sirven
 const ROOMS = { dormitorio: ["#6f8fd8", "acá dormir rinde el doble y cada cama puede traer a alguien nuevo"], sala: ["#e0a246", "comer o rezar acá levanta más el ánimo"],
   taller: ["#d9683b", "acá se fabrica un 15 % más rápido"], deposito: ["#7fb069", "acá la comida se pudre a la mitad"] };
@@ -257,6 +257,7 @@ function drawStruct(g, s, px, py, c, t, nb) {
       if (c >= 14) { g.fillStyle = "#1a1410"; g.font = `bold ${Math.round(c * .5)}px monospace`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(s.type === "stairs" ? "▼" : "▲", px + c * .3, py + c * .7); } break;
     case "table": r(.6, 2.6, 6.8, 1.6, "#b07a42"); r(1.2, 4.2, 1, 3, "#7a5328"); r(5.8, 4.2, 1, 3); r(2.2, 1.5, 1.4, 1.1, "#d8c9a8"); r(4.6, 1.2, 1, 1.4, "#c9902e"); break;
     case "altar": r(.8, 5.6, 6.4, 1.8, "#8a8298"); r(1.6, 3.4, 4.8, 2.2, "#a9a0bc"); r(3.6, .6, .8, 2.8, "#f0c96a"); r(2.6, 1.3, 2.8, .7, "#f0c96a"); break;
+    case "dummy": r(3.6, 1.6, .8, 5.6, "#7a5328"); r(1.6, 3, 4.8, .8, "#7a5328"); r(2.8, 3, 2.4, 2.6, "#c9a45c"); r(3.1, .8, 1.8, 1.8, "#c9a45c"); break;
     case "tomb": g.fillStyle = "#9a958c"; g.beginPath(); g.arc(px + 4 * u, py + 3.2 * u, 2.4 * u, Math.PI, 0); g.fill(); r(1.6, 3.2, 4.8, 3.8); r(3.7, 2, .6, 3, "#4a4640"); r(2.8, 2.9, 2.4, .6); r(.6, 7, 6.8, .8, "#5a4630"); break;
     case "well": g.fillStyle = "#8d867c"; g.beginPath(); g.arc(px + 4 * u, py + 5 * u, 2.9 * u, 0, 7); g.fill(); g.fillStyle = "#2a6d9c"; g.beginPath(); g.arc(px + 4 * u, py + 5 * u, 1.8 * u, 0, 7); g.fill(); r(1, .6, .6, 4.4, "#7a5328"); r(6.4, .6, .6, 4.4); r(.6, .4, 6.8, .8); break;
     case "pen": for (const y0 of [2, 4.6]) r(0, y0, 8, .7, "#a0703a"); for (const x0 of [.6, 3.6, 6.6]) r(x0, 1, .8, 6, "#7a5328"); break;
@@ -294,7 +295,7 @@ const PULSE_MS = 90000; // cuánto late una construcción nueva
 
 // qué está haciendo cada enano, en un dibujito (lo mismo que hacía Smallville con sus emojis)
 const ACTS = [[/dorm/, "💤"], [/constru/, "🔨"], [/excav/, "⛏️"], [/juntar wood|talar/, "🪓"], [/juntar (berries|fiber|mushroom)/, "🧺"], [/juntar/, "⛏️"],
-  [/cosech|sembr|plant/, "🌾"], [/fabric/, "⚒️"], [/pele/, "⚔️"], [/revis/, "🔍"], [/trat/, "🩹"], [/enseñ/, "📖"], [/domar/, "🐾"], [/^crear/, "🎨"], [/charl/, "💬"], [/com/, "🍖"], [/beb/, "💧"]];
+  [/cosech|sembr|plant/, "🌾"], [/fabric/, "⚒️"], [/pele|practicar/, "⚔️"], [/revis/, "🔍"], [/trat/, "🩹"], [/enseñ/, "📖"], [/domar/, "🐾"], [/^crear/, "🎨"], [/charl/, "💬"], [/com/, "🍖"], [/beb/, "💧"]];
 const actIcon = d => d ? (ACTS.find(([re]) => re.test(d)) || [])[1] : null;
 
 // ---- dibujo ----
@@ -360,6 +361,18 @@ function draw() {
   }
   // arte: grabados y tapices sobre su muro, esculturas en su casilla; el color del borde dice qué tan buena salió
   for (const o of state.art || []) { if (!here(o) || !inView(o.x, o.y - off())) continue; drawArt(ctx, o, X(o.x), Y(o.y - off()), c); }
+  // campamentos de los pueblos vecinos y, si una casa salió a pelear, su camino
+  if (LV === 0) {
+    for (const f of state.fortresses) if (f.expedition && f.expedition.phase !== "junta") {
+      const e = f.expedition; ctx.strokeStyle = fortCol(f); ctx.lineWidth = 2; ctx.setLineDash([8, 6]); ctx.beginPath(); ctx.moveTo(X(f.x) + c / 2, Y(f.y) + c / 2); ctx.lineTo(X(e.x) + c / 2, Y(e.y) + c / 2); ctx.stroke(); ctx.setLineDash([]);
+    }
+    for (const k of state.camps || []) if (inView(k.x, k.y, 4)) {
+      const px = X(k.x), py = Y(k.y), s = Math.max(c, 10);
+      ctx.fillStyle = "#a33b2e"; ctx.beginPath(); ctx.moveTo(px + c / 2, py + c / 2 - s); ctx.lineTo(px + c / 2 - s, py + c / 2 + s * .7); ctx.lineTo(px + c / 2 + s, py + c / 2 + s * .7); ctx.fill();
+      ctx.fillStyle = "#2a1512"; ctx.beginPath(); ctx.moveTo(px + c / 2, py + c / 2 - s * .2); ctx.lineTo(px + c / 2 - s * .3, py + c / 2 + s * .7); ctx.lineTo(px + c / 2 + s * .3, py + c / 2 + s * .7); ctx.fill();
+      ctx.font = "bold 11px ui-monospace, Consolas, monospace"; ctx.textAlign = "center"; ctx.fillStyle = "#ffb0a0"; ctx.fillText(`campamento de ${k.name}`, px + c / 2, py + c / 2 - s - 5); ctx.textAlign = "left";
+    }
+  }
   // lo que se rompió o desapareció hace poco: una cruz roja que se apaga
   for (const g of gone) if (levelOf(g) === LV) {
     const a = 1 - (now - g.at) / 60000, gy = g.y - off(); if (a <= 0) continue;
@@ -545,6 +558,7 @@ function panels() {
      ${f.stage_next ? `<div class="built">🏰 ${esc(f.stage_next)} · ${f.members.length} de ${f.max_members} lugares</div>` : ""}
      ${f.ideal ? `<div class="built">⚖️ ideal: ${esc(f.ideal)}</div>` : ""}
      ${f.party ? `<div class="built">🎉 fiesta en la sala: ${esc(f.party.por)}</div>` : ""}
+     ${f.expedition ? `<div class="built">⚔️ expedición contra ${esc(f.expedition.name)} (${esc({ junta: "se juntan", marcha: "van", vuelta: "vuelven" }[f.expedition.phase])}): ${esc(f.expedition.who.join(", "))}</div>` : ""}
      ${f.rooms?.some(r => r.type) ? `<div class="built">🚪 cuartos: ${esc(f.rooms.filter(r => r.type).map(r => r.type + (r.cells[0][1] >= state.stride ? " (tallado abajo)" : "")).join(", "))}</div>` : ""}
      ${f.works?.length ? `<div class="built">🧱 en obra: ${esc(f.works.map(w => `${w.kind} (faltan ${w.missing.length} piezas)`).join(", "))}</div>` : ""}
      <div class="built">🏗 ${esc(builtIn(f))}</div>

@@ -10,6 +10,7 @@ import { FOOD, RECIPES } from "./world.js";
 import { roomEffect } from "./cuartos.js";
 import { companiaDe, fiestaPara } from "./sociedad.js";
 import { arteParaAnimo } from "./arte.js";
+import { armasPara, defensaPara, expedicionPara, quiereP } from "./ejercito.js";
 import { worstWound, supplyFor } from "./wounds.js";
 
 // Lo que le puede faltar a un habitante. desc: lo que lee el enano.
@@ -22,12 +23,17 @@ export const NEEDS = {
   curacion: "tratar una herida que sangra o se infectó (con lo que pide: venda, tablilla o ungüento)",
   salida: "volver a pasar a tu casa cuando un muro, un mueble o la roca te cierra el paso",
   compania: "charlar con alguien de tu casa: los acerca y levanta el ánimo",
+  armas: "tomar del cofre el arma o la protección que te falta",
+  defensa: "pelear con una criatura brava cuando entre todos le ganan",
+  practica: "practicar con el arma",
+  expedicion: "seguir a la expedición de tu casa",
   fiesta: "ir a la fiesta de tu casa y quedarse hasta que termine",
 };
 // Las que no cubre una estructura que las declare: opcion(w, a) devuelve lo mismo que arma needsNear para las demás, o null.
 export const OTRAS = {
   salida: (w, a) => { const s = w.salidaDe(a); return s && { type: s.type, x: s.x, y: s.y, dist: cheb(s, a), use: [{ action: s.do, args: { x: s.x, y: s.y } }] }; },
   compania: companiaDe, fiesta: fiestaPara, // la gente de la casa (src/sociedad.js)
+  armas: armasPara, defensa: defensaPara, expedicion: expedicionPara, // src/ejercito.js
   animo: arteParaAnimo, // una obra de su casa (src/arte.js), si queda más cerca que la mesa o el altar
 };
 
@@ -70,6 +76,7 @@ export const USOS = {
     ok: (w, a) => !(a.feelings || []).some(x => x.t === "rezó en el templo" && x.until > w.tick),
     steps: () => [],
   },
+  practicar: { desc: "practicar al lado (entrenar)", reach: 1, gain: 1, ok: quiereP, steps: () => [{ action: "entrenar" }] },
   resguardarse: {
     desc: "meterse donde la criatura no llega", reach: 0, gain: 3,
     at: (w, a) => { const d = w.dangerView(a); return d?.refuge && d.refuge.steps > 0 ? d.refuge : null; },

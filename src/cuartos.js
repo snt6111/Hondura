@@ -21,6 +21,7 @@ export const CUARTOS = {
   dormitorio: { has: ["bed"], use: "la cama rinde el doble y su lugar cuenta para que llegue gente", da: { descanso: true } },
   sala: { has: ["table", "altar"], use: "comer o rezar ahí levanta más el ánimo", da: { animo: 4 } },
   taller: { has: ["workshop", "forge", "kiln", "smelter", "loom", "tannery"], use: "se fabrica un 15 % más rápido", da: { trabajo: 1.15 } },
+  cuartel: { has: ["dummy"], use: "practicar ahí enseña la mitad más", da: { practica: 1.5 } },
   deposito: { has: ["chest"], use: "la comida guardada se pudre a la mitad", da: { conserva: 0.5 } },
 };
 
@@ -33,6 +34,7 @@ export const PLANOS = {
   bajada: { use: "escalera a la roca de abajo: los cuartos que siguen se tallan ahí, casi sin gastar piedra", muebles: [] },
   galeria: { use: "túnel con puerta hasta la veta más cercana: metales (con bajada; pide pickaxe)", muebles: [] },
   herreria: { cuarto: "taller", use: "cuarto con forja, horno y taller: lingotes y herramientas", muebles: [["forge", -1, -1], ["kiln", 1, -1], ["workshop", 1, 1]] },
+  cuartel: { use: "cuarto con muñecos para practicar con el arma", muebles: [["dummy", -1, -1], ["dummy", 1, 1]] },
   tumba: { sola: true, use: "entierra a uno de los suyos donde cayó: la marca la casa", muebles: [] },
   muralla: { use: "muro con 4 puertas alrededor de toda la casa", anillo: true, muebles: [] },
 };
@@ -407,7 +409,7 @@ export function neededPlan(w, f, rooms, maxMembers) {
   const pies = piesDe(w, f), inv = w.fortressInventory(f), metal = ["ore", "copper_ore", "tin_ore", "coal", "silver_ore"].reduce((n, k) => n + (inv[k] || 0), 0);
   const gal = (f.planos || []).some(p => p.kind === "galeria" && !(p.done + ENTRE_GALERIAS <= w.tick)), sinVetas = (f.sinLugar || {}).galeria > w.tick;
   const orden = [beds < f.members.length && "dormitorio", !has("deposito") && "deposito", beds < want && "dormitorio", !has("bajada") && "bajada", !has("sala") && "sala",
-    pies.length && metal < METAL_BASTA && !gal && "galeria", metal >= 4 && !has("herreria") && "herreria", !has("muralla") && "muralla",
+    pies.length && metal < METAL_BASTA && !gal && "galeria", metal >= 4 && !has("herreria") && "herreria", !has("cuartel") && has("sala") && "cuartel", !has("muralla") && "muralla",
     pies.length && metal < METAL_BASTA && sinVetas && pies.length < (f.etapa || 0) && "bajada"];
   return orden.find(k => k && !((f.sinLugar || {})[k] > w.tick)) || null;
 }

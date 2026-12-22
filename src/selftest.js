@@ -4,6 +4,7 @@ import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAI
 import { missingOf, cellsOf, CUARTOS, PLANOS, ETAPAS, roomAt, quedaAbierto } from "./cuartos.js";
 import { rules, validate as valida } from "./actions.js";
 import { IDEALES, GRADOS, TRATO_POR, trato, acercar, lealtad, sociedadStep } from "./sociedad.js";
+import { ganan, defensaPara, armado, reservaArmas, acampar, guerrerosDe, puedeSalir, ejercitoStep, campamentosDay } from "./ejercito.js";
 import { FORMAS, artistaDe, encargoDe, hechoDe, arteStep, verArte, cancionViaja } from "./arte.js";
 import { nextJob, prepare, newCapatazState } from "../agents/capataz.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
@@ -436,7 +437,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
 {
   for (const [k, c] of Object.entries(CUARTOS)) {
     assert.ok(c.use && c.has.length, `el cuarto ${k} dice para qué sirve`);
-    assert.ok(Object.keys(c.da).every(e => ["descanso", "animo", "conserva", "trabajo"].includes(e)) && Object.keys(c.da).length, `el cuarto ${k} da un efecto que el mundo conoce`);
+    assert.ok(Object.keys(c.da).every(e => ["descanso", "animo", "conserva", "trabajo", "practica"].includes(e)) && Object.keys(c.da).length, `el cuarto ${k} da un efecto que el mundo conoce`);
     for (const h of c.has) assert.ok(STRUCTURES[h], `${h} existe`);
   }
   for (const [k, p] of Object.entries(PLANOS)) {
@@ -1612,6 +1613,73 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   // si cae el muro, se pierde y duele
   delete g.structures[k]; arteStep(g); assert.ok(!g.arte[k] && Q.feelings.some(x => /^se perdió/.test(x.t)));
   assert.ok(JSON.parse(JSON.stringify(g)).arte, "se guarda con el mundo");
+}
+
+// ejército (src/ejercito.js): armas para todos, defensa en grupo, práctica, campamentos y expediciones
+{
+  const g = World.create(31), c = g.nearest(g.spawn, (x, y) => levelOfY(y) === 0 && g.passable(x, y) && !g.structureAt(x, y), false, 30);
+  const limpiar = () => { for (const k in g.creatures) delete g.creatures[k]; }; limpiar();
+  for (let dy = -24; dy <= 24; dy++) for (let dx = -40; dx <= 40; dx++) if (g.inBounds(c.x + dx, c.y + dy)) { g.setTile(c.x + dx, c.y + dy, "grass"); delete g.structures[g.key(c.x + dx, c.y + dy)]; }
+  const alta = (n, reino) => { const a = g.agents[g.join(n, "", { vocation: "cazador", ...(reino && { reino }) }).id]; place(a, c.x, c.y + Object.keys(g.agents).length); return a; };
+  const J = alta("Jara", { name: "Jara", cargo: "rey" }), P = alta("Paco"), Q = alta("Quima"), R = alta("Rufa");
+  assert.ok(g.act(J, "found_fortress", { name: "Jaral", type: "bastion" }).ok);
+  const f = Object.values(g.fortresses)[0]; for (const a of [P, Q, R]) assert.ok(g.act(a, "join_fortress", { name: "Jaral" }).ok);
+  assert.ok(g.act(J, "appoint", { who: "Rufa", role: "guardia" }).ok);
+  const libre = g.nearest(c, (x, y) => g.passable(x, y) && !g.structureAt(x, y), false, 9), k = g.key(libre.x, libre.y);
+  g.structures[k] = { type: "chest", by: "Jara" }; g.chests[k] = {};
+
+  // un arma para cada uno: es reserva de la casa; el guardia elige primero y el piloto la saca del cofre
+  assert.deepEqual(reservaArmas(g, f).map(r => [r.item, r.have, r.want]), [["spear", 0, 4]], "sin cueros ni taller, solo lanzas");
+  g.chests[k].spear = 1;
+  assert.equal(g.observe(P).needs_near?.armas, undefined, "la única es para el guardia");
+  const pr = pilot(g.observe(R), newPilotState(), { food: {}, weapons: {} }); assert.match(pr.why, /armarse/); assert.ok(!valida(pr.act, pr.args) && !valida("expedicion", {}) && !valida("entrenar", {}), "el servidor acepta lo que arma el piloto");
+  assert.ok(g.act(R, pr.act, pr.args).ok); for (let i = 0; i < 20 && !armado(R); i++) { limpiar(); g.step(); } assert.ok(armado(R));
+
+  // defensa: solo si ganan, y todos juntos; el rey no va
+  const sp = g.species.findIndex(x => x.aggro >= 1 && !x.tame && !x.venom && x.danger >= 8 && x.danger <= 15 && x.hp <= 45);
+  for (const a of [P, Q]) a.inventory.spear = 1;
+  for (const a of [J, P, Q, R]) { a.task = null; a.plan = null; a.health = 100; a.energy = 90; a.hunger = 0; }
+  const b = g.spawnCreature(sp, c.x + 8, c.y); b.target = P.id;
+  for (const a of [P, Q, R]) assert.equal(defensaPara(g, a)?.use[0].args.target, b.id, "van los tres");
+  assert.equal(defensaPara(g, J), null, "el rey se cuida");
+  const d = pilot(g.observe(Q), newPilotState(), { food: {}, weapons: {} }); assert.equal(d.act, "attack"); assert.match(d.why, /defender con los demás/);
+  P.health = 40; assert.equal(defensaPara(g, P), null, "herido no va"); P.health = 100;
+  const bestia = { ...g.species[sp], hp: 400, atk: 40 }; g.species.push(bestia); const m = g.spawnCreature(g.species.length - 1, c.x + 7, c.y + 1); m.target = P.id;
+  assert.ok(!ganan(g, [P, Q, R], [m])); assert.equal(defensaPara(g, Q), null, "si no ganan, cada uno se esconde como siempre");
+  limpiar();
+
+  // práctica: pide arma y muñeco, da hambre y habilidad
+  assert.match(g.act(P, "entrenar", {}).message, /muñeco/);
+  g.structures[g.key(P.x + 1, P.y)] = { type: "dummy", by: "Jara", hp: 20 }; g.tick = Math.floor(g.tick / 144) * 144 + 80;
+  assert.equal(g.observe(P).needs_near.practica?.use.at(-1).action, "entrenar");
+  const xp = P.skills.punta?.xp || 0; P.hunger = 0; assert.ok(g.act(P, "entrenar", {}).ok); for (let i = 0; i < 15; i++) { limpiar(); g.step(); }
+  assert.ok((P.skills.punta?.xp || 0) > xp && P.hunger >= 8, "aprende y le da hambre"); assert.match(g.act(P, "entrenar", {}).message, /Ya practicaste/);
+
+  // un pueblo que se lleva mal acampa cerca; la casa junta a su tropa, va, gana y trae el botín
+  const civ = g.civs[2]; f.etapa = 1; f.ultimoCamp = -1e6; g.relation(f, civ); f.relations[civ.id] = 20;
+  assert.match(g.act(J, "expedicion", { contra: civ.name }).message, /no hay ningún campamento/);
+  assert.match(g.act(P, "expedicion", {}).message, /cabecilla o el capataz/);
+  const camp = acampar(g, f, civ, { x: c.x + 30, y: c.y }); assert.equal(guerrerosDe(g, camp).length, 3);
+  assert.equal(g.snapshot().camps[0].name, civ.name, "la web lo muestra");
+  for (const a of [P, Q, R]) { Object.assign(a.inventory, { iron_spear: 1, wood_shield: 1, hide_armor: 1 }); a.health = 100; a.energy = 95; a.hunger = 0; a.task = null; a.plan = null; }
+  assert.match(g.act(J, "expedicion", { contra: civ.name }).message, /comida guardada/);
+  g.chests[k].stew = 20; assert.match(g.observe(J).my_fortress.army, /podés mandar expedicion/);
+  f.roles[Q.id] = "capataz"; g.fortresses.otra = { ...f, key: "otra", name: "Otra", members: [], planos: [] };
+  assert.match(g.act(J, "expedicion", { contra: "Otra" }).message, /es una casa de enanos/); delete g.fortresses.otra;
+  const e = g.act(J, "expedicion", { contra: civ.name }); assert.ok(e.ok, e.message); assert.ok(g.chests[k].stew < 20, "cuesta comida");
+  assert.match(g.act(J, "expedicion", {}).message, /ya hay una expedición/);
+  const S = new Map([P, Q, R].map(a => [a, newPilotState()]));
+  for (let i = 0; i < 400 && f.expedicion; i++) {
+    for (const id in g.creatures) if (!g.creatures[id].camp) delete g.creatures[id];
+    for (const a of [P, Q, R]) if (a.alive && i % 3 === 0) { a.energy = Math.max(a.energy, 60); const r = pilot(g.observe(a), S.get(a), { food: { stew: 60 }, weapons: {} }); if (r?.act) g.act(a, r.act, r.args); }
+    J.hunger = 0; J.energy = 90; g.step();
+  }
+  assert.ok(!f.expedicion, "la expedición termina"); assert.equal(g.campamentos.length, 0, "tomaron el campamento");
+  assert.ok(f.chronicle.some(x => /tomó el campamento de/.test(x.text)), f.chronicle.slice(-4).map(x => x.text).join(" | "));
+  assert.ok([P, Q, R].some(a => Object.keys(a.inventory).some(i => ["hide", "fur", "salt"].includes(i))), "trajeron el botín");
+  assert.match(g.act(J, "expedicion", {}).message, /no hay ningún campamento|descansa/);
+  // los campamentos no aparecen con un pueblo amigo
+  f.ultimoCamp = -1e6; for (const v of g.civs) f.relations[v.id] = 80; campamentosDay(g); assert.equal(g.campamentos.length, 0);
 }
 
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
