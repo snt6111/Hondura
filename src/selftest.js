@@ -1428,6 +1428,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   place(A, c.x + 9, c.y); A.task = null;
   const r = pilot(g.observe(A), newPilotState(), { food: {}, weapons: {} });
   assert.equal(r.act, "demolish", JSON.stringify(r)); assert.ok(g.act(A, r.act, r.args).ok);
+  { const psr = newPilotState(), oo = g.observe(A); pilot(oo, psr, { food: {}, weapons: {} }); assert.notEqual(pilot(oo, psr, { food: {}, weapons: {} })?.why, r.why, "si no le sale, no insiste"); }
   for (let i = 0; i < 15; i++) g.step();
   assert.ok(g.path(A, c, true), "ya puede volver"); assert.equal(g.observe(A).needs_near?.salida, undefined);
 }

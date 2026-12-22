@@ -3079,7 +3079,8 @@ export class World {
     const abre = borde.filter(b => this.inBounds(b.ox, b.oy) && !seen.has(this.key(b.ox, b.oy)) && this.passable(b.ox, b.oy)).map(b => {
       const s = this.structureAt(b.x, b.y);
       if (s) return ["wall", "brick_wall"].includes(s.type) && this.demolishRight(agent, b.x, b.y, s) ? { x: b.x, y: b.y, type: s.type, do: "demolish" } : null;
-      return DIGGABLE[this.tile(b.x, b.y)] ? { x: b.x, y: b.y, type: this.tile(b.x, b.y), do: "dig" } : null;
+      const t = this.tile(b.x, b.y), pico = agent.inventory.pickaxe;
+      return DIGGABLE[t] && (["rock", "wet_rock"].includes(t) || pico) ? { x: b.x, y: b.y, type: this.tile(b.x, b.y), do: "dig" } : null;
     }).filter(Boolean);
     return abre.sort((p, r) => dist(p, f) - dist(r, f))[0] || null;
   }
