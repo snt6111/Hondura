@@ -26,6 +26,15 @@ const encerrar = (w, p, by) => { for (let dy = -2; dy <= 2; dy++) for (let dx = 
   if (dy === 2 && !dx) w.setTile(p.x, p.y + 3, "grass");
 } };
 const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+// con hambre y sueño a la vez, termina el viaje que empezó
+{
+  const viaje = (type, x) => ({ type, x, y: 5, dist: 5, use: [{ action: "move_to", args: { x, y: 5 } }, { action: type === "bed" ? "sleep" : "withdraw", args: {} }] });
+  const o = (tick, doing) => ({ you: { name: "Pico", x: 5, y: 5, level: "superficie", hunger: 90, energy: 10, health: 80, inventory: {}, doing }, time: { tick }, needs_near: { descanso: viaje("bed", 9), comida: viaje("chest", 1) } });
+  const s = newPilotState(), c = { now: 1e9, food: FOOD, weapons: WEAPONS };
+  assert.equal(pilot(o(100, "juntar stone"), s, c).act, "plan");
+  assert.equal(pilot(o(103, "caminar a (9,5) (orden larga)"), s, c), null, "no cambia de idea en el camino");
+  assert.equal(pilot(o(115, "caminar a (9,5) (orden larga)"), s, c).act, "plan", "si no llega, vuelve a decidir");
+}
 // bajo tierra: lo que los seguidores hacen por reglas en los pisos adonde llega la escalera de su casa
 {
   assert.equal(ALTO_PISO, STRIDE, "agents/pisos.js y el mundo miden igual");

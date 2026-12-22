@@ -160,8 +160,9 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   const libre = Object.fromEntries(Object.entries(near).filter(([need]) => !(s.sinPaso?.[need] > tick)));
   const r = decidir(o.needs_near ? { ...o, needs_near: libre } : o, s, ctx, cfg);
   if (r) {
-    // ya va caminando a cubrir eso mismo: que llegue, en vez de elegir otra cama cada vuelta y no acostarse nunca
-    if (r.act === "plan" && s.yendo && s.yendoAt > tick - 12 && /^caminar/.test(o.you.doing || "") && r.args.steps[0]?.action === "move_to" && Object.keys(libre).some(k => k === s.yendo && r.args.steps[0].args.x === libre[k].x && r.args.steps[0].args.y === libre[k].y)) return null;
+    // ya va caminando a cubrir una necesidad: que llegue. Antes, con hambre y sueño a la vez, cambiaba de idea cada vuelta
+    // entre la cama y el cofre y se moría en el camino
+    if (r.act === "plan" && s.yendo && s.yendoAt > tick - 12 && !/^huir|sitiado/.test(r.why) && /^caminar.*orden larga/.test(o.you.doing || "")) return null;
     const paso = r.act === "plan" && r.args.steps[0]?.action === "move_to" && r.args.steps[0].args;
     s.yendo = paso ? Object.keys(libre).find(k => libre[k].x === paso.x && libre[k].y === paso.y) || null : null;
     s.yendoAt = tick;
