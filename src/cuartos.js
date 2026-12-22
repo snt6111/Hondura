@@ -33,6 +33,7 @@ export const PLANOS = {
   bajada: { use: "escalera a la roca de abajo: los cuartos que siguen se tallan ahí, casi sin gastar piedra", muebles: [] },
   galeria: { use: "túnel con puerta hasta la veta más cercana: metales (con bajada; pide pickaxe)", muebles: [] },
   herreria: { cuarto: "taller", use: "cuarto con forja, horno y taller: lingotes y herramientas", muebles: [["forge", -1, -1], ["kiln", 1, -1], ["workshop", 1, 1]] },
+  tumba: { sola: true, use: "entierra a uno de los suyos donde cayó: la marca la casa", muebles: [] },
   muralla: { use: "muro con 4 puertas alrededor de toda la casa", anillo: true, muebles: [] },
 };
 export const CAMAS_POR_DORMITORIO = PLANOS.dormitorio.muebles.length;

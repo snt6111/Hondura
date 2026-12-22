@@ -206,7 +206,7 @@ export function lineasRey(reino, estado = {}) {
     // lo que le mandaste y cómo va: sin esto el rey no sabía si sus órdenes se cumplían
     const orden = [m && `meta ${m.texto} ${e?.meta ?? m.hechos}/${m.n}`, s.mandado && s.cs?.prio?.length && `prioridades ${s.cs.prio.join(">")}`, s.lugar && `en (${s.lugar.x},${s.lugar.y})`].filter(Boolean).join(", ");
     const no = e?.trabado || s.cs?.falla?.why;
-    return `${s.name} (${s.papel}, ${s.rasgo}${s.name === reino.heredero ? ", heredero" : ""}): ${e ? `${e.doing || "sin hacer nada"}, salud ${e.health}` : "llegando"}${orden ? `; orden: ${orden}` : ""}${no ? `; no pudo: ${no}` : ""}`;
+    return `${s.name} (${s.papel}, ${s.rasgo}${s.name === reino.heredero ? ", heredero" : ""}): ${e ? `${e.doing || "sin hacer nada"}, salud ${e.health}` : "llegando"}${orden ? `; orden: ${orden}${e?.rebelde ? " (descontento: no la cumple)" : ""}` : ""}${no ? `; no pudo: ${no}` : ""}`;
   }).join(" | ") : "nadie"}.`);
   lineas.push(`- Costumbres: ${reino.costumbres.length ? reino.costumbres.map(x => x.regla).join(", ") : `ninguna (una lección con ${COSTUMBRE_VOTOS} votos o más se puede volver costumbre)`}.`);
   return lineas.join("\n") + "\n";
@@ -231,6 +231,15 @@ export function cfgSeguidor(reino, s, PILOT, CAPATAZ) {
   if (heredero) { pilot.fleeHealth = Math.max(pilot.fleeHealth, 70); pilot.fleeDanger = Math.min(pilot.fleeDanger, 6); cerca = true; noche = true; radio = 8; }
   if (s.papel === "guardia") cerca = true;
   return { pilot, capataz, noche, cerca, radio, heredero };
+}
+
+// Un seguidor descontento (you.loyalty, lo calcula el mundo) no cumple lo que mandó el rey: trabaja según su papel, donde
+// quiera y sin la meta. No se borra nada: cuando se le pasa, retoma las órdenes. fn: lo que decide mientras tanto.
+export function conOrdenes(s, cumple, fn) {
+  if (cumple) return fn();
+  const { lugar } = s, { prio, meta } = s.cs;
+  s.lugar = null; s.cs.prio = PAPELES[s.papel].prio.slice(); s.cs.meta = null;
+  try { return fn(); } finally { s.lugar = lugar; s.cs.prio = prio; s.cs.meta = meta; }
 }
 
 // La casa del seguidor: la fortaleza del rey, si el rey es su cabecilla; si no, donde está el rey.

@@ -25,6 +25,8 @@ export const FICHAS = [
     text: "Tu pueblo crece solo si hay una cama libre en un cuarto cerrado (plano dormitorio), comida guardada en el cofre (el recién llegado se la come) y lugar en tu etapa (my_fortress.stage dice qué falta para la próxima)." },
   { id: "bajo_tierra", when: o => !!o.my_fortress?.territory?.below && !["ore", "copper_ore", "ingot"].some(k => o.my_fortress.inventory?.[k] > 0),
     text: "Tu escalera llega a la roca y no hay metales guardados: marcá plano galeria, o mandá un minero a una veta de territory.below con lugar. Abajo, si hay una brava, que vaya un guardia." },
+  { id: "sociedad", when: o => /descontentos|ideal: ninguno|fiesta: se puede/.test(o.my_fortress?.society || ""),
+    text: "Mirá my_fortress.society: con descontentos, no cumplen lo que mandás; los levanta una fiesta, un ideal que compartan (acción ideal), charlar con vos y enterrar a los caídos. Si se puede festejar y hay un motivo, usá fiesta." },
   { id: "enfermo", when: o => !!o.you?.sick,
     text: "Estás enfermo y trabajás más lento: dormí en una cama o pedí que te traten con salve. La gripe se contagia al que esté al lado." },
   { id: "comida", when: (o, ctx) => (o.you?.hunger || 0) >= 40 && !hasFood(o, ctx.food),

@@ -8,6 +8,7 @@
 // Para sumar una forma de uso nueva: agregarla a USOS (con su reach, cuándo sirve y qué acciones hacer).
 import { FOOD, RECIPES } from "./world.js";
 import { roomEffect } from "./cuartos.js";
+import { companiaDe, fiestaPara } from "./sociedad.js";
 import { worstWound, supplyFor } from "./wounds.js";
 
 // Lo que le puede faltar a un habitante. desc: lo que lee el enano.
@@ -19,10 +20,13 @@ export const NEEDS = {
   refugio: "esconderse de una criatura brava",
   curacion: "tratar una herida que sangra o se infectó (con lo que pide: venda, tablilla o ungüento)",
   salida: "volver a pasar a tu casa cuando un muro, un mueble o la roca te cierra el paso",
+  compania: "charlar con alguien de tu casa: los acerca y levanta el ánimo",
+  fiesta: "ir a la fiesta de tu casa y quedarse hasta que termine",
 };
 // Las que no cubre una estructura que las declare: opcion(w, a) devuelve lo mismo que arma needsNear para las demás, o null.
 export const OTRAS = {
   salida: (w, a) => { const s = w.salidaDe(a); return s && { type: s.type, x: s.x, y: s.y, dist: cheb(s, a), use: [{ action: s.do, args: { x: s.x, y: s.y } }] }; },
+  compania: companiaDe, fiesta: fiestaPara, // la gente de la casa (src/sociedad.js)
 };
 
 const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));

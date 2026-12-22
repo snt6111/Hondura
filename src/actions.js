@@ -6,6 +6,7 @@ import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, TALENT } from
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, CHAINS, trainCost, trainGain } from "./merits.js";
 import { HOME_STEPS } from "./hogar.js";
 import { PLANOS, CUARTOS, ETAPAS } from "./cuartos.js";
+import { IDEALES, GRADOS } from "./sociedad.js";
 import { ITEM_USE, KEEP_ON } from "./objetos.js";
 import { RELIC_EFFECTS } from "./terreno.js";
 
@@ -43,7 +44,10 @@ export const ACTIONS = [
   { name: "appoint", description: "(Cabecilla) Nombrar a un miembro en un cargo. Nombrar a otro cabecilla le cede el liderazgo. El heredero toma el mando si el cabecilla muere o se va.", params: { who: str("nombre del miembro"), role: str("cargo", { enum: Object.keys(ROLES) }) } },
   { name: "expel", description: "(Cabecilla) Expulsar a un miembro de la fortaleza.", params: { who: str("nombre del miembro") } },
   { name: "post_order", description: "(Cabecilla o capataz) Publicar una orden en el tablero de la fortaleza. Les llega a todos los miembros.", params: { text: str("la orden (máx. 240 caracteres)") } },
-  { name: "plano", description: `(Cabecilla o capataz) Marcar una obra: el mundo elige el lugar y tu gente la levanta y la repara sola, pieza por pieza. ${Object.entries(PLANOS).map(([k, p]) => `${k}: ${p.use}`).join("; ")}. Si no elegís, la casa marca sola lo que le falta.`, params: { kind: str("qué obra", { enum: Object.keys(PLANOS) }) } },
+  { name: "plano", description: `(Cabecilla o capataz) Marcar una obra: el mundo elige el lugar y tu gente la levanta y la repara sola, pieza por pieza. ${Object.entries(PLANOS).filter(([, p]) => !p.sola).map(([k, p]) => `${k}: ${p.use}`).join("; ")}. Si no elegís, la casa marca sola lo que le falta.`, params: { kind: str("qué obra", { enum: Object.keys(PLANOS).filter(k => !PLANOS[k].sola) }) } },
+  { name: "charlar", description: "Charlar un rato con alguien de tu fortaleza (vas hasta ahí): los acerca y les levanta el ánimo a los dos. Cada uno charla cada medio día.", params: { with: str("nombre del habitante") } },
+  { name: "fiesta", description: "(Cabecilla) Festejar en la sala: sube el ánimo y acerca a los que van. Gasta comida guardada y unas 3 horas de trabajo; una cada 3 días.", params: { por: str("qué festejan, algo que pasó de verdad (máx. 80 caracteres)") } },
+  { name: "ideal", description: `(Cabecilla) Lo que tu pueblo pone por delante; se cambia cada 5 días y a los que lo compartían les pesa. ${Object.entries(IDEALES).map(([k, i]) => `${k}: ${i.use}`).join("; ")}.`, params: { kind: str("ideal", { enum: Object.keys(IDEALES) }) } },
   { name: "send_envoy", description: "(Cabecilla) Mandar un enviado a un pueblo vecino con un mensaje: pedir paz, un trato o una caravana. Su líder contesta en un rato y la relación sube o baja. Uno cada 3 días por fortaleza.", params: { to: str("nombre del pueblo"), message: str("lo que les mandás a decir (máx. 300 caracteres)") } },
   { name: "write_chronicle", description: "(Cronista o cabecilla) Escribir una entrada en la crónica pública de la fortaleza.", params: { text: str("el texto (máx. 400 caracteres)") } },
   { name: "search", description: "Revisar unas ruinas (R) que tengas al lado. La primera persona que lo hace encuentra una reliquia.", params: {} },
@@ -120,6 +124,7 @@ export function rules() {
     combat: { weapons: WEAPONS, families: FAMILIES, shields: SHIELDS, armors: ARMORS, helmets: HELMETS },
     skills: { list: SKILLS, levels: LEVELS.map((name, i) => ({ name, xp: XP_FOR[i] })), speed_per_level: SPEED_PER_LEVEL, talent_by_vocation: TALENT, teach_min_level: LEVELS[TEACH_MIN_LEVEL] },
     // qué da cada tipo de cuarto cerrado, qué trae cada plano y cómo crece un pueblo
+    ideals: IDEALES, bonds: GRADOS, // cómo se llevan y qué valora un pueblo (src/sociedad.js)
     rooms: CUARTOS, plans: PLANOS, stages: ETAPAS.map(e => ({ name: e.name, max_members: e.max, extra_radius: e.radio })),
     fortress_types: FORTRESS_TYPES, roles: ROLES, max_members: MAX_MEMBERS,
     materials: { value: VALUE, quality: QUALITY.map((name, i) => ({ name, weapon_damage: QUALITY_DMG[i], armor: QUALITY_ARMOR[i], value: QUALITY_VALUE[i] })), wealth: "cada 25 piezas de valor guardadas en cofres del territorio suman 1 de prestigio (hasta 200)" },

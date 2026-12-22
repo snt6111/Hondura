@@ -423,9 +423,10 @@ function haulJob(K, o, cfg) {
 // Reponer la reserva de la casa (my_fortress.reserves, de RESERVAS en src/world.js): fabricar lo que falta y guardarlo en el
 // cofre de la fortaleza. Se queda con uno encima (para él) y guarda el resto. Hoy: vendas, para cortar un sangrado, y, si la
 // casa tiene una cama libre, comida para recibir a alguien nuevo (así el pueblo crece solo cuando hay lugar).
-function reserveJob(K, o, cfg) {
-  const f = fortressOf(o), r = o.my_fortress?.reserves?.[0];
+function reserveJob(K, o, cfg, r) {
+  const f = fortressOf(o);
   if (!f || !r) return null;
+  if (r.build) { const j = buildJob(K, o, r.build, true, cfg, r.need); return j && { ...j, key: `reserva:${r.build}` }; } // una obra que pidió el cabecilla
   const chest = (o.nearby_structures || []).filter(st => st.type === "chest" && cheb(st, f) <= 10).sort((p, q) => cheb(p, o.you) - cheb(q, o.you))[0] || r.chest;
   if (!chest) return null;
   const store = [{ action: "move_to", args: { x: chest.x, y: chest.y } }];
@@ -531,7 +532,7 @@ export function nextJob(K, o, s, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
       else if (j && s.falla?.key === "meta") s.falla = null;
     }
     else if (p === "guardar") j = haulJob(K, o, cfg);
-    else if (p === "reserva") j = reserveJob(K, o, cfg);
+    else if (p === "reserva") for (const r of o.my_fortress?.reserves || []) { j = reserveJob(K, o, cfg, r); if (j && !s.fails[j.key]) break; } // si la primera no sale, la que sigue
     else if (p === "obra") j = obraJob(K, o, cfg);
     else if (p === "oficio") j = tradeJob(K, o, s, cfg);
     else if (p === "explorar") j = exploreJob(o, s);

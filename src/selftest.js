@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, AYUDA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
 import { missingOf, cellsOf, CUARTOS, PLANOS, ETAPAS, roomAt, quedaAbierto } from "./cuartos.js";
+import { IDEALES, GRADOS, trato, acercar, lealtad, sociedadStep } from "./sociedad.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -1450,6 +1451,100 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.deepEqual(g.observe(A).needs_near?.salida?.use, [{ action: "demolish", args: { x: E.x + 1, y: E.y } }], "el mueble primero");
   assert.ok(g.act(A, "demolish", { x: E.x + 1, y: E.y }).ok); for (let i = 0; i < 25; i++) { A.hunger = 0; g.step(); }
   assert.ok(!g.structures[pu], "y sale");
+}
+
+// sociedad (src/sociedad.js): trato, charlas, fiestas, entierros, hijos, ideal y lealtad
+{
+  for (const [k, i] of Object.entries(IDEALES)) {
+    assert.ok(i.use, `el ideal ${k} dice qué da y qué cuesta`);
+    for (const d of Object.keys(i.da)) assert.ok(["trabajo", "animo", "llegada", "comida_fiesta", "xp", "duelo", "honor_tumba", "sin_enterrar"].includes(d), `${d} es un efecto que el mundo usa`);
+  }
+  for (const g of GRADOS) assert.ok(g.use, `ser ${g.key} dice para qué sirve`);
+  const g = World.create(31);
+  const c = g.nearest(g.spawn, (x, y) => levelOfY(y) === 0 && g.passable(x, y) && !g.structureAt(x, y), false, 30);
+  for (const k in g.creatures) delete g.creatures[k];
+  for (let dy = -16; dy <= 16; dy++) for (let dx = -16; dx <= 16; dx++) { g.setTile(c.x + dx, c.y + dy, "grass"); delete g.structures[g.key(c.x + dx, c.y + dy)]; }
+  const alta = (n, reino) => { const a = g.agents[g.join(n, "", { vocation: "constructor", ...(reino && { reino }) }).id]; place(a, c.x, c.y + Object.keys(g.agents).length); return a; };
+  const J = alta("Jara", { name: "Jara", cargo: "rey" });
+  assert.ok(g.act(J, "found_fortress", { name: "Jaral", type: "bastion" }).ok);
+  const f = Object.values(g.fortresses)[0], P = alta("Paco"), Q = alta("Quima"), R = alta("Rufa");
+  for (const a of [P, Q, R]) assert.ok(g.act(a, "join_fortress", { name: "Jaral" }).ok);
+  const correr = n => { for (let i = 0; i < n; i++) { for (const k in g.creatures) delete g.creatures[k]; g.step(); } };
+
+  // charla: el mundo la ofrece como una necesidad más y el piloto, que no sabe de charlas, la usa
+  g.tick = 60; // de día
+  const n = g.observe(P).needs_near.compania;
+  assert.ok(n && n.use[0].action === "charlar", "con alguien de la casa cerca, se ofrece charlar");
+  const r = pilot(g.observe(P), newPilotState(), { food: {}, weapons: {} });
+  assert.equal(r.act, "charlar", "el piloto va a charlar solo"); assert.ok(g.act(P, r.act, r.args).ok);
+  correr(12);
+  const otro = g.findAgent(r.args.with);
+  assert.equal(trato(P, otro), 2, "charlar los acerca"); assert.equal(trato(otro, P), 2, "a los dos");
+  assert.match(P.lastResult, /^Charlaste con/); assert.ok(g.log.some(e => e.type === "charla"), "queda en el registro");
+  assert.match(g.act(P, "charlar", { with: "Rufa" }).message, /esperá medio día/);
+  assert.match(g.act(J, "charlar", { with: "Nadie" }).message, /No hay nadie/);
+  assert.equal(g.observe(P).needs_near?.compania, undefined, "recién charló: no se ofrece");
+
+  // amigos y pareja; una sola pareja por persona
+  for (let i = 0; i < 3; i++) acercar(g, P, Q, "cura");
+  assert.match(g.observe(P).you.bonds, /Quima \(amigo\)/);
+  for (let i = 0; i < 3; i++) acercar(g, P, Q, "cura");
+  assert.equal(P.pareja, Q.id); assert.equal(Q.pareja, P.id); assert.match(g.observe(Q).you.bonds, /Paco \(pareja\)/);
+  for (let i = 0; i < 9; i++) acercar(g, P, R, "cura");
+  assert.equal(P.pareja, Q.id, "la pareja no cambia"); assert.equal(R.pareja, undefined);
+
+  // fiesta: pide sala, comida y que no haya habido otra; van todos solos, cuesta comida y levanta el ánimo
+  assert.match(g.act(P, "fiesta", {}).message, /cabecilla/);
+  assert.match(g.act(J, "fiesta", {}).message, /sala/);
+  const sala = g.addPlan(f, "sala"); levantar(g, f, sala);
+  const libre = g.nearest(c, (x, y) => g.passable(x, y) && !g.structureAt(x, y) && !roomAt(g, x, y), false, 9), k = g.key(libre.x, libre.y); g.structures[k] = { type: "chest", by: "Jara" }; g.chests[k] = { stew: 1 };
+  assert.match(g.act(J, "fiesta", {}).message, /de comida en los cofres y hay 1/);
+  g.chests[k] = { stew: 30 };
+  const fr = g.act(J, "fiesta", { por: "terminamos la sala" }); assert.ok(fr.ok, fr.message);
+  assert.equal(g.snapshot().fortresses.find(x => x.name === "Jaral").party.por, "terminamos la sala", "la web la ve");
+  R.task = null; const fp = pilot(g.observe(R), newPilotState(), { food: {}, weapons: {} });
+  assert.match(fp.why, /hay fiesta/);
+  for (const a of [J, P, Q, R]) { a.task = null; a.plan = null; place(a, f.fiesta.x, f.fiesta.y); a.charla = g.tick; a.energy = 90; a.hunger = 0; }
+  assert.equal(pilot(g.observe(R), newPilotState(), { food: {}, weapons: {} }), null, "ya en la fiesta, se queda");
+  correr(24);
+  assert.ok(!f.fiesta && R.feelings.some(x => /^fiesta: terminamos/.test(x.t)), "la fiesta terminó y levantó el ánimo");
+  assert.ok(g.storedFood(f) < 30, "costó comida");
+  assert.match(g.act(J, "fiesta", {}).message, /hubo una hace poco/);
+
+  // ideal: lo pone el rey, no se cambia todos los días y sus efectos se usan
+  assert.match(g.act(J, "ideal", { kind: "oro" }).message, /trabajo, hospitalidad/);
+  const antes = g.comidaLlegada(f); assert.ok(g.act(J, "ideal", { kind: "hospitalidad" }).ok);
+  assert.equal(g.comidaLlegada(f), Math.ceil(antes / 2), "recibir gente cuesta la mitad");
+  assert.match(g.act(J, "ideal", { kind: "saber" }).message, /esperá/);
+  assert.match(g.observe(J).my_fortress.society, /ideal: hospitalidad/);
+  assert.equal(g.observe(P).my_fortress.society, undefined, "es la vista del que manda");
+
+  // hijos: el que llega a una casa con una pareja nace como su hijo
+  for (let i = 0; i < 3; i++) cuartoDeCamas(g, f, "Jara"); f.etapa = 2;
+  g.chests[k] = { stew: 60 };
+  const llega = g.join("Lino", "", { vocation: "cazador", llegada: "Jaral" }); assert.ok(llega.id, llega.error);
+  const L = g.agents[llega.id];
+  assert.deepEqual(L.parents.slice().sort(), ["Paco", "Quima"]); assert.ok(P.children.includes(L.id)); assert.ok(g.log.some(e => e.type === "birth"));
+
+  // entierro: a los días, la casa marca la tumba donde cayó, y al enterrarlo la pena baja y la obra se saca
+  f.ideal = null; g.kill ? g.kill(R, "una caída") : null; assert.ok(!R.alive);
+  const pena = P.feelings.find(x => x.t === "murió Rufa").d; assert.ok(pena < -15, "a un amigo se lo llora más que a otro");
+  R.diedAt = g.tick - 30; sociedadStep(g, f);
+  const tb = f.planos.find(p => p.kind === "tumba"); assert.ok(tb, "se marca la tumba");
+  assert.equal(g.workFor(f, P).plan, "tumba", "enterrar es la obra que sigue: la hacen todos solos");
+  g.structures[g.key(tb.x, tb.y)] = { type: "tomb", by: "Paco" }; g.bury(P, tb.x, tb.y);
+  assert.ok(P.feelings.find(x => x.t === "murió Rufa").d > pena, "despedirlo alivia");
+  sociedadStep(g, f); assert.ok(!f.planos.some(p => p.kind === "tumba"));
+
+  // lealtad: con el ánimo por el piso y sin trato con el rey, no cumple; el rey lo lee
+  Q.mood = 5; Q.trato[J.id] = 0; assert.equal(lealtad(g, Q), "descontento");
+  assert.equal(g.observe(Q).you.loyalty, "descontento"); assert.match(g.observe(J).my_fortress.society, /no cumplen órdenes: .*Quima/);
+  assert.equal(lealtad(g, J), null, "el rey no es leal a sí mismo");
+
+  // el pedido del cabecilla lo cumple el capataz: entra en las reservas, y solo pide lo que se puede hacer
+  f.request = { item: "wood", qty: 5, by: "Jara" };
+  assert.ok(g.reservesOf(f).some(x => x.need === "pedido" && x.item === "wood"));
+  assert.ok(g.fabricable(f, "plank")); assert.ok(!g.fabricable(f, "bronze"), "sin fundición, no se pide bronce");
 }
 
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);
