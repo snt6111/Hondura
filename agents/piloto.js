@@ -31,7 +31,7 @@ const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 // La criatura peligrosa más cercana (despierta, no dócil, a dangerRadius casillas o menos), o null.
 export function threatOf(o, radius = PILOT_DEFAULTS.dangerRadius) {
   const near = (o.nearby_creatures || [])
-    .filter(c => !c.asleep && c.temper !== "dócil" && cheb(c, o.you) <= radius)
+    .filter(c => !c.asleep && c.tame === undefined && c.temper !== "dócil" && cheb(c, o.you) <= radius)
     .sort((p, q) => cheb(p, o.you) - cheb(q, o.you));
   return near[0] || null;
 }

@@ -247,7 +247,7 @@ export function pasoHacia(from, to, max = 30) {
 }
 
 const realFood = (inv = {}, food = {}) => Object.keys(food).filter(k => food[k] >= 15).reduce((n, k) => n + (inv[k] || 0), 0);
-const amenaza = c => !c.asleep && c.temper !== "dócil";
+const amenaza = c => !c.asleep && c.tame === undefined && c.temper !== "dócil"; // los animales de rebaño (tame) no son un peligro
 
 // Lo que un seguidor hace por su papel y las costumbres antes de pedirle trabajo al capataz. rey: lo último que se vio
 // del rey ({ x, y, fortaleza }); heredero: posición del heredero. Devuelve { act, args, why } o null.
@@ -255,7 +255,7 @@ export function reglaSeguidor(o, s, reino, rey, cfg, ctx = {}) {
   const you = o.you, idle = !you.doing;
   const casa = casaDe(rey);
   // Guardia: pelea con lo que se acerque al rey, al heredero o a él mismo, si tiene salud (y arma, si la criatura es fuerte).
-  if (s.papel === "guardia" && you.health >= 40 && !/pelear/.test(you.doing || "")) {
+  if (s.papel === "guardia" && you.health >= 40 && (you.energy ?? 100) >= 10 && !/pelear/.test(you.doing || "")) {
     const cuidar = [rey, ctx.heredero, you].filter(Boolean);
     const puede = c => armed(you.inventory, ctx.weapons) || (c.danger || 0) < (cfg.pilot?.fleeDanger ?? 12);
     const c = (o.nearby_creatures || []).filter(amenaza).filter(puede).find(c => cuidar.some(p => cheb(c, p) <= 5));

@@ -673,4 +673,15 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(pilot({ ...o, last_result: "Tu orden larga se cortó en el paso 1 de 2 (move_to 4 0): No hay camino hasta ahí." }, s, c).act, "sleep");
 }
 
+// un guardia agotado duerme en vez de pelear, y nadie pelea ni huye de los animales de rebaño
+{
+  const s = { name: "G", papel: "guardia" }, r = { heredero: null, seguidores: [s] }, rey = { x: 0, y: 0, fortaleza: null };
+  const o = (c, energy = 80) => ({ you: { x: 0, y: 0, health: 100, energy, inventory: { spear: 1 }, doing: null }, time: { tick: 1 }, nearby_creatures: [c] });
+  const brava = { id: "c1", x: 2, y: 0, temper: "feroz", danger: 5, species: "Bicho" }, oveja = { id: "c2", x: 2, y: 0, tame: "no (se puede domar)", species: "Lanuda" };
+  const regla = x => R.reglaSeguidor(x, s, r, rey, {}, { weapons: WEAPONS });
+  assert.equal(regla(o(brava))?.act, "attack");
+  assert.notEqual(regla(o(brava, 5))?.act, "attack", "sin energía no pelea: moría de agotamiento");
+  assert.notEqual(regla(o(oveja))?.act, "attack", "una oveja no es un peligro");
+}
+
 console.log("Enanos: piloto, capataz y memoria social bien ✔");
