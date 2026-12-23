@@ -48,6 +48,15 @@ export function reservaArmas(w, f) {
   }
   return out;
 }
+// Con todos armados y la herrería lista, la casa cambia de a una las armas flojas por una de metal. Cuesta el mineral y el
+// carbón que también piden las herramientas, así que va al final de las reservas: primero lo que salva y lo que hace crecer.
+export function mejoraArmas(w, f) {
+  const L = LUGARES.arma, gente = vivos(w, f), st = w.stationsOf(f), item = "iron_spear", v = L.vale(L.tabla[item]);
+  if (!st.forge || !st.kiln || !gente.length || gente.some(a => !armado(a))) return null;
+  const have = gente.filter(a => mejor(a.inventory, L) >= v).length
+    + w.fortressChests(f).reduce((n, [, it]) => n + Object.keys(L.tabla).reduce((m, k) => m + (L.vale(L.tabla[k]) >= v ? it[k] || 0 : 0), 0), 0);
+  return have < gente.length ? { need: "defensa", item, have, want: have + 1, desc: "cambiar un arma floja por una de metal" } : null;
+}
 // Lo que le falta y está en un cofre de su casa. Los guardias eligen primero.
 export function armasPara(w, a) {
   const f = w.fortressOf(a);
@@ -60,7 +69,7 @@ export function armasPara(w, a) {
       const yo = mejor(a.inventory, L);
       const item = Object.keys(L.tabla).filter(i => it[i] > 0 && L.vale(L.tabla[i]) >= L.min && L.vale(L.tabla[i]) > yo).sort((p, q) => L.vale(L.tabla[q]) - L.vale(L.tabla[p]))[0];
       if (!item) continue;
-      if (f.roles[a.id] !== "guardia" && vivos(w, f).filter(o => o !== a && f.roles[o.id] === "guardia" && mejor(o.inventory, L) < L.min).length >= it[item]) continue;
+      if (f.roles[a.id] !== "guardia" && vivos(w, f).filter(o => o !== a && f.roles[o.id] === "guardia" && mejor(o.inventory, L) < L.vale(L.tabla[item])).length >= it[item]) continue;
       if (!best || dist < best.dist) best = { type: item, x, y, dist, use: [...(dist > 1 ? [{ action: "move_to", args: { x, y } }] : []), { action: "withdraw", args: { item, qty: 1 } }] };
     }
   }

@@ -24,7 +24,7 @@ import { parteTerritorio } from "./territorio.js";
 import { HOME_STEPS, HOME_HONOR, FOUND_MERITS, JOIN_MERITS, HOME_FOOD, HOME_BED_ENERGY, HOME_SLEEP_MOOD, NO_HOME, FOUND_KING_TEXT } from "./hogar.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, trainCost, trainGain, estimaOf, rankOf, titleOf, baseOf, progressOf, currentGoal, isLastOfChain } from "./merits.js";
 import { acercar, trato, puedeCharlar, companiaDe, charlaTerminada, fiestaPara, faltaFiesta, empezarFiesta, sociedadStep, sociedadDay, sociedadView, idealDa, ponerIdeal, padresPosibles, LUGAR_HIJOS, lealtad, lazosDe, IDEALES, IDEAL_CADA, CHARLA_CADA, CHARLA_TICKS } from "./sociedad.js"; // trato, charlas, fiestas, entierros e ideal
-import { reservaArmas, puedeSalir, salir, ejercitoStep, ejercitoView, campamentosDay, armado, PRACTICA_CADA, PRACTICA_TICKS, PRACTICA_XP, PRACTICA_HAMBRE } from "./ejercito.js"; // armas, defensa en grupo y expediciones
+import { reservaArmas, mejoraArmas, puedeSalir, salir, ejercitoStep, ejercitoView, campamentosDay, armado, PRACTICA_CADA, PRACTICA_TICKS, PRACTICA_XP, PRACTICA_HAMBRE } from "./ejercito.js"; // armas, defensa en grupo y expediciones
 import { FORMAS, puedeCrear, terminarObra, encargoDe, verArte, arteCerca, arteStep, arteView, tituloDe, cancionViaja, artePublico } from "./arte.js"; // obras sobre lo que pasó
 import { needsNear } from "./necesidades.js"; // cada estructura dice qué necesidad cubre (serves) y el mundo arma la más cercana
 
@@ -1019,6 +1019,7 @@ export class World {
     // el pedido del cabecilla, si es un objeto (las obras van en build). Al final: primero lo que salva y lo que hace crecer
     const q = f.request;
     if (q && !this.requestMet(f, q)) out.push(q.build ? { need: "pedido", build: q.build, have: 0, want: 1, desc: "pedido del cabecilla" } : { need: "pedido", item: q.item, have: chests.reduce((n, [, it]) => n + (it[q.item] || 0), 0), want: q.qty, desc: "pedido del cabecilla" });
+    const metal = mejoraArmas(this, f); if (metal) out.push(metal);
     return out;
   }
   // La línea "tu casa" de lo que percibe.

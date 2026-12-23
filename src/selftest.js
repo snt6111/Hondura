@@ -4,7 +4,7 @@ import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAI
 import { missingOf, cellsOf, CUARTOS, PLANOS, ETAPAS, roomAt, quedaAbierto } from "./cuartos.js";
 import { rules, validate as valida } from "./actions.js";
 import { IDEALES, GRADOS, TRATO_POR, trato, acercar, lealtad, sociedadStep } from "./sociedad.js";
-import { ganan, defensaPara, armado, reservaArmas, acampar, guerrerosDe, puedeSalir, ejercitoStep, campamentosDay } from "./ejercito.js";
+import { ganan, defensaPara, armado, reservaArmas, mejoraArmas, acampar, guerrerosDe, puedeSalir, ejercitoStep, campamentosDay } from "./ejercito.js";
 import { FORMAS, artistaDe, encargoDe, hechoDe, arteStep, verArte, cancionViaja } from "./arte.js";
 import { nextJob, prepare, newCapatazState } from "../agents/capataz.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
@@ -1647,6 +1647,17 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   const bestia = { ...g.species[sp], hp: 400, atk: 40 }; g.species.push(bestia); const m = g.spawnCreature(g.species.length - 1, c.x + 7, c.y + 1); m.target = P.id;
   assert.ok(!ganan(g, [P, Q, R], [m])); assert.equal(defensaPara(g, Q), null, "si no ganan, cada uno se esconde como siempre");
   limpiar();
+
+  // con todos armados y herrería, cambian de a una las lanzas de madera por una de metal; el que la lleva es el guardia primero
+  J.inventory.spear = 1;
+  assert.equal(mejoraArmas(g, f), null, "sin forja ni horno, se quedan con lo que tienen");
+  const fo = [g.key(c.x + 2, c.y - 3), g.key(c.x + 4, c.y - 3)]; g.structures[fo[0]] = { type: "forge", by: "Jara", hp: 50 }; g.structures[fo[1]] = { type: "kiln", by: "Jara", hp: 50 }; delete f._est;
+  const mj = mejoraArmas(g, f); assert.deepEqual([mj?.item, mj?.have, mj?.want], ["iron_spear", 0, 1], "de a una");
+  assert.equal(g.reservesOf(f).at(-1).item, "iron_spear", "va al final: primero lo que salva y lo que hace crecer");
+  { const sp0 = P.inventory; P.inventory = {}; assert.equal(mejoraArmas(g, f), null, "si alguien está desarmado, primero uno para él"); P.inventory = sp0; }
+  g.chests[k] = { iron_spear: 1 };
+  assert.equal(g.observe(P).needs_near?.armas, undefined, "la nueva es para el guardia"); assert.equal(g.observe(R).needs_near.armas?.type, "iron_spear", "que la cambia por la suya");
+  g.chests[k] = {}; for (const q of fo) delete g.structures[q]; delete f._est;
 
   // práctica: pide arma y muñeco, da hambre y habilidad
   assert.match(g.act(P, "entrenar", {}).message, /muñeco/);
