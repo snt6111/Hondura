@@ -183,6 +183,8 @@ function decidir(o, s, ctx, cfg) {
     // salir a pelear antes de no tener fuerzas. Antes el peligro tapaba el hambre y el sueño: con una criatura rondando la
     // casa, un pueblo entero se quedó escondido hasta morir de hambre.
     const refugio = o.danger?.creature === threat.id && o.danger.refuge?.steps === 0;
+    // ya salió a pelear por hambre: termina la pelea. Antes huía en la vuelta siguiente, volvía a salir, y así hasta morirse de hambre.
+    if (/^pelear/.test(you.doing || "") && s.siegeFight === threat.id && you.health >= 40) return null;
     if (!/^pelear/.test(you.doing || "") && (refugio || you.hunger >= 90 || you.energy <= 5)) {
       const hay = foodsOf(you.inventory, ctx.food);
       if (hay.length && you.hunger >= cfg.eatAt && (idle || you.hunger >= 75)) return { act: "eat", args: { item: hay[0] }, why: "hambre (sitiado)" };
@@ -190,6 +192,7 @@ function decidir(o, s, ctx, cfg) {
       if (!hay.length && you.hunger >= (cfg.starveAt ?? 80) && you.health >= 40) {
         const u = refugio && !(s.siegeTry > (o.time?.tick ?? 0)) && usar(o, "comida", 6, "sitiado: comida a mano");
         if (u) { s.siegeTry = (o.time?.tick ?? 0) + 24; return u; }
+        s.siegeFight = threat.id;
         return { act: "attack", args: { target: threat.id }, why: `sitiado y sin comida: salir a pelear con ${threat.species || "la criatura"}` };
       }
       // malherido y muerto de hambre: pelear no puede y quedarse es morir; sale a buscar comida aunque haya peligro

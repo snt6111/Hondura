@@ -695,6 +695,11 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(pilot(mira({ hunger: 65, inventory: { berries: 2 } }), newPilotState(), pc).act, "eat");
   assert.equal(pilot(mira({ energy: 10 }), newPilotState(), pc).act, "sleep");
   assert.equal(pilot(mira({ hunger: 85 }), newPilotState(), pc).act, "attack", "sin comida, sale a pelear");
+  { // ya está fuera del refugio
+    const sale = newPilotState(); assert.equal(pilot(mira({ hunger: 92 }, 3), sale, pc).act, "attack");
+    assert.equal(pilot(mira({ hunger: 92, doing: "pelear con Bicho" }, 3), sale, pc), null, "y termina la pelea en vez de huir en la vuelta siguiente");
+    assert.equal(pilot(mira({ hunger: 92, health: 30, doing: "pelear con Bicho" }, 3), sale, pc)?.act, "move_to", "salvo que quede malherido");
+  }
   assert.notEqual(pilot(mira({ hunger: 85, health: 20 }), newPilotState(), pc)?.act, "attack", "salvo que esté malherido");
   assert.equal(pilot(mira({ hunger: 92, health: 20 }), newPilotState(), pc)?.act, "gather", "y malherido, sale a buscar comida antes de morir de hambre");
 }
