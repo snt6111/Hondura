@@ -544,7 +544,7 @@ export class World {
   hiddenCavern(near, minLevel = 1, rnd = Math.random) {
     const find = () => { const cs = this.caverns.filter(c => !c.revealed && c.level >= minLevel); return cs.length ? cs[Math.floor(rnd() * cs.length)] : null; };
     let cav = find();
-    for (let i = 0; !cav && i < 16; i++) {
+    for (let i = 0; !cav && i < 80; i++) { // con 16 zonas a veces no aparecía ninguna y el mapa antiguo no marcaba nada
       const lvl = minLevel + Math.floor(rnd() * (DEPTHS - minLevel + 1));
       const x = Math.max(0, Math.min(W - 1, near.x + Math.floor(rnd() * 129) - 64));
       this.grid.chunk(Math.floor(x / CHUNK), Math.floor((lvl * STRIDE + Math.floor(rnd() * H)) / CHUNK));
