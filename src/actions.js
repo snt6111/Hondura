@@ -16,7 +16,7 @@ const integer = description => ({ type: "integer", description });
 export const MAX_PLAN_STEPS = 10, MAX_STEP_TIMES = 20;
 
 export const ACTIONS = [
-  { name: "move_to", description: "Caminar hasta una casilla (x, y). Si no se puede pisar, llegás al lado.", params: { x: integer("columna"), y: integer("fila") } },
+  { name: "move_to", description: "Caminar hasta una casilla (x, y). Si no se puede pisar, llegás al lado. A otro piso va solo por las escaleras.", params: { x: integer("columna"), y: integer("fila") } },
   { name: "gather", description: "Ir al recurso más cercano de ese tipo y juntarlo (o cosechar una parcela lista que lo dé). Con amount junta varias unidades seguidas. stone y los minerales excavan la montaña y dejan un túnel.", params: { resource: str("recurso", { enum: [...new Set([...Object.keys(RESOURCES), ...Object.values(CROPS).flatMap(c => Object.keys(c.yield))])] }), amount: integer(`cuántas veces juntar, una detrás de otra sin volver a decidir (1 a ${MAX_STEP_TIMES}; si no lo ponés, una)`) }, optional: ["amount"] },
   { name: "dig", description: "Excavar una casilla concreta de roca (^) o mineral (*) y dejar un túnel. Sirve para meterse en la montaña; en un árbol (T) o una mata (b), los saca para poder construir ahí. Puede abrir cavernas ocultas.", params: { x: integer("columna"), y: integer("fila") } },
   { name: "demolish", description: "Derribar una construcción (x, y): caminás hasta el lado y la desarmás, y te devuelve la mitad de lo que costó. Podés derribar lo que construiste vos, lo que está dentro del territorio de tu fortaleza o, si quedaste encerrado (you.enclosed), cualquier muro que te encierre. No sirve para escaleras ni para cofres con cosas adentro.", params: { x: integer("columna"), y: integer("fila") } },

@@ -1,6 +1,6 @@
 // Prueba rápida de las reglas sociales, sin servidor: node src/selftest.js
 import assert from "node:assert/strict";
-import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
+import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, AYUDA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
 import { missingOf, cellsOf, CUARTOS, PLANOS, ETAPAS, roomAt, quedaAbierto } from "./cuartos.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
 import fs from "node:fs";
@@ -437,7 +437,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   }
   for (const [k, p] of Object.entries(PLANOS)) {
     assert.ok(p.use, `el plano ${k} dice qué se levanta`);
-    if (!p.anillo) assert.ok(CUARTOS[k].has.some(h => p.muebles.some(m => m[0] === h)), `el plano ${k} da un cuarto de ese tipo`);
+    if (p.muebles.length) assert.ok(CUARTOS[p.cuarto || k].has.some(h => p.muebles.some(m => m[0] === h)), `el plano ${k} da un cuarto de ese tipo`);
   }
   assert.ok(ETAPAS.every((e, i) => !i || e.max >= ETAPAS[i - 1].max), "cada etapa da lugar para igual o más gente");
 
@@ -517,6 +517,64 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   for (let i = 0; i < 6; i++) g.fortressLog(f, `Obra terminada: dormitorio número ${i}, con la ayuda de Vecino Uno y Vecino Dos.`);
   J.inventory = { berries: 9, stone: 7, wood: 5, bandage: 2, berry_seed: 2, spores: 1, spear: 1, plank: 3 };
   for (const a of [J, Y]) { const o = g.observe(a); delete o.map.legend; const n = JSON.stringify(o).length; if (process.env.CAPATAZ_DEBUG) console.log("percepción con la casa llena:", a.name, n, Object.entries(o).map(([k, v]) => `${k}:${JSON.stringify(v)?.length || 0}`).join(" "), "| casa", Object.entries(o.my_fortress).map(([k, v]) => `${k}:${JSON.stringify(v)?.length || 0}`).join(" ")); assert.ok(n <= 6000, `con la casa llena, ${a.name} lee ${n} caracteres (tope 6000)`); }
+}
+
+// bajo tierra: escalera de la casa, cuartos tallados en la roca y galerías hasta la veta (src/cuartos.js)
+{
+  const g = World.create(31);
+  const J = g.agents[g.join("Jara", "", { vocation: "constructor", reino: { name: "Jara", cargo: "rey" } }).id];
+  const c = g.nearest(g.spawn, (x, y) => levelOfY(y) === 0 && g.passable(x, y) && !g.structureAt(x, y), false, 30);
+  for (const k in g.creatures) delete g.creatures[k];
+  for (let dy = -14; dy <= 14; dy++) for (let dx = -14; dx <= 14; dx++) for (const [y, t] of [[c.y + dy, "grass"], [c.y + dy + STRIDE, "rock"]]) { g.setTile(c.x + dx, y, t); delete g.structures[g.key(c.x + dx, y)]; }
+  for (const v of g.caverns) v.revealed = true; for (const k in g.creatures) delete g.creatures[k];
+  for (const [x, y] of [[8, 7], [9, 7], [8, 8]]) g.setTile(c.x + x, c.y + y + STRIDE, "ore");
+  place(J, c.x, c.y);
+  assert.ok(g.act(J, "found_fortress", { name: "Jaral", type: "bastion" }).ok);
+  const f = Object.values(g.fortresses)[0];
+  // sin escalera no hay galería: el mensaje dice qué hacer
+  assert.match(g.act(J, "plano", { kind: "galeria" }).message, /primero.*bajada/);
+  assert.ok(g.act(J, "plano", { kind: "bajada" }).ok);
+  // trabajada de verdad, pieza por pieza, con lo que pide el mundo: se llega a cada una por la escalera
+  const obra = kind => {
+    for (let i = 0; i < 4000; i++) {
+      const p = f.planos.find(p => p.kind === kind);
+      if (!missingOf(g, f, p).length) return p;
+      Object.assign(J, { hunger: 0, energy: 100, health: 100 }); Object.assign(J.inventory, { stone: 20, plank: 20, pickaxe: 5, fiber: 9, clay: 9 });
+      if (!J.task) { const w = g.workFor(f, J); assert.ok(w, `${kind}: siempre hay una pieza a la que se llega`); const q = w.pieces[0]; const r = q.do === "dig" ? g.act(J, "dig", q) : g.act(J, "build", { structure: q.do, x: q.x, y: q.y }); assert.ok(r.ok, `${kind}: ${r.message}`); }
+      g.advanceTask(J); g.tick++;
+    }
+    assert.fail(`${kind} no se terminó`);
+  };
+  const b = obra("bajada"), pie = g.piesDe(f)[0];
+  assert.equal(pie.lvl, 1); assert.equal(g.structureAt(b.x, b.y).type, "stairs");
+  // caminar entre pisos: ida y vuelta con un solo move_to
+  place(J, c.x, c.y); assert.ok(g.path(J, pie)?.length, "baja"); place(J, pie.x, pie.y); assert.ok(g.path(J, c)?.length, "y sube");
+  // el dormitorio que sigue se talla abajo: la roca es el muro y no gasta piedra
+  assert.ok(g.act(J, "plano", { kind: "dormitorio" }).ok);
+  const d = f.planos[0]; assert.equal(levelOfY(d.y), 1); assert.ok(!missingOf(g, f, d).some(m => m.do === "wall"));
+  obra("dormitorio"); assert.equal(roomAt(g, d.x, d.y).type, "dormitorio");
+  const m = cellsOf(f, d).find(x => x.pieza === "wall");
+  assert.match(g.act(J, "dig", m).message, /pared de un cuarto/);
+  // en un pasillo de una casilla, dos que se cruzan se dan paso
+  const V = g.agents[g.join("Vado", "").id], [px, py] = [c.x + 12, c.y - 12 + STRIDE]; for (let i = 0; i < 6; i++) g.setTile(px - i, py, "tunnel");
+  place(J, px, py); place(V, px - 5, py); assert.ok(g.act(J, "move_to", { x: px - 5, y: py }).ok && g.act(V, "move_to", { x: px, y: py }).ok);
+  for (let i = 0; i < 20; i++) { for (const a of [J, V]) { a.hunger = 0; a.energy = 100; g.advanceTask(a); } g.tick++; }
+  assert.deepEqual([J.x, V.x], [px - 5, px], "se cruzaron"); place(V, c.x, c.y + 13); J.task = V.task = null;
+  // sin bayas ni leña abajo, gather sube por la escalera de la casa
+  g.setTile(c.x + 3, c.y + 3, "bush"); place(J, pie.x, pie.y); const gb = g.act(J, "gather", { resource: "berries" }); assert.ok(gb.ok, gb.message); assert.equal(levelOfY(J.task.ty), 0); J.task = null;
+  // una orden larga corta lo que venía haciendo
+  J.task = { type: "gather", resource: "stone", tx: 1, ty: 1, work: 99, label: "x" }; g.act(J, "plan", { steps: [{ action: "sleep", args: {} }] }); assert.equal(J.task.type, "sleep"); J.task = J.plan = null;
+  // desde arriba encuentra su cama de abajo
+  place(J, c.x, c.y); g.tick++; const cama = g.observe(J).needs_near.descanso; assert.equal(levelOfY(cama.y), 1); assert.ok(g.act(J, "move_to", cama).ok); J.task = null;
+  // la galería llega a la veta con una puerta en el medio, y el rey ve las vetas que quedan
+  g.setTile(c.x - 9, c.y + STRIDE, "tin_ore"); g.tick++;
+  assert.match(g.observe(J).my_fortress.territory.below[0], /piso -1.*ore 3, sureste/);
+  assert.ok(g.act(J, "plano", { kind: "galeria" }).ok); const mina = f.planos[0]; J.inventory.ore = 0; J.inventory.tin_ore = 0;
+  assert.equal(g.workFor(f, J).plan, "galeria"); obra("galeria");
+  assert.ok(mina.celdas.some(x => x[2] === "door" && g.structureAt(x[0], x[1])?.type === "door"), "con puerta");
+  assert.ok(J.inventory.ore + J.inventory.tin_ore > 0, "y trae mineral"); assert.ok(g.path(J, c), "nadie queda atrapado");
+  g.worksStep(); assert.ok(g.log.some(e => e.type === "obra" && /galeria/.test(e.text)), "queda en el registro");
+  assert.deepEqual(g.snapshot().fortresses[0].floors, [1], "la web sabe a qué pisos llega");
 }
 
 // refugio: ante una criatura brava, la percepción avisa y señala adónde no llega
@@ -1342,6 +1400,17 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.throws(() => g.join("Otro Más", "", { llegada: "Casa Prueba" }), /acaba de llegar/, "y una llegada cada tanto");
   g.tick += LLEGADA_CADA;
   assert.ok(g.join("Otro Más", "", { llegada: "Casa Prueba" }).id, "pasado el rato, llega otro");
+  { // una casa con pocos sobrevivientes no queda trabada para siempre: va un voluntario, sin cama ni comida, pero tarda
+    const m = F.members, la = F.lastArrival, t = g.tick, cof = { ...g.chests[g.key(ck.x, ck.y)] };
+    F.members = [A.id]; g.chests[g.key(ck.x, ck.y)] = {};
+    assert.match(g.arrivalStatus(F).why, /en \d+ ticks viene un voluntario/, "dice cuánto falta para que venga alguien a ayudar");
+    g.tick = F.lastArrival + AYUDA_CADA;
+    const v = g.agents[g.join("Voluntario", "", { llegada: "Casa Prueba" }).id];
+    assert.equal(v.fortress, F.key, "el voluntario entra a la casa sin cama libre ni comida guardada");
+    assert.ok(g.log.some(e => e.type === "llegada" && /quedaban pocos/.test(e.text)), "el registro dice por qué vino");
+    assert.ok(!g.arrivalStatus(F).ok, "el próximo tarda");
+    delete g.agents[v.id]; F.members = m; F.lastArrival = la; g.tick = t; g.chests[g.key(ck.x, ck.y)] = cof;
+  }
   // territorio que crece con el renombre del pueblo, dueño de cada cofre por territorio e inventario de la casa
   assert.equal(g.radiusOf(F), 10, "arranca con radio 10");
   A.renown = 45; g.tick++;
@@ -1356,6 +1425,31 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   const invF = g.observe(A).my_fortress.inventory;
   assert.equal(invF.berries, 50 - LLEGADA_COMIDA, "el inventario de la casa suma lo de sus cofres");
   assert.ok(g.snapshot().fortresses.find(x => x.name === "Casa Prueba").inventory, "la web ve el inventario y el radio");
+}
+
+// quedó afuera de su muralla, en un bolsillo sin salida: el mundo le marca el muro a derribar y el piloto lo hace solo
+{
+  const g = World.create(31), c = g.nearest(g.spawn, (x, y) => levelOfY(y) === 0 && g.passable(x, y) && !g.structureAt(x, y), false, 30);
+  for (const k in g.creatures) delete g.creatures[k];
+  for (let dy = -9; dy <= 9; dy++) for (let dx = -9; dx <= 12; dx++) { g.setTile(c.x + dx, c.y + dy, dx > 6 && !(dx <= 9 && Math.abs(dy) <= 3) ? "bedrock" : "grass"); delete g.structures[g.key(c.x + dx, c.y + dy)]; }
+  const A = g.agents[g.join("Orla", "", { vocation: "constructor" }).id]; place(A, c.x, c.y);
+  assert.ok(g.act(A, "found_fortress", { name: "Orlal", type: "bastion" }).ok);
+  for (let dy = -3; dy <= 3; dy++) g.structures[g.key(c.x + 7, c.y + dy)] = { type: "wall", by: "otro", hp: 60 };
+  A.hunger = 70; assert.equal(g.observe(A).needs_near?.salida, undefined, "adentro no hace falta");
+  place(A, c.x + 9, c.y); A.task = null;
+  const r = pilot(g.observe(A), newPilotState(), { food: {}, weapons: {} });
+  assert.equal(r.act, "demolish", JSON.stringify(r)); assert.ok(g.act(A, r.act, r.args).ok);
+  { const psr = newPilotState(), oo = g.observe(A); pilot(oo, psr, { food: {}, weapons: {} }); assert.notEqual(pilot(oo, psr, { food: {}, weapons: {} })?.why, r.why, "si no le sale, no insiste"); }
+  for (let i = 0; i < 15; i++) g.step();
+  assert.ok(g.path(A, c, true), "ya puede volver"); assert.equal(g.observe(A).needs_near?.salida, undefined);
+  // encerrado al lado del centro de su casa por un altar delante de la puerta: saca el altar, no rompe la pared del cuarto
+  const E = { x: c.x - 3, y: c.y };
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) g.structures[g.key(E.x + dx, E.y + dy)] = { type: "wall", by: "otro", hp: 60 };
+  const pu = g.key(E.x + 1, E.y); g.structures[pu] = { type: "altar", by: "otro", hp: 60 };
+  place(A, E.x, E.y); A.task = null; A.hunger = 70;
+  assert.deepEqual(g.observe(A).needs_near?.salida?.use, [{ action: "demolish", args: { x: E.x + 1, y: E.y } }], "el mueble primero");
+  assert.ok(g.act(A, "demolish", { x: E.x + 1, y: E.y }).ok); for (let i = 0; i < 25; i++) { A.hunger = 0; g.step(); }
+  assert.ok(!g.structures[pu], "y sale");
 }
 
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);

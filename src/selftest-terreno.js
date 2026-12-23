@@ -1,7 +1,7 @@
 // Pruebas del terreno: que el generador arme paisajes distintos y que cada casilla sirva para algo.
 // Corre dentro de node src/selftest.js.
 import assert from "node:assert/strict";
-import { World, TILES, LEGEND, W, H, STRIDE, DEPTHS, FLOORS, levelOfY, stairTarget, isHigh } from "./world.js";
+import { World, RESOURCES, DIGGABLE, sourceTiles, TILES, LEGEND, W, H, STRIDE, DEPTHS, FLOORS, levelOfY, stairTarget, isHigh } from "./world.js";
 import { CHUNK } from "./terrain.js";
 import { valueOf } from "./materials.js";
 import { makeTerrain, Grid, GEN_VERSION } from "./terrain.js";
@@ -17,6 +17,8 @@ import { makeTerrain, Grid, GEN_VERSION } from "./terrain.js";
     for (const k of ["loam", "gravel", "marsh"]) assert.ok(count[k], `semilla ${seed}: aparece ${k}`);
   }
   for (const [k, t] of Object.entries(TILES)) assert.ok(LEGEND[t.ch], `la leyenda explica ${k} (${t.ch})`);
+  // lo que una casilla promete dar (yields) se tiene que poder juntar ahí: el pedregal decía "da stone" y gather no lo encontraba
+  for (const [k, t] of Object.entries(TILES)) if (t.yields) assert.ok(DIGGABLE[k] === t.yields || Object.values(RESOURCES).some(r => sourceTiles(r).includes(k)), `${k} dice que da ${t.yields} y gather no lo saca de ahí`);
   // abajo: charcos, árboles de hongos, roca húmeda bajo el agua y magma en el fondo
   const t = makeTerrain(5), seen = new Set();
   for (const lvl of [1, 3]) for (let y = 0; y < 256; y += 2) for (let x = 0; x < 256; x += 2) seen.add(t.tile(x, x, y, lvl));
@@ -141,6 +143,15 @@ import { makeTerrain, Grid, GEN_VERSION } from "./terrain.js";
   assert.ok(w.grazes(c), "corral sobre pasto");
   clear(s.x - 2, s.y - 2, s.x + 2, s.y + 2, "gravel");
   assert.ok(!w.grazes(c), "corral sobre pedregal: no pastan");
+  // la piedra suelta del pedregal se junta sin pico: es lo que promete la leyenda, y con eso levanta muros una casa lejos de la roca
+  A.x = s.x; A.y = s.y; A.task = null; A.inventory = {};
+  const antes = A.inventory.stone || 0;
+  assert.ok(w.act(A, "gather", { resource: "stone" }).ok, "hay piedra en el pedregal");
+  const g = { x: A.task.tx, y: A.task.ty };
+  assert.equal(w.tile(g.x, g.y), "gravel");
+  for (let i = 0; i < 12 && A.task; i++) { A.hunger = 0; A.energy = 100; w.step(); }
+  assert.equal(A.inventory.stone, antes + 1, "da stone sin pico");
+  assert.equal(w.tile(g.x, g.y), "dirt", "y el pedregal queda pelado por un tiempo");
 }
 
 // regiones, pantano, árbol de hongos, roca húmeda y magma

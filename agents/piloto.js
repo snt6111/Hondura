@@ -90,6 +90,7 @@ export function foodsOf(inventory, food = {}) {
 export function foodToGather(o) {
   const seen = (o.map?.rows || []).join("");
   const under = !/superficie/.test(o.you.level || "superficie");
+  if (under && o.my_fortress && !seen.includes("h")) return "berries"; // gather va por la escalera de su casa
   if (!seen.includes("b") && !seen.includes("h") && seen.includes("~")) return "fish";
   if (under) return seen.includes("h") || !seen.includes("b") ? "mushroom" : "berries";
   return seen.includes("b") || !seen.includes("h") ? "berries" : "mushroom";
@@ -159,8 +160,12 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   const libre = Object.fromEntries(Object.entries(near).filter(([need]) => !(s.sinPaso?.[need] > tick)));
   const r = decidir(o.needs_near ? { ...o, needs_near: libre } : o, s, ctx, cfg);
   if (r) {
+    // ya va caminando a cubrir una necesidad: que llegue. Antes, con hambre y sueño a la vez, cambiaba de idea cada vuelta
+    // entre la cama y el cofre y se moría en el camino
+    if (r.act === "plan" && s.yendo && s.yendoAt > tick - 12 && !/^huir|sitiado/.test(r.why) && /^caminar.*orden larga/.test(o.you.doing || "")) return null;
     const paso = r.act === "plan" && r.args.steps[0]?.action === "move_to" && r.args.steps[0].args;
     s.yendo = paso ? Object.keys(libre).find(k => libre[k].x === paso.x && libre[k].y === paso.y) || null : null;
+    s.yendoAt = tick;
   }
   return r;
 }
@@ -178,6 +183,8 @@ function decidir(o, s, ctx, cfg) {
     // salir a pelear antes de no tener fuerzas. Antes el peligro tapaba el hambre y el sueño: con una criatura rondando la
     // casa, un pueblo entero se quedó escondido hasta morir de hambre.
     const refugio = o.danger?.creature === threat.id && o.danger.refuge?.steps === 0;
+    // ya salió a pelear por hambre: termina la pelea. Antes huía en la vuelta siguiente, volvía a salir, y así hasta morirse de hambre.
+    if (/^pelear/.test(you.doing || "") && s.siegeFight === threat.id && you.health >= 40) return null;
     if (!/^pelear/.test(you.doing || "") && (refugio || you.hunger >= 90 || you.energy <= 5)) {
       const hay = foodsOf(you.inventory, ctx.food);
       if (hay.length && you.hunger >= cfg.eatAt && (idle || you.hunger >= 75)) return { act: "eat", args: { item: hay[0] }, why: "hambre (sitiado)" };
@@ -185,6 +192,7 @@ function decidir(o, s, ctx, cfg) {
       if (!hay.length && you.hunger >= (cfg.starveAt ?? 80) && you.health >= 40) {
         const u = refugio && !(s.siegeTry > (o.time?.tick ?? 0)) && usar(o, "comida", 6, "sitiado: comida a mano");
         if (u) { s.siegeTry = (o.time?.tick ?? 0) + 24; return u; }
+        s.siegeFight = threat.id;
         return { act: "attack", args: { target: threat.id }, why: `sitiado y sin comida: salir a pelear con ${threat.species || "la criatura"}` };
       }
       // malherido y muerto de hambre: pelear no puede y quedarse es morir; sale a buscar comida aunque haya peligro
@@ -233,9 +241,18 @@ function decidir(o, s, ctx, cfg) {
   const foods = foodsOf(you.inventory, ctx.food);
   if (you.hunger >= cfg.eatAt && foods.length && (idle || you.hunger >= 75)) return { act: "eat", args: { item: foods[0] }, why: "hambre" };
 
+  // 2b. Quedó del otro lado de un muro o de la roca: abrir un paso para volver a su casa. Si no le sale, no insiste por
+  //     6 horas de juego y sigue con lo demás.
+  if (idle && !(s.salidaTry > (o.time?.tick ?? 0))) {
+    const u = usar(o, "salida", cfg.needFar, "quedó afuera: abrir un paso");
+    if (u) { s.salidaTry = (o.time?.tick ?? 0) + 36; return u; }
+  }
+
   // 3. Dormir: muy cansado siempre; de noche, si está sin hacer nada y algo cansado. Si tiene a mano algo que cubre el
   //    descanso (una cama), va y se acuesta ahí; muy cansado, solo si está a pocos pasos. Si no, duerme donde está.
-  if (!sleeping && (you.energy <= cfg.sleepAt || (o.time?.night && idle && you.energy <= cfg.nightSleepAt))) {
+  //    Muerto de hambre y ya juntando comida, termina de juntar: antes iba y venía entre las bayas y la cama hasta morirse.
+  const comiendoYa = you.hunger >= (cfg.starveAt ?? 80) && !foods.length && you.energy > 6;
+  if (!sleeping && !(comiendoYa && gatheringFood(you.doing, ctx.food)) && (you.energy <= cfg.sleepAt || (o.time?.night && idle && you.energy <= cfg.nightSleepAt))) {
     const cansado = you.energy <= cfg.sleepAt;
     const why = o.time?.night && !cansado ? "es de noche" : "cansancio";
     return usar(o, "descanso", cansado ? cfg.needNear : cfg.needFar, why) || { act: "sleep", args: {}, why };
@@ -244,7 +261,7 @@ function decidir(o, s, ctx, cfg) {
   // 3b. Muerto de hambre y sin comida encima: cortar lo que esté haciendo (una orden larga, una excavación, dormir) e ir a
   //     buscar comida. Sin esto, un enano ocupado lejos de casa podía pasar días con la tarea y morirse de hambre.
   //     No corta una pelea ni una tanda de comida que ya está juntando. Reintenta cada 6 ticks como mucho.
-  if (!idle && you.hunger >= (cfg.starveAt ?? 80) && !foods.length && !/^pelear|^cosechar/.test(you.doing) && !gatheringFood(you.doing, ctx.food)
+  if (!idle && !(sleeping && you.energy <= 12 && you.hunger < 100) && you.hunger >= (cfg.starveAt ?? 80) && !foods.length && !/^pelear|^cosechar/.test(you.doing) && !gatheringFood(you.doing, ctx.food)
       && !((o.time?.tick ?? 0) - (s.starveTry ?? -99) < 6)) {
     s.starveTry = o.time?.tick ?? 0;
     return usar(o, "comida", cfg.needFar, "muerto de hambre: cortar la tarea")

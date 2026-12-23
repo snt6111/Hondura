@@ -2,7 +2,7 @@
 // Las corre node src/selftest.js (la importa al principio), igual que en la publicación.
 import { missingOf } from "../src/cuartos.js";
 import assert from "node:assert/strict";
-import { World, FOOD, RECIPES } from "../src/world.js";
+import { World, FOOD, RECIPES, STRIDE } from "../src/world.js";
 import { WEAPONS } from "../src/combat.js";
 import { prepare, nextJob, jobRefused, newCapatazState, setPriorities, goalCond, DEFAULT_PRIO, setMeta, metaView, CAPATAZ_DEFAULTS } from "./capataz.js";
 import { rules } from "../src/actions.js";
@@ -14,6 +14,7 @@ import path from "node:path";
 import { pilot, newPilotState, askedAbout, fleeTarget, fleeFailed, PILOT_DEFAULTS } from "./piloto.js";
 import { fichasFor, fichasText, MAX_FICHAS } from "./fichas.js";
 import * as R from "./reino.js";
+import { ALTO_PISO, lej } from "./pisos.js";
 
 const w = World.create(321);
 const place = (a, x, y) => { a.x = x; a.y = y; };
@@ -25,6 +26,37 @@ const encerrar = (w, p, by) => { for (let dy = -2; dy <= 2; dy++) for (let dx = 
   if (dy === 2 && !dx) w.setTile(p.x, p.y + 3, "grass");
 } };
 const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+// con hambre y sueño a la vez, termina el viaje que empezó
+{
+  const viaje = (type, x) => ({ type, x, y: 5, dist: 5, use: [{ action: "move_to", args: { x, y: 5 } }, { action: type === "bed" ? "sleep" : "withdraw", args: {} }] });
+  const o = (tick, doing) => ({ you: { name: "Pico", x: 5, y: 5, level: "superficie", hunger: 90, energy: 10, health: 80, inventory: {}, doing }, time: { tick }, needs_near: { descanso: viaje("bed", 9), comida: viaje("chest", 1) } });
+  const s = newPilotState(), c = { now: 1e9, food: FOOD, weapons: WEAPONS };
+  assert.equal(pilot(o(100, "juntar stone"), s, c).act, "plan");
+  assert.equal(pilot(o(103, "caminar a (9,5) (orden larga)"), s, c), null, "no cambia de idea en el camino");
+  assert.equal(pilot(o(115, "caminar a (9,5) (orden larga)"), s, c).act, "plan", "si no llega, vuelve a decidir");
+}
+// bajo tierra: lo que los seguidores hacen por reglas en los pisos adonde llega la escalera de su casa
+{
+  assert.equal(ALTO_PISO, STRIDE, "agents/pisos.js y el mundo miden igual");
+  assert.equal(lej({ x: 5, y: 7 }, { x: 5, y: 7 + STRIDE }), 0, "justo debajo de su casa está en casa");
+  assert.deepEqual(R.pasoHacia({ x: 5, y: 7 }, { x: 9, y: 9 + STRIDE }), { x: 9, y: 9 + STRIDE }, "a otro piso va directo: el camino pasa por la escalera");
+  const K = prepare(rules()), casa = { name: "Honda", center: { x: 50, y: 50 }, members: [], reserves: [] };
+  const o = (you, f = {}) => ({ you: { name: "Pico", x: 50, y: 50 + STRIDE, level: "piso -1 (galerías)", vocation: "recolector", inventory: { berries: 9 }, ...you }, my_fortress: { ...casa, ...f }, nearby_structures: [], map: { rows: ["ooo"], top_left: { x: 49, y: 50 + STRIDE } } });
+  // una obra de abajo se trabaja igual; si es una veta y no tiene pico, primero lo consigue
+  const work = { plan: "galeria", left: 2, needs: "pickaxe", pieces: [{ do: "dig", x: 52, y: 50 + STRIDE }] };
+  const j = nextJob(K, o({}, { work }), newCapatazState(), 1e9);
+  assert.match(j.why, /^obra: galeria/); assert.ok(j.args.steps.some(x => x.action === "craft" && /pickaxe/.test(x.args.recipe))); assert.equal(j.args.steps.at(-1).action, "dig");
+  assert.equal(nextJob(K, o({ inventory: { berries: 9, pickaxe: 1 } }, { work }), newCapatazState(), 1e9).args.steps.length, 1);
+  // sin obra y sin vetas a la vista, sube; un excavador con una veta a la vista se queda a sacarla
+  const sube = nextJob(K, o({}), { ...newCapatazState(), prio: ["obra"] }, 1e9);
+  assert.deepEqual(sube.args.steps, [{ action: "move_to", args: { x: 50, y: 50 } }], "vuelve a la superficie de su casa");
+  const mina = o({ vocation: "excavador", inventory: { berries: 9, pickaxe: 1 } }); mina.map.rows = ["oo%"];
+  assert.equal(nextJob(K, mina, { ...newCapatazState(), prio: ["obra"] }, 1e9).args.steps[0].args.resource, "copper_ore");
+  // la reserva saca del cofre lo que haya y fabrica en las estaciones de la casa, aunque estén en otro piso
+  const forja = { x: 60, y: 50 + STRIDE }, r = nextJob(K, o({ y: 50, level: "superficie", inventory: { berries: 9 } }, { stations: { forge: forja, workshop: forja, kiln: forja }, reserves: [{ need: "oficio", item: "tools_kit", have: 0, want: 2, chest: { x: 51, y: 50, has: { ingot: 1, plank: 1 } } }] }), newCapatazState(), 1e9);
+  assert.match(r.why, /^reserva de la casa: tools_kit/); assert.ok(r.args.steps.some(x => x.action === "withdraw" && x.args.item === "ingot"));
+  assert.ok(r.args.steps.some(x => x.action === "move_to" && x.args.y === forja.y) && r.args.steps.at(-1).args.recipe === "tools_kit", JSON.stringify(r.args.steps));
+}
 // piloto automático de los enanos (agents/piloto.js): lo rutinario sin llamar al modelo
 {
   const P = w.agents[w.join("Pilo", "", { vocation: "excavador" }).id];
@@ -531,6 +563,7 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const fu = R.fundacion(yo(), rf);
   assert.equal(fu.act, "found_fortress"); assert.equal(fu.args.type, "mina", "un excavador funda una mina"); assert.equal(fu.args.name, "Casa de Brasa");
   assert.notEqual(R.fundacion(yo(), rf, 1).args.name, fu.args.name, "si el nombre está tomado, prueba otro");
+  assert.equal(R.fundacion(yo(), rf, 5, 0).args.name, fu.args.name, "si lo que falló fue el camino, el nombre no cambia (había una Casa de Quena XII)");
   assert.equal(R.fundacion(yo({ my_fortress: { name: "Casa de Tolmo", your_role: "miembro" } }), rf).act, "leave_fortress", "un rey no vive en la casa de otro");
   assert.equal(R.fundacion(yo({ my_fortress: { name: "Casa de Brasa", your_role: "cabecilla" } }), rf), null, "con su casa, nada");
   rf.casa = "Casa de Brasa";
@@ -564,7 +597,7 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 
 // necesidades: cada estructura dice qué cubre (serves) y el piloto usa la más cercana sin saber qué es (src/necesidades.js)
 {
-  const { NEEDS, USOS } = await import("../src/necesidades.js");
+  const { NEEDS, USOS, OTRAS } = await import("../src/necesidades.js");
   const { STRUCTURES } = await import("../src/world.js");
   const usados = new Set();
   for (const [k, st] of Object.entries(STRUCTURES)) for (const sv of st.serves || []) {
@@ -573,7 +606,7 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
     usados.add(sv.how);
   }
   for (const u of Object.keys(USOS)) assert.ok(usados.has(u), `el uso ${u} lo tiene alguna estructura (si no, sobra)`);
-  for (const n of Object.keys(NEEDS)) assert.ok(Object.values(STRUCTURES).some(st => st.serves?.some(x => x.need === n)), `algo cubre ${n}`);
+  for (const n of Object.keys(NEEDS)) assert.ok(OTRAS[n] || Object.values(STRUCTURES).some(st => st.serves?.some(x => x.need === n)), `algo cubre ${n}`);
   const { structuresBrief } = await import("./catalogo.js");
   assert.match(structuresBrief(rules().structures), /bed \(plank 4\): en un cuarto cerrado, dormir rinde el doble \[cubre descanso\]/, "el catálogo dice qué cubre");
 
@@ -662,6 +695,11 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(pilot(mira({ hunger: 65, inventory: { berries: 2 } }), newPilotState(), pc).act, "eat");
   assert.equal(pilot(mira({ energy: 10 }), newPilotState(), pc).act, "sleep");
   assert.equal(pilot(mira({ hunger: 85 }), newPilotState(), pc).act, "attack", "sin comida, sale a pelear");
+  { // ya está fuera del refugio
+    const sale = newPilotState(); assert.equal(pilot(mira({ hunger: 92 }, 3), sale, pc).act, "attack");
+    assert.equal(pilot(mira({ hunger: 92, doing: "pelear con Bicho" }, 3), sale, pc), null, "y termina la pelea en vez de huir en la vuelta siguiente");
+    assert.equal(pilot(mira({ hunger: 92, health: 30, doing: "pelear con Bicho" }, 3), sale, pc)?.act, "move_to", "salvo que quede malherido");
+  }
   assert.notEqual(pilot(mira({ hunger: 85, health: 20 }), newPilotState(), pc)?.act, "attack", "salvo que esté malherido");
   assert.equal(pilot(mira({ hunger: 92, health: 20 }), newPilotState(), pc)?.act, "gather", "y malherido, sale a buscar comida antes de morir de hambre");
 }
@@ -683,6 +721,14 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   assert.equal(regla(o(brava))?.act, "attack");
   assert.notEqual(regla(o(brava, 5))?.act, "attack", "sin energía no pelea: moría de agotamiento");
   assert.notEqual(regla(o(oveja))?.act, "attack", "una oveja no es un peligro");
+}
+
+// muerto de hambre y de sueño, termina de juntar comida antes de acostarse (antes iba y venía hasta morirse)
+{
+  const o = { time: { tick: 100, night: true }, you: { name: "Eli", x: 5, y: 5, hunger: 90, energy: 12, health: 80, inventory: {}, doing: "juntar berries en (9,9)" }, needs_near: { descanso: { type: "bed", x: 6, y: 5, dist: 1, use: [{ action: "sleep" }] } } };
+  const ctx = { food: { berries: 15 }, weapons: {}, now: 1 };
+  assert.equal(pilot(o, newPilotState(), ctx), null, "sigue juntando");
+  assert.equal(pilot({ ...o, you: { ...o.you, energy: 3 } }, newPilotState(), ctx).act, "sleep", "sin nada de fuerzas, duerme");
 }
 
 console.log("Enanos: piloto, capataz y memoria social bien ✔");

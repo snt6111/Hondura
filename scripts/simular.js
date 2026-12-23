@@ -74,7 +74,7 @@ console.log(`- Cortaron una tarea por hambre: ${cuenta(/muerto de hambre/)} vece
 console.log(`- Seguidores que se quedaron sin camino: ${cuenta(/no encuentra camino/)} veces; intentos fallidos de ir sin camino: ${cuenta(/move_to → No hay camino/)}`);
 console.log(`- Vivos al final: ${Object.values(w.agents).filter(a => a.alive).map(a => `${a.name} (hambre ${Math.round(a.hunger)})`).join(", ")}`);
 const tipo = t => (w.log || []).filter(e => e.type === t).length; // el registro guarda los últimos eventos: para contar, el de los enanos
-console.log(`- Gente que llegó a vivir a una casa (cama libre y comida): ${cuenta(/llegó a vivir a /)}; la última razón para no recibir: ${log.filter(l => /Todavía no llega nadie/.test(l)).slice(-3).map(l => l.replace(/^.*: /, "")).join(" | ") || "ninguna"}`);
+console.log(`- Gente que llegó a vivir a una casa: ${cuenta(/llegó a vivir a /)}; la última razón para no recibir: ${log.filter(l => /Todavía no llega nadie/.test(l)).slice(-3).map(l => l.replace(/^.*: /, "")).join(" | ") || "ninguna"}`);
 console.log(`- Se trataron una herida solos: ${cuenta(/herida: tratarse/)}; fueron al cofre por vendas: ${cuenta(/herida: buscar/)}; repusieron la reserva de la casa: ${cuenta(/reserva de la casa/)}`);
 console.log(`- Volvieron de una zona peligrosa: ${cuenta(/zona peligrosa: volver/)}; bravas que se fueron solas (en lo que quedó del registro): ${tipo("raid_end")}; ataques anunciados: ${tipo("raid")}`);
 console.log(`- Bravas sueltas al final: ${Object.values(w.creatures || {}).filter(c => !c.asleep && !c.owner && (w.species[c.sp]?.aggro || 0) >= 1 && !w.species[c.sp]?.tame && Math.floor(c.y / 288) === 0).length}`);

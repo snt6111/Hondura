@@ -19,7 +19,7 @@ import { woundFromHit, describeWound, workFactor, combatPenalty, limps, sightPen
 import { CROPS, WILD_SEEDS, SEASONS, seasonOf, rotInventory } from "./farming.js";
 import { howToGet } from "./objetos.js";
 import { SKILLS, LEVELS, XP_FOR, SPEED_PER_LEVEL, TEACH_MIN_LEVEL, RUST_AFTER_DAYS, RUST_PER_DAY, TALENT, skillOfTask, levelOf, skillLevel, skillsView, bestSkill, describeSkill } from "./skills.js";
-import { CUARTOS, PLANOS, ETAPAS, MIEMBROS_MAX, MURALLA_R, MAX_OBRAS, REINTENTO, PIEZAS_POR_VIAJE, roomAt, roomEffect, roomsOf, bedsIndoors, cellsOf, missingOf, reservada, placePlan, neededPlan, wallDone } from "./cuartos.js";
+import { CUARTOS, PLANOS, ETAPAS, MIEMBROS_MAX, MURALLA_R, MAX_OBRAS, REINTENTO, PIEZAS_POR_VIAJE, roomAt, roomEffect, roomsOf, bedsIndoors, cellsOf, missingOf, reservada, placePlan, neededPlan, wallDone, paredesDe, piesDe } from "./cuartos.js";
 import { parteTerritorio } from "./territorio.js";
 import { HOME_STEPS, HOME_HONOR, FOUND_MERITS, JOIN_MERITS, HOME_FOOD, HOME_BED_ENERGY, HOME_SLEEP_MOOD, NO_HOME, FOUND_KING_TEXT } from "./hogar.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, trainCost, trainGain, estimaOf, rankOf, titleOf, baseOf, progressOf, currentGoal, isLastOfChain } from "./merits.js";
@@ -118,7 +118,9 @@ RESOURCES.water.extra = { snow: null }; // la nieve se derrite en la mano: agua 
 // de dónde sale un recurso: la casilla principal primero y después las demás
 export const sourceTiles = res => [res.tile, ...Object.keys(res.extra || {})];
 RESOURCES.stone.dig = true;
-const DIGGABLE = { rock: "stone", wet_rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
+// piedra suelta del pedregal, sin pico: una casa lejos de la roca levanta igual sus muros. Queda tierra, y tarda en volver a asomar.
+RESOURCES.stone.extra = { gravel: { to: "dirt", after: 600 } };
+export const DIGGABLE = { rock: "stone", wet_rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
 
 // Comida: cuánto baja el hambre.
 export const FOOD = { fish: 20, dirty_water: 5, berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18, milk: 10, egg: 15, cheese: 40 };
@@ -306,9 +308,16 @@ export const ZONA_RADIO = 8, ZONA_DIAS = 3;
 // miembros) y LLEGADA_COMIDA de comida de verdad en sus cofres, que se gasta al recibir al recién llegado. Como mucho una
 // llegada cada LLEGADA_CADA ticks por casa. Así crecer es una decisión: cuesta tablas (la cama) y comida guardada.
 export const LLEGADA_COMIDA = 10, LLEGADA_CADA = TICKS_PER_DAY / 2;
+// Voluntarios: a una casa que quedó con menos de POCOS miembros no le dan las manos para levantar un dormitorio, y sin él no
+// llegaba nadie nunca más. A esa casa va alguien a ayudar sin pedir cama ni comida, pero tarda: uno cada AYUDA_CADA ticks.
+export const POCOS = 3, AYUDA_CADA = 3 * TICKS_PER_DAY;
 // Reservas de la casa: lo que conviene tener guardado en los cofres para cubrir una necesidad sin salir a buscarlo.
 // por: unidades por miembro, min: como mínimo. El capataz las repone solo (agents/capataz.js, reserveJob).
-export const RESERVAS = { curacion: { item: "bandage", por: 1, min: 2, desc: "vendas para cortar un sangrado" } };
+export const RESERVAS = { curacion: { item: "bandage", por: 1, min: 2, desc: "vendas para cortar un sangrado" },
+  // en: solo si la casa ya tiene esas estaciones. El que hace una obra saca del cofre el kit que falte (workFor).
+  oficio: { item: "tools_kit", por: 0, min: 2, en: ["forge", "kiln", "workshop"], desc: "herramientas: el que las lleva construye y fabrica más rápido" } };
+// Todo lo que entra en la receta de un objeto, hasta la materia prima (para sacarlo del cofre de la casa).
+const ingredientes = (item, vistos = new Set()) => { for (const r of Object.values(RECIPES)) if (r.out?.[item]) for (const i of Object.keys(r.in || {})) if (!vistos.has(i)) { vistos.add(i); ingredientes(i, vistos); } return vistos; };
 // Un recién llegado aparece donde no haya ninguna criatura que ataque a menos de esta distancia,
 // y un encargo no lo manda a un lugar con una criatura así de cerca.
 const SAFE_ARRIVAL_R = 15;
@@ -334,6 +343,8 @@ function mulberry32(a) {
 
 export const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 // Distancia "en columna": proyecta los dos puntos a la superficie (el territorio de una fortaleza incluye lo que hay debajo).
+const bordes = c => [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].map(([dx, dy]) => [c.x + dx, c.y + dy]);
+const altura = lvl => isHigh(lvl) ? lvl - DEPTHS : -lvl; // la ladera es 1; la superficie, 0; las galerías, -1
 export const colDist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs((a.y % STRIDE) - (b.y % STRIDE)));
 
 // Lo que el cronista del mundo no lee: lo que escriben los habitantes y sus propios avisos.
@@ -533,7 +544,7 @@ export class World {
   hiddenCavern(near, minLevel = 1, rnd = Math.random) {
     const find = () => { const cs = this.caverns.filter(c => !c.revealed && c.level >= minLevel); return cs.length ? cs[Math.floor(rnd() * cs.length)] : null; };
     let cav = find();
-    for (let i = 0; !cav && i < 16; i++) {
+    for (let i = 0; !cav && i < 80; i++) { // con 16 zonas a veces no aparecía ninguna y el mapa antiguo no marcaba nada
       const lvl = minLevel + Math.floor(rnd() * (DEPTHS - minLevel + 1));
       const x = Math.max(0, Math.min(W - 1, near.x + Math.floor(rnd() * 129) - 64));
       this.grid.chunk(Math.floor(x / CHUNK), Math.floor((lvl * STRIDE + Math.floor(rnd() * H)) / CHUNK));
@@ -660,6 +671,8 @@ export class World {
 
   // ---------- cuartos, planos y etapas (src/cuartos.js) ----------
   get structureDefs() { return STRUCTURES; }
+  get pisos() { return { stride: STRIDE, alto: H, hondos: DEPTHS }; }
+  colDist(a, b) { return colDist(a, b); }
   // Los cuartos de la casa, una vez por tick (se recalculan si cambió la cantidad de construcciones).
   roomsOf(f) {
     const n = Object.keys(this.structures).length;
@@ -695,8 +708,12 @@ export class World {
   worksView(f) {
     return {
       stage: this.stageOf(f).name, stage_next: this.stageView(f), max_members: this.maxMembersOf(f),
-      rooms: this.roomsOf(f).map(r => ({ type: r.type, cells: r.cells })),
-      works: (f.planos || []).map(p => ({ kind: p.kind, x: p.x, y: p.y, missing: missingOf(this, f, p).map(c => ({ x: c.x, y: c.y, type: c.do })), total: cellsOf(f, p).filter(c => c.pieza).length })).filter(p => p.missing.length),
+      rooms: this.roomsOf(f).map(r => ({ type: r.type, cells: r.cells })), floors: this.piesDe(f).map(p => p.lvl),
+      works: (f.planos || []).map(p => {
+        const missing = missingOf(this, f, p).map(c => ({ x: c.x, y: c.y, type: c.do }));
+        const total = cellsOf(f, p).filter(c => c.pieza || p.celdas).length; // en la escalera y las galerías, cavar es la obra
+        return { kind: p.kind, x: p.x, y: p.y, missing, total, done: Math.max(0, total - missing.filter(m => p.celdas || m.type !== "dig").length) };
+      }).filter(p => p.missing.length),
     };
   }
   // Cada 6 ticks: la casa marca la próxima obra si no hay ninguna abierta, avisa las terminadas y sube de etapa.
@@ -722,6 +739,11 @@ export class World {
       }
     }
   }
+  // Los pisos adonde llega la escalera de la casa, una vez por tick: [{ lvl, x, y }] (el pie de cada una).
+  piesDe(f) {
+    if (f._pies?.tick !== this.tick) Object.defineProperty(f, "_pies", { value: { tick: this.tick, pies: piesDe(this, f) }, writable: true, configurable: true, enumerable: false });
+    return f._pies.pies;
+  }
   // Las próximas piezas de la obra abierta para este miembro, salteando las que ya está haciendo otro.
   // { plan, left, pieces: [{ do, x, y }], chest? } (chest: el cofre de la casa que tiene material para eso).
   workFor(f, agent) {
@@ -733,19 +755,27 @@ export class World {
       for (const st of m.plan?.steps || []) if (st.args?.x != null && (st.action === "build" || st.action === "dig")) busy.add(this.key(st.args.x, st.args.y));
     }
     for (const p of f.planos || []) {
-      const all = missingOf(this, f, p), free = all.filter(c => !busy.has(this.key(c.x, c.y)));
+      const all = missingOf(this, f, p), libres = all.filter(c => !busy.has(this.key(c.x, c.y)));
+      // solo lo que ya se puede alcanzar: una casilla de roca adentro de la roca espera a que se cave la de al lado
+      const abre = new Set(), llega = c => bordes(c).some(([x, y]) => this.passable(x, y) || abre.has(this.key(x, y)));
+      const free = libres.filter(c => { const va = llega(c); if (va && c.do === "dig") abre.add(this.key(c.x, c.y)); return va; });
       if (!free.length) continue;
+      if (this.dangerZoneAt(free[0].x, free[0].y) || this.hostileNear(free[0], 8)) continue; // con una criatura brava rondando la obra, no se manda a nadie
       const kind = free[0].do === "dig";
-      const pieces = free.filter(c => (c.do === "dig") === kind).slice(0, PIEZAS_POR_VIAJE);
+      let pieces = free.filter(c => (c.do === "dig") === kind);
+      if (p.celdas) { const i = free.findIndex(c => (c.do === "dig") !== kind); if (i > 0) pieces = free.slice(0, i); } // en orden
+      pieces = pieces.slice(0, PIEZAS_POR_VIAJE);
       const need = {};
       for (const c of pieces) for (const [it, n] of Object.entries(STRUCTURES[c.do]?.cost || {})) need[it] = (need[it] || 0) + n;
+      if (!kind && !agent.inventory.tools_kit) need.tools_kit = 1; // si en el cofre hay herramientas, se las lleva: construye más rápido
       const short = Object.keys(need).filter(it => (agent.inventory[it] || 0) < need[it]);
       let chest = null;
       for (const [k, it] of this.fortressChests(f)) {
         const has = Object.fromEntries(short.filter(i => it[i] > 0).map(i => [i, Math.min(it[i], need[i] - (agent.inventory[i] || 0))]));
         if (Object.keys(has).length) { const [x, y] = k.split(",").map(Number); chest = { x, y, has }; break; }
       }
-      return { plan: p.kind, left: all.length, pieces, ...(chest && { chest }) };
+      const pico = kind && pieces.some(c => !["rock", "wet_rock", "tree", "bush"].includes(this.tile(c.x, c.y)));
+      return { plan: p.kind, left: all.length, pieces, ...(pico && { needs: "pickaxe" }), ...(chest && { chest }) };
     }
     return null;
   }
@@ -932,12 +962,39 @@ export class World {
     const wait = f.lastArrival != null ? f.lastArrival + LLEGADA_CADA - this.tick : 0;
     const why = f.members.length >= MAX ? `está completa (${MAX} miembros en esta etapa)` : free <= 0 ? `no tiene cama libre (${beds} camas en cuartos cerrados, ${f.members.length} miembros): hace falta otro dormitorio (plano dormitorio)`
       : food < LLEGADA_COMIDA ? `tiene ${food} de comida guardada y para recibir a alguien hacen falta ${LLEGADA_COMIDA} en el cofre (deposit)` : wait > 0 ? `acaba de llegar alguien: faltan ${wait} ticks` : null;
-    return { ok: !why, why, beds, free_beds: Math.max(0, free), food, food_needed: LLEGADA_COMIDA };
+    const falta = f.members.length && f.members.length < POCOS ? Math.max(f.lastArrival ?? 0, f.tick) + AYUDA_CADA - this.tick : null;
+    if (why && falta != null && falta <= 0) return { ok: true, why: null, ayuda: true, beds, free_beds: Math.max(0, free), food, food_needed: LLEGADA_COMIDA };
+    return { ok: !why, why: why && falta != null ? `${why}; como son pocos, en ${falta} ticks viene un voluntario igual` : why, beds, free_beds: Math.max(0, free), food, food_needed: LLEGADA_COMIDA };
+  }
+  // Dónde está cada estación de la casa, en el piso que sea: { forge: { x, y } } (la más cercana al centro).
+  stationsOf(f) {
+    if (f._est?.tick === this.tick) return f._est.st;
+    const st = {};
+    for (const [k, s] of Object.entries(this.structures)) {
+      if (!CUARTOS.taller.has.includes(s.type) && s.type !== "campfire") continue;
+      const [x, y] = k.split(",").map(Number), d = colDist(f, { x, y });
+      if (this.inTerritory(f, { x, y }) && !(st[s.type]?.d <= d)) st[s.type] = { x, y, d };
+    }
+    for (const s of Object.values(st)) delete s.d;
+    Object.defineProperty(f, "_est", { value: { tick: this.tick, st }, writable: true, configurable: true, enumerable: false });
+    return st;
+  }
+  // El cofre de la casa con materiales para hacer un objeto: { x, y, has } o null.
+  materialesDe(f, item, agent) {
+    const sirve = [...ingredientes(item)].filter(i => !(agent.inventory[i] > 0));
+    let best = null;
+    for (const [k, it] of this.fortressChests(f)) {
+      const has = Object.fromEntries(sirve.filter(i => it[i] > 0).slice(0, 4).map(i => [i, Math.min(it[i], 4)])), n = Object.keys(has).length;
+      if (n && n > (best?.n || 0)) { const [x, y] = k.split(",").map(Number); best = { n, x, y, has }; }
+    }
+    if (best) delete best.n;
+    return best;
   }
   // Reservas que le faltan a la casa: [{ need, item, have, want, desc }] (vacío si están todas).
   reservesOf(f) {
     const chests = this.fortressChests(f);
-    const out = Object.entries(RESERVAS).map(([need, r]) => {
+    const st = this.stationsOf(f);
+    const out = Object.entries(RESERVAS).filter(([, r]) => (r.en || []).every(t => st[t])).map(([need, r]) => {
       const have = chests.reduce((n, [, it]) => n + (it[r.item] || 0), 0), want = Math.max(r.min, r.por * f.members.length);
       return { need, item: r.item, have, want, desc: r.desc };
     }).filter(r => r.have < r.want);
@@ -1176,8 +1233,21 @@ export class World {
     return !!((t === "water" && (creature.swims || creature.flies)) || (t === "rock" && creature.digs));
   }
 
-  // BFS hasta una casilla objetivo (o hasta quedar adyacente si adjacent=true).
+  // Camino a otro piso: hasta una escalera que vaya para ese lado y, del otro lado, lo que falte. Prueba las 3 que menos desvían.
+  pathPisos(from, goal, adjacent, limit, avoid) {
+    const lvl = levelOfY(from.y), hacia = altura(levelOfY(goal.y)) > altura(lvl), tipo = hacia ? "stairs_up" : "stairs";
+    const bocas = Object.entries(this.structures).filter(([, s]) => s.type === tipo).map(([k]) => { const [x, y] = k.split(",").map(Number); return { x, y }; })
+      .filter(e => levelOfY(e.y) === lvl && dist(e, from) <= 60).sort((a, b) => dist(a, from) + colDist(a, goal) - dist(b, from) - colDist(b, goal)).slice(0, 3);
+    for (const e of bocas) {
+      const ty = stairTarget(e.y, hacia), ida = ty != null && this.passable(e.x, ty) && this.path(from, e, false, false, limit, avoid);
+      const sigue = ida && this.path({ ...from, x: e.x, y: ty }, goal, adjacent, false, limit, avoid);
+      if (sigue) return [...ida, [e.x, ty], ...sigue];
+    }
+    return null;
+  }
+  // BFS hasta una casilla objetivo (o hasta quedar adyacente si adjacent=true). Un habitante cruza de piso por las escaleras.
   path(from, goal, adjacent = false, creature = false, limit = 4000, avoid = false) {
+    if (levelOfY(from.y) !== levelOfY(goal.y)) return creature ? null : this.pathPisos(from, goal, adjacent, limit, avoid);
     const done = (x, y) => adjacent ? Math.max(Math.abs(x - goal.x), Math.abs(y - goal.y)) <= 1 : x === goal.x && y === goal.y;
     if (done(from.x, from.y)) return [];
     // la puerta de una fortaleza la abren los suyos; al que ya está adentro (cuarto o muralla) no lo encierra
@@ -1224,6 +1294,25 @@ export class World {
     return null;
   }
 
+  // Lo mismo en los otros pisos adonde llega la escalera de su casa, del más cercano al más lejano. No va adonde ronda una brava.
+  nearestPisos(agent, pred, maxR = 25) {
+    const f = this.fortressOf(agent), lvl = levelOfY(agent.y);
+    if (!f || !this.piesDe(f).length) return null;
+    const pisos = [0, ...this.piesDe(f).map(p => p.lvl)];
+    if (!pisos.includes(lvl)) return null;
+    for (const l of pisos.filter(l => l !== lvl).sort((a, b) => Math.abs(a - lvl) - Math.abs(b - lvl))) {
+      const c = { x: f.x, y: (f.y % STRIDE) + l * STRIDE }, cands = [];
+      for (let y = Math.max(l * STRIDE, c.y - maxR); y <= Math.min(l * STRIDE + H - 1, c.y + maxR); y++)
+        for (let x = Math.max(0, c.x - maxR); x <= Math.min(W - 1, c.x + maxR); x++) if (pred(x, y)) cands.push({ x, y, d: dist(c, { x, y }) });
+      for (const t of cands.sort((a, b) => a.d - b.d).slice(0, 8)) {
+        if (this.dangerZoneAt(t.x, t.y) || this.hostileNear(t, 8)) continue;
+        const path = this.path(agent, t, true);
+        if (path) return { x: t.x, y: t.y, path };
+      }
+    }
+    return null;
+  }
+
   // ---------- eventos ----------
   emit(type, text, data = {}) {
     const ev = { id: this.nextEventId++, tick: this.tick, clock: this.clock(), type, text, ...data };
@@ -1253,11 +1342,13 @@ export class World {
     const heirFort = opts.heirOf?.diedIn && this.fortresses[opts.heirOf.diedIn];
     const heirHome = heirFort && heirFort.members.length < this.maxMembersOf(heirFort) ? heirFort : null;
     // llegada a una casa (solo la colonia la pide): cama libre y comida guardada, que se gasta al recibirlo
+    let ayuda = false;
     const arrival = opts.llegada ? this.fortresses[String(opts.llegada).toLowerCase()] : null;
     if (opts.llegada) {
       if (!arrival) throw new Error("No existe esa fortaleza.");
       const g = this.arrivalStatus(arrival);
       if (!g.ok) throw new Error(`${arrival.name} no puede recibir a nadie todavía: ${g.why}.`);
+      ayuda = !!g.ayuda;
     }
     const home = birth ? (parents.find(p => p.alive) || birth) : heirHome ? { x: heirHome.x, y: heirHome.y } : arrival ? { x: arrival.x, y: arrival.y } : this.spawn;
     const spot = this.arrivalSpot(home);
@@ -1303,13 +1394,13 @@ export class World {
       this.chronicle(opts.heirOf, `Su heredero/a es ${name}.`);
     }
     if (arrival) {
-      const eaten = this.takeStoredFood(arrival, LLEGADA_COMIDA);
+      const eaten = ayuda ? {} : this.takeStoredFood(arrival, LLEGADA_COMIDA), causa = ayuda ? "quedaban pocos y vino a ayudar" : "había cama libre y comida guardada";
       arrival.lastArrival = this.tick; arrival.arrivals = (arrival.arrivals || 0) + 1;
       arrival.members.push(id); a.fortress = arrival.key; a.memberSince = this.tick; (a.joinedForts ||= []).push(arrival.key);
-      for (const mid of arrival.members) if (mid !== id && this.agents[mid]?.alive) this.notify(this.agents[mid], `${name} llegó a ${arrival.name}: había cama libre y comida guardada (se gastaron ${fmtInv(eaten)}).`);
+      for (const mid of arrival.members) if (mid !== id && this.agents[mid]?.alive) this.notify(this.agents[mid], `${name} llegó a ${arrival.name}: ${causa}${ayuda ? "" : ` (se gastaron ${fmtInv(eaten)})`}.`);
       this.fortressLog(arrival, `${name} llegó a vivir a la casa.`);
       this.chronicle(a, `Llegó a vivir a ${arrival.name}.`);
-      this.emit("llegada", `${name} llegó a vivir a ${arrival.name}: había cama libre y comida guardada.`, { agent: id });
+      this.emit("llegada", `${name} llegó a vivir a ${arrival.name}: ${causa}.`, { agent: id, ayuda: ayuda || undefined });
     }
     if (birth) {
       this.births = this.births.filter(b => b !== birth);
@@ -1376,6 +1467,7 @@ export class World {
 
   // Orden larga: arranca el primer paso ya; los demás los va cumpliendo step() cuando termina cada uno.
   startPlan(agent, steps, label) {
+    agent.task = null; // lo que venía haciendo se corta: si no, la orden esperaba a que terminara y el que iba a dormir seguía picando
     agent.plan = { steps, label, total: steps.reduce((n, st) => n + st.times, 0), done: 0, running: null };
     const r = this.runPlan(agent);
     if (!r.ok) { agent.plan = null; return r; }
@@ -1509,10 +1601,12 @@ export class World {
         if (args.resource === "ore" && !inv.pickaxe) return fail("Necesitás un pickaxe.");
         const from = sourceTiles(res);
         const well = (x, y) => args.resource === "water" && this.structureAt(x, y)?.type === "well";
-        const src = (x, y) => (from.includes(this.tile(x, y)) && !this.structureAt(x, y)) || well(x, y);
+        const pared = paredesDe(res.dig && this.fortressOf(agent)); // la roca de un cuarto tallado no se pica
+        const src = (x, y) => (from.includes(this.tile(x, y)) && !this.structureAt(x, y) && !pared.has(`${x},${y}`)) || well(x, y);
         // primero lejos de las zonas peligrosas (donde murió alguien hace poco); si no hay otra cosa, adonde sea
         const zoneHere = this.dangerZoneAt(agent.x, agent.y);
-        const t = this.nearest(agent, (x, y) => src(x, y) && (zoneHere || !this.dangerZoneAt(x, y))) || this.nearest(agent, src);
+        const t = this.nearest(agent, (x, y) => src(x, y) && (zoneHere || !this.dangerZoneAt(x, y))) || this.nearest(agent, src)
+          || (args.resource !== "stone" && this.nearestPisos(agent, src)); // en los pisos adonde llega la escalera de su casa
         if (t && !zoneHere && this.dangerZoneAt(t.x, t.y)) this.tstat("zonas", "gather adentro de una zona peligrosa (no había otra)");
         if (!t) return fail(`No encontrás ${args.resource} a tu alcance${from.length > 1 ? ` (sale de: ${from.join(", ")})` : ""}.`);
         const ticks = inv[res.toolBonus] ? Math.ceil(res.ticks / 2) : res.ticks;
@@ -1526,6 +1620,8 @@ export class World {
         const planta = { tree: "wood", bush: "berries" }[tile]; // despejar el lugar de una obra: talar ese árbol o pelar esa mata
         if (!DIGGABLE[tile] && !planta) return fail("Ahí no hay roca, árbol ni mata para sacar.");
         if (!planta && tile !== "rock" && !inv.pickaxe) return fail("Necesitás un pickaxe para excavar mineral.");
+        const casa = !planta && this.fortressAt(x, y);
+        if (casa && paredesDe(casa).has(`${x},${y}`)) return fail(`Esa roca es la pared de un cuarto de ${casa.name}: si la sacás, queda abierto. Cavá en otro lado.`);
         const p = this.path(agent, { x, y }, true);
         if (!p) return fail("No llegás hasta esa roca.");
         const resource = planta || DIGGABLE[tile];
@@ -1645,10 +1741,13 @@ export class World {
         if (!PLANOS[kind]) return fail(`Plano desconocido. Opciones: ${Object.keys(PLANOS).join(", ")}.`);
         const abiertas = (f.planos || []).filter(p => missingOf(this, f, p).length);
         if (PLANOS[kind].anillo && (f.planos || []).some(p => p.kind === kind)) return fail("Tu fortaleza ya tiene marcada la muralla.");
+        if (kind === "galeria" && !this.piesDe(f).length) return fail("Para una galería primero hace falta la escalera de la casa: marcá bajada.");
         const igual = abiertas.find(p => p.kind === kind);
         if (igual) { f.planos = [igual, ...f.planos.filter(p => p !== igual)]; return ok(`Esa obra ya estaba marcada: ahora va primero. Faltan ${missingOf(this, f, igual).length} piezas.`); }
         if (abiertas.length >= MAX_OBRAS) return fail(`Ya hay ${MAX_OBRAS} obras sin terminar (${abiertas.map(p => p.kind).join(", ")}): terminá una primero.`);
         const p = this.addPlan(f, kind, true);
+        if (!p && kind === "galeria") return fail("No quedan vetas en tu territorio en los pisos adonde llega tu escalera: marcá otra bajada para ir más hondo.");
+        if (!p && kind === "bajada") return fail(this.piesDe(f).length >= DEPTHS ? "Tu escalera ya llega al piso más hondo." : "No hay lugar para la escalera: abajo hace falta un cuadrado de 5×5 de roca sana, sin cuevas ni agua, dentro de tu territorio.");
         if (!p) return fail(`No hay lugar para ${kind} cerca del centro: hace falta un cuadrado libre de 5×5 (sin agua, árboles ni construcciones). Talá o derribá algo con demolish.`);
         return ok(`Marcaste ${kind} en (${p.x},${p.y}): ${missingOf(this, f, p).length} piezas. Tu gente la levanta sola con piedra y tablones; vos podés ayudar con my_fortress.work.`);
       }
@@ -2969,6 +3068,33 @@ export class World {
     }
     return walls.size ? [...walls.values()] : null;
   }
+  // Quedó del lado de afuera de su propia muralla, o en un bolsillo sin salida: no llega caminando a su casa. Devuelve el muro
+  // que tiene que derribar, o la roca que tiene que cavar, para volver a pasar: { x, y, type, do }; o null si no hace falta.
+  // Se mira solo cuando algo le falló o tiene hambre, porque recorre todo lo que alcanza (hasta max casillas).
+  salidaDe(agent, max = 500) {
+    const f = this.fortressOf(agent);
+    if (!f || agent.task || levelOfY(agent.y) !== levelOfY(f.y) || !(agent.hunger >= 60 || /No hay camino|No encontrás|No llegás/.test(agent.lastResult || ""))) return null;
+    const seen = new Set([this.key(agent.x, agent.y)]), q = [[agent.x, agent.y]], borde = [];
+    for (let i = 0; i < q.length; i++) {
+      const [x, y] = q[i];
+      if (q.length > max) return null; // hay por dónde andar: no está encerrado
+      for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        const nx = x + dx, ny = y + dy, k = this.key(nx, ny);
+        if (seen.has(k) || !this.inBounds(nx, ny)) continue;
+        if (this.passable(nx, ny)) { seen.add(k); q.push([nx, ny]); }
+        else borde.push({ x: nx, y: ny, ox: nx + dx, oy: ny + dy });
+      }
+    }
+    const abre = borde.filter(b => this.inBounds(b.ox, b.oy) && !seen.has(this.key(b.ox, b.oy)) && this.passable(b.ox, b.oy)).map(b => {
+      const s = this.structureAt(b.x, b.y);
+      // un muro, o el mueble que alguien puso tapando el único paso (un altar delante de la puerta encerró a un rey en su dormitorio)
+      if (s) return !STRUCTURES[s.type].natural && !["stairs", "stairs_up", "tomb"].includes(s.type) && !Object.values(this.chests[this.key(b.x, b.y)] || {}).some(n => n > 0) && this.demolishRight(agent, b.x, b.y, s) ? { x: b.x, y: b.y, type: s.type, do: "demolish" } : null;
+      const t = this.tile(b.x, b.y), pico = agent.inventory.pickaxe;
+      return DIGGABLE[t] && (["rock", "wet_rock"].includes(t) || pico) ? { x: b.x, y: b.y, type: this.tile(b.x, b.y), do: "dig" } : null;
+    }).filter(Boolean);
+    const muro = b => ["wall", "brick_wall"].includes(b.type) ? 1 : 0; // antes un mueble que la pared de un cuarto
+    return abre.sort((p, r) => muro(p) - muro(r) || dist(p, f) - dist(r, f))[0] || null;
+  }
   // Por qué puede derribar esa construcción: "propia", "fortaleza" o "encerrado" (si es uno de los muros que lo encierran); o null.
   demolishRight(agent, x, y, s) {
     if (s.by === agent.name) return "propia";
@@ -3027,6 +3153,7 @@ export class World {
     // primero caminar (con una pierna herida, un paso cada dos ticks)
     if (t.path && t.path.length) {
       if ((limps(a) || this.tile(a.x, a.y) === "marsh") && this.tick % 2) return; // con una pierna herida o en el barro, un paso cada dos ticks
+      if (t.path[0][0] === a.x && t.path[0][1] === a.y) { t.path.shift(); if (!t.path.length) return; } // ya lo corrieron hasta ahí
       const [nx, ny] = t.path[0];
       if (!this.passable(nx, ny)) { a.task = null; a.lastResult = "El camino quedó bloqueado; te detuviste."; return; }
       if (this.occupied(nx, ny) && t.path.length > 1) {
@@ -3036,6 +3163,9 @@ export class World {
         const goal = t.tx != null ? { x: t.tx, y: t.ty } : { x: t.path.at(-1)[0], y: t.path.at(-1)[1] };
         const p = this.path(a, goal, t.type !== "move", false, 4000, true);
         if (p) { t.path = p; return; }
+        // en un pasillo o una escalera de una casilla no hay por dónde esquivar: se dan paso (cambian de lugar)
+        const o = this.agentAt(nx, ny);
+        if (o && !(o.task?.type === "sleep" && this.structureAt(nx, ny)?.type === "bed")) { [a.x, a.y, o.x, o.y] = [o.x, o.y, a.x, a.y]; t.path.shift(); return; }
         a.task = null; a.lastResult = "Hay alguien bloqueando el camino; te detuviste."; return;
       }
       if (this.occupied(nx, ny)) { t.path = []; } // ya estás al lado, alcanza
@@ -3326,7 +3456,10 @@ export class World {
       const work = this.workFor(f, agent);
       if (work) myFortress.work = work;
       const rs = this.reservesOf(f);
-      if (rs.length) myFortress.reserves = rs.map(r => ({ need: r.need, item: r.item, have: r.have, want: r.want }));
+      if (rs.length) myFortress.reserves = rs.map((r, i) => ({ need: r.need, item: r.item, have: r.have, want: r.want, ...(!i && r.item !== "comida" && (c => c && { chest: c })(this.materialesDe(f, r.item, agent))) }));
+      // las estaciones de la casa que no tiene a la vista (en otro piso o lejos): para fabricar, va hasta ahí
+      const lejos = Object.entries(this.stationsOf(f)).filter(([t]) => t !== "campfire" && !nearbyStructures.some(s => s.type === t));
+      if (lejos.length) myFortress.stations = Object.fromEntries(lejos);
       const cv = f.caravan && this.civs.find(c => c.id === f.caravan.civ);
       if (cv) myFortress.caravan = { from: cv.name, sells: f.caravan.goods, likes: kindOf(cv).buys, leaves_day: Math.floor(f.caravan.until / TICKS_PER_DAY) + 1 };
       const tc = f.tribute && this.civs.find(c => c.id === f.tribute.civ);

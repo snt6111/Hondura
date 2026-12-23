@@ -23,6 +23,8 @@ export const FICHAS = [
     text: "Estás herido: treat con bandage para cortes (venda de lino: 2 fiber, sin taller), splint para fracturas y salve para infecciones. Te sale mejor si te trata otro, y dormir en cama cura el doble. La casa guarda vendas en el cofre." },
   { id: "pueblo_crece", when: (o, ctx) => !!ctx.reino && o.my_fortress?.your_role === "cabecilla" && /Falta: /.test(o.my_fortress?.newcomers || ""),
     text: "Tu pueblo crece solo si hay una cama libre en un cuarto cerrado (plano dormitorio), comida guardada en el cofre (el recién llegado se la come) y lugar en tu etapa (my_fortress.stage dice qué falta para la próxima)." },
+  { id: "bajo_tierra", when: o => !!o.my_fortress?.territory?.below && !["ore", "copper_ore", "ingot"].some(k => o.my_fortress.inventory?.[k] > 0),
+    text: "Tu escalera llega a la roca y no hay metales guardados: marcá plano galeria, o mandá un minero a una veta de territory.below con lugar. Abajo, si hay una brava, que vaya un guardia." },
   { id: "enfermo", when: o => !!o.you?.sick,
     text: "Estás enfermo y trabajás más lento: dormí en una cama o pedí que te traten con salve. La gripe se contagia al que esté al lado." },
   { id: "comida", when: (o, ctx) => (o.you?.hunger || 0) >= 40 && !hasFood(o, ctx.food),

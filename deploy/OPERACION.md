@@ -74,7 +74,7 @@ fly machine start 80e6e50a151e28 --app hondura-enanos-axon
 
 También se puede desde fly.io: entrás a la app, vas a **Machines**, tocás los tres puntitos de la máquina y elegís **Stop** o **Start**.
 
-Ojo: **cualquier merge a `main` vuelve a prender las dos máquinas**, porque publica de nuevo. Cambiar un secreto (`fly secrets set`) también prende la app que tocaste.
+Ojo: **un merge a `main` publica, pero no prende una máquina apagada**. El 23/12/2026 la publicación de la PR 55 terminó bien y el mundo siguió sin responder: en el registro no aparece el arranque de la máquina. Se prende con Start, como arriba. Si las máquinas están prendidas, el merge las reinicia con la versión nueva. Cambiar un secreto (`fly secrets set`) también prende la app que tocaste.
 
 Con las máquinas apagadas, los discos siguen cobrando unos centavos por mes.
 
@@ -112,7 +112,7 @@ No hace falta publicar a mano. Cada vez que se aprueba una PR (o sea, que algo e
 2. publica el mundo, solo si cambió su código (`src/`), su página (`public/`), la guía (`AGENTS.md`), el `README.md`, el `Dockerfile` o `fly.toml`;
 3. si salió bien, publica los enanos, solo si cambió `agents/`, `Dockerfile.agents` o `fly.agents.toml`;
 4. si cambiaron las reglas o la guía del mundo pero no los enanos, los reinicia (sin publicarlos) para que las lean de nuevo, porque las leen solo al arrancar;
-5. las dos apps quedan prendidas.
+5. las dos apps quedan en la versión nueva: prendidas si ya lo estaban (una apagada sigue apagada).
 
 Un cambio en `package.json` o `package-lock.json` publica las dos. Un cambio que solo toca documentación (`deploy/`, `CLAUDE.md`) no publica nada. Lanzado a mano con **Run workflow**, publica las dos, como antes.
 
@@ -239,12 +239,13 @@ En el registro, el trabajo del capataz sale como `(capataz: …)` y se cuenta en
 
 ## PR pendientes (al 22/12/2026)
 
-De la 14 a la 54 ya están todas unidas. El plan de fortalezas, sociedad, arte y ejército va en 4 PR, para aprobar en orden (la guerra entre reinos quedó en pausa):
+De la 14 a la 54 ya están todas unidas. El plan de fortalezas, sociedad, arte y ejército va en 5 PR, para aprobar en orden (la guerra entre reinos quedó en pausa):
 
-1. **Fortalezas de verdad** (esta): cuartos cerrados con función, obras que el pueblo levanta solo, murallas, puertas de la casa, etapas de aldea a reino, y el rey que ve su territorio, manda a lugares y se entera de si sus órdenes se cumplieron. No pide secretos ni reiniciar el mapa: las casas de hoy marcan su primer dormitorio al publicarse, y hasta terminarlo las camas al aire libre rinden como el suelo. Después de unirla conviene mirar en la crónica de la web cuándo se marca y se termina cada obra y cuándo un pueblo sube de etapa, y en `fly logs --app hondura-enanos-axon`, `obra:` y `sitiado`.
-2. Sociedad: vínculos, charlas, fiestas, entierros, hijos e ideal del reino. Todavía no está hecha.
-3. Arte: obras sobre lo que pasó de verdad. Todavía no está hecha.
-4. Ejército contra los pueblos vecinos. Todavía no está hecha.
+1. **Fortalezas de verdad** (PR 55): cuartos cerrados con función, obras que el pueblo levanta solo, murallas, puertas de la casa, etapas de aldea a reino, y el rey que ve su territorio, manda a lugares y se entera de si sus órdenes se cumplieron. No pide secretos ni reiniciar el mapa: las casas de hoy marcan su primer dormitorio al publicarse, y hasta terminarlo las camas al aire libre rinden como el suelo. Después de unirla conviene mirar en la crónica de la web cuándo se marca y se termina cada obra y cuándo un pueblo sube de etapa, y en `fly logs --app hondura-enanos-axon`, `obra:` y `sitiado`.
+2. **Fortalezas bajo tierra**: escalera de la casa, cuartos tallados en la roca, galerías hasta las vetas, herrería con herramientas para los que construyen, y el rey que ve las vetas de cada piso. No pide secretos ni reiniciar el mapa: las casas de hoy marcan su escalera cuando tienen dormitorio y depósito.
+3. Sociedad: vínculos, charlas, fiestas, entierros, hijos e ideal del reino. Todavía no está hecha.
+4. Arte: obras sobre lo que pasó de verdad. Todavía no está hecha.
+5. Ejército contra los pueblos vecinos. Todavía no está hecha.
 
 La lista al día está en la pestaña **Pull requests** del repo.
 
