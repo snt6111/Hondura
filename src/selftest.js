@@ -1442,6 +1442,14 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   { const psr = newPilotState(), oo = g.observe(A); pilot(oo, psr, { food: {}, weapons: {} }); assert.notEqual(pilot(oo, psr, { food: {}, weapons: {} })?.why, r.why, "si no le sale, no insiste"); }
   for (let i = 0; i < 15; i++) g.step();
   assert.ok(g.path(A, c, true), "ya puede volver"); assert.equal(g.observe(A).needs_near?.salida, undefined);
+  // encerrado al lado del centro de su casa por un altar delante de la puerta: saca el altar, no rompe la pared del cuarto
+  const E = { x: c.x - 3, y: c.y };
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) g.structures[g.key(E.x + dx, E.y + dy)] = { type: "wall", by: "otro", hp: 60 };
+  const pu = g.key(E.x + 1, E.y); g.structures[pu] = { type: "altar", by: "otro", hp: 60 };
+  place(A, E.x, E.y); A.task = null; A.hunger = 70;
+  assert.deepEqual(g.observe(A).needs_near?.salida?.use, [{ action: "demolish", args: { x: E.x + 1, y: E.y } }], "el mueble primero");
+  assert.ok(g.act(A, "demolish", { x: E.x + 1, y: E.y }).ok); for (let i = 0; i < 25; i++) { A.hunger = 0; g.step(); }
+  assert.ok(!g.structures[pu], "y sale");
 }
 
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);

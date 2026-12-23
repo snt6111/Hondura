@@ -18,7 +18,7 @@ export const NEEDS = {
   animo: "levantar el ánimo",
   refugio: "esconderse de una criatura brava",
   curacion: "tratar una herida que sangra o se infectó (con lo que pide: venda, tablilla o ungüento)",
-  salida: "volver a pasar a tu casa cuando un muro o la roca te dejó afuera",
+  salida: "volver a pasar a tu casa cuando un muro, un mueble o la roca te cierra el paso",
 };
 // Las que no cubre una estructura que las declare: opcion(w, a) devuelve lo mismo que arma needsNear para las demás, o null.
 export const OTRAS = {

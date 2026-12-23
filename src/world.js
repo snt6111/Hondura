@@ -3077,7 +3077,7 @@ export class World {
     const seen = new Set([this.key(agent.x, agent.y)]), q = [[agent.x, agent.y]], borde = [];
     for (let i = 0; i < q.length; i++) {
       const [x, y] = q[i];
-      if (q.length > max || dist({ x, y }, f) <= 2) return null;
+      if (q.length > max) return null; // hay por dónde andar: no está encerrado
       for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
         const nx = x + dx, ny = y + dy, k = this.key(nx, ny);
         if (seen.has(k) || !this.inBounds(nx, ny)) continue;
@@ -3087,11 +3087,13 @@ export class World {
     }
     const abre = borde.filter(b => this.inBounds(b.ox, b.oy) && !seen.has(this.key(b.ox, b.oy)) && this.passable(b.ox, b.oy)).map(b => {
       const s = this.structureAt(b.x, b.y);
-      if (s) return ["wall", "brick_wall"].includes(s.type) && this.demolishRight(agent, b.x, b.y, s) ? { x: b.x, y: b.y, type: s.type, do: "demolish" } : null;
+      // un muro, o el mueble que alguien puso tapando el único paso (un altar delante de la puerta encerró a un rey en su dormitorio)
+      if (s) return !STRUCTURES[s.type].natural && !["stairs", "stairs_up", "tomb"].includes(s.type) && !Object.values(this.chests[this.key(b.x, b.y)] || {}).some(n => n > 0) && this.demolishRight(agent, b.x, b.y, s) ? { x: b.x, y: b.y, type: s.type, do: "demolish" } : null;
       const t = this.tile(b.x, b.y), pico = agent.inventory.pickaxe;
       return DIGGABLE[t] && (["rock", "wet_rock"].includes(t) || pico) ? { x: b.x, y: b.y, type: this.tile(b.x, b.y), do: "dig" } : null;
     }).filter(Boolean);
-    return abre.sort((p, r) => dist(p, f) - dist(r, f))[0] || null;
+    const muro = b => ["wall", "brick_wall"].includes(b.type) ? 1 : 0; // antes un mueble que la pared de un cuarto
+    return abre.sort((p, r) => muro(p) - muro(r) || dist(p, f) - dist(r, f))[0] || null;
   }
   // Por qué puede derribar esa construcción: "propia", "fortaleza" o "encerrado" (si es uno de los muros que lo encierran); o null.
   demolishRight(agent, x, y, s) {
