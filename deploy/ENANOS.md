@@ -38,6 +38,8 @@ En total, **unos USD 0,20 a 0,45 más por mes**. El tope sigue en 300 y la reser
 
 **Gasto de la sociedad** (misma cuenta): la guía y las herramientas suman unos 900 tokens a la parte fija → USD 0,08; cada turno suma unos 50 tokens (ánimo de la casa, lazos, qué falta para una fiesta) y hasta 130 en el peor caso → USD 0,05 a 0,12. En total, **unos USD 0,13 más por mes, 0,20 como mucho**. Los seguidores charlan, festejan y entierran por reglas, sin llamar al modelo.
 
+**Gasto del arte** (misma cuenta): unos 500 tokens más en la parte fija → USD 0,05; cada turno suma unos 35 tokens y hasta 65 en el peor caso → USD 0,03 a 0,06. En total, **unos USD 0,08 más por mes, 0,11 como mucho**. Los seguidores hacen las obras por reglas, sin llamar al modelo.
+
 **Qué va en la parte fija:** la leyenda del mapa, las recetas (una línea por receta: lo que entra, lo que sale y la estación), para qué sirve cada objeto y cada estructura, y la guía (`AGENTS.md`). Las pruebas (`npm test`) fallan si recetas, objetos, estructuras y leyenda juntos pasan de 7.000 caracteres.
 
 ## Cómo aprenden
@@ -62,6 +64,7 @@ Cada enano tiene **memoria propia**, que se guarda en el disco de la app y sobre
    - **Sitiados.** Con una criatura rondando el refugio se sigue comiendo y durmiendo; si no queda comida, salen a pelear antes de morirse de hambre.
    - **Cómo rindió en las pruebas** (`npm run simular`, 20 días, cuatro mapas, sin IA; juego de antes → con fortalezas → con bajo tierra): vivos al final 70 → 102 → 120; muertes 23 → 22 → 18; por hambre o agotamiento 2 → 3 → 0. Cada corrida sale distinta, así que una diferencia de pocas muertes es un empate. Casi todas las muertes son por criaturas en la superficie; las armas para todos llegan con el bloque del ejército.
    - **Con sociedad** (los mismos cuatro mapas): vivos 108, muertes 11, por hambre o agotamiento 0; el ánimo medio pasó de 47 a 73; quedaron 22 parejas y nacieron 20.
+   - **Con arte** (los mismos cuatro mapas): vivos 126, muertes 22, por hambre o agotamiento 1, ánimo medio 68; hicieron 30 obras y cantaron 26 veces.
 5. **Necesidades.** El piloto de cada enano (rey o seguidor) cubre el descanso, la comida, el calor y el ánimo con lo que el mundo le marca en `needs_near`: la cama de su fortaleza, un cofre con comida, un fogón para cocinar lo que lleva, un fuego, una mesa o un altar. No gasta llamadas.
 6. **Heridas.** Si una herida sangra o se infectó (`you.treat_with`), el piloto la trata enseguida y sin modelo: con lo que pide encima se trata solo; si no, va al cofre de la casa, saca una venda y se trata (`needs_near.curacion`); si no hay, se acuesta en una cama. El capataz repone la **reserva de vendas** de la casa (una por miembro, mínimo 2), con vendas de lino si no hay taller: va justo después de la comida en las prioridades y, con la reserva completa, no hace nada. Si la casa tiene una cama libre, también guarda comida hasta tener los 10 que hacen falta para recibir a alguien nuevo, y si ya tiene esa comida pero ninguna cama libre, construye otra cama (cuesta 4 tablas). Así el pueblo crece solo mientras haya madera y comida. En los logs: `herida: tratarse`, `herida: buscar` y `reserva de la casa`.
 
