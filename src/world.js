@@ -23,7 +23,7 @@ import { CUARTOS, PLANOS, ETAPAS, MIEMBROS_MAX, MURALLA_R, MAX_OBRAS, REINTENTO,
 import { parteTerritorio } from "./territorio.js";
 import { HOME_STEPS, HOME_HONOR, FOUND_MERITS, JOIN_MERITS, HOME_FOOD, HOME_BED_ENERGY, HOME_SLEEP_MOOD, NO_HOME, FOUND_KING_TEXT } from "./hogar.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, trainCost, trainGain, estimaOf, rankOf, titleOf, baseOf, progressOf, currentGoal, isLastOfChain } from "./merits.js";
-import { acercar, trato, puedeCharlar, companiaDe, charlaTerminada, fiestaPara, faltaFiesta, empezarFiesta, sociedadStep, sociedadDay, sociedadView, idealDa, ponerIdeal, padresPosibles, lealtad, lazosDe, IDEALES, IDEAL_CADA, CHARLA_CADA, CHARLA_TICKS } from "./sociedad.js"; // trato, charlas, fiestas, entierros e ideal
+import { acercar, trato, puedeCharlar, companiaDe, charlaTerminada, fiestaPara, faltaFiesta, empezarFiesta, sociedadStep, sociedadDay, sociedadView, idealDa, ponerIdeal, padresPosibles, LUGAR_HIJOS, lealtad, lazosDe, IDEALES, IDEAL_CADA, CHARLA_CADA, CHARLA_TICKS } from "./sociedad.js"; // trato, charlas, fiestas, entierros e ideal
 import { needsNear } from "./necesidades.js"; // cada estructura dice qué necesidad cubre (serves) y el mundo arma la más cercana
 
 // El mundo grande: cada piso mide 256×256 casillas y se arma solo a partir de la semilla, por zonas de 32×32
@@ -963,7 +963,8 @@ export class World {
   comidaLlegada(f) { return Math.ceil(LLEGADA_COMIDA * idealDa(f, "llegada")); }
   // ¿Puede recibir a alguien nuevo? { ok, why, beds, free_beds, food, food_needed }
   arrivalStatus(f) {
-    const beds = bedsIndoors(this.roomsOf(f)), MAX = this.maxMembersOf(f); // solo cuentan las camas en un cuarto cerrado
+    // solo cuentan las camas en un cuarto cerrado; el hijo de una pareja de la casa entra aunque esté completa
+    const beds = bedsIndoors(this.roomsOf(f)), MAX = this.maxMembersOf(f) + (padresPosibles(this, f) ? LUGAR_HIJOS : 0);
     const free = beds - f.members.length, food = this.storedFood(f), pide = this.comidaLlegada(f);
     const wait = f.lastArrival != null ? f.lastArrival + LLEGADA_CADA - this.tick : 0;
     const why = f.members.length >= MAX ? `está completa (${MAX} miembros en esta etapa)` : free <= 0 ? `no tiene cama libre (${beds} camas en cuartos cerrados, ${f.members.length} miembros): hace falta otro dormitorio (plano dormitorio)`

@@ -12,7 +12,7 @@ import { feel, MOOD_START } from "./mood.js";
 import { reservada } from "./cuartos.js";
 
 export const TRATO_MAX = 20;
-export const TRATO_POR = { charla: 2, fiesta: 1, regalo: 1, cura: 3, ensena: 2 };
+export const TRATO_POR = { charla: 3, fiesta: 1, regalo: 1, cura: 3, ensena: 2 };
 export const GRADOS = [ // de mayor a menor
   { key: "pareja", min: 14, use: "con una cama libre y comida guardada, el que llega a la casa puede nacer como su hijo" },
   { key: "amigo", min: 7, use: "charlar con un amigo levanta más el ánimo; si muere, duele más" },
@@ -21,6 +21,7 @@ export const GRADOS = [ // de mayor a menor
 export const CHARLA_CADA = 72, CHARLA_TICKS = 4, CHARLA_LEJOS = 12;
 export const FIESTA_CADA = 3 * 144, FIESTA_TICKS = 18, FIESTA_ANIMO = 12;
 export const HIJO_CADA = 5 * 144;
+export const LUGAR_HIJOS = 2; // cuántos hijos entran en una casa completa: sin esto la casa se llenaba de forasteros antes de que hubiera parejas
 export const IDEAL_CADA = 5 * 144;
 export const DESCONTENTO = 30, LEAL = 75;
 
@@ -77,7 +78,7 @@ export function companiaDe(w, a) {
   const f = w.fortressOf(a);
   if (!f || (a.charla ?? -1e9) + CHARLA_CADA > w.tick || a.hunger >= 60 || a.energy <= 20) return null;
   const d = b => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
-  const b = vivos(w, f).filter(b => puedeCharlar(w, a, b) && d(b) <= CHARLA_LEJOS).sort((p, q) => d(p) - trato(a, p) / 2 - d(q) + trato(a, q) / 2)[0];
+  const b = vivos(w, f).filter(b => puedeCharlar(w, a, b) && d(b) <= CHARLA_LEJOS).sort((p, q) => d(p) - trato(a, p) - d(q) + trato(a, q))[0];
   return b ? { type: b.name, x: b.x, y: b.y, dist: d(b), use: [{ action: "charlar", args: { with: b.name } }] } : null;
 }
 export function charlaTerminada(w, a, b) {

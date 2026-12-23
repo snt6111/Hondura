@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, AYUDA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
 import { missingOf, cellsOf, CUARTOS, PLANOS, ETAPAS, roomAt, quedaAbierto } from "./cuartos.js";
 import { validate as valida } from "./actions.js";
-import { IDEALES, GRADOS, trato, acercar, lealtad, sociedadStep } from "./sociedad.js";
+import { IDEALES, GRADOS, TRATO_POR, trato, acercar, lealtad, sociedadStep } from "./sociedad.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -1480,7 +1480,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.equal(r.act, "charlar", "el piloto va a charlar solo"); assert.ok(g.act(P, r.act, r.args).ok);
   correr(12);
   const otro = g.findAgent(r.args.with);
-  assert.equal(trato(P, otro), 2, "charlar los acerca"); assert.equal(trato(otro, P), 2, "a los dos");
+  assert.equal(trato(P, otro), TRATO_POR.charla, "charlar los acerca"); assert.equal(trato(otro, P), TRATO_POR.charla, "a los dos");
   assert.match(P.lastResult, /^Charlaste con/); assert.ok(g.log.some(e => e.type === "charla"), "queda en el registro");
   assert.match(g.act(P, "charlar", { with: "Rufa" }).message, /esperá medio día/);
   assert.match(g.act(J, "charlar", { with: "Nadie" }).message, /No hay nadie/);
@@ -1525,6 +1525,13 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   // hijos: el que llega a una casa con una pareja nace como su hijo
   for (let i = 0; i < 3; i++) cuartoDeCamas(g, f, "Jara"); f.etapa = 2;
   g.chests[k] = { stew: 60 };
+  { // con la casa completa no entra un forastero, pero sí el hijo de una pareja
+    const m = f.members, etapa = f.etapa, par = P.pareja, llenos = g.maxMembersOf(f);
+    f.members = [...m, ...Array.from({ length: llenos - m.length }, (_, i) => `x${i}`)];
+    assert.doesNotMatch(g.arrivalStatus(f).why || "", /está completa/, "hay lugar para un hijo");
+    P.pareja = null; Q.pareja = null; assert.match(g.arrivalStatus(f).why, /está completa/, "sin pareja, no");
+    P.pareja = Q.id; Q.pareja = P.id; f.members = m; f.etapa = etapa; assert.equal(par, Q.id);
+  }
   const llega = g.join("Lino", "", { vocation: "cazador", llegada: "Jaral" }); assert.ok(llega.id, llega.error);
   const L = g.agents[llega.id];
   assert.deepEqual(L.parents.slice().sort(), ["Paco", "Quima"]); assert.ok(P.children.includes(L.id)); assert.ok(g.log.some(e => e.type === "birth"));
