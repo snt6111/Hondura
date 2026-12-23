@@ -1,6 +1,6 @@
 // Prueba rápida de las reglas sociales, sin servidor: node src/selftest.js
 import assert from "node:assert/strict";
-import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
+import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, AYUDA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
 import { missingOf, cellsOf, CUARTOS, PLANOS, ETAPAS, roomAt, quedaAbierto } from "./cuartos.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
 import fs from "node:fs";
@@ -1400,6 +1400,17 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.throws(() => g.join("Otro Más", "", { llegada: "Casa Prueba" }), /acaba de llegar/, "y una llegada cada tanto");
   g.tick += LLEGADA_CADA;
   assert.ok(g.join("Otro Más", "", { llegada: "Casa Prueba" }).id, "pasado el rato, llega otro");
+  { // una casa con pocos sobrevivientes no queda trabada para siempre: va un voluntario, sin cama ni comida, pero tarda
+    const m = F.members, la = F.lastArrival, t = g.tick, cof = { ...g.chests[g.key(ck.x, ck.y)] };
+    F.members = [A.id]; g.chests[g.key(ck.x, ck.y)] = {};
+    assert.match(g.arrivalStatus(F).why, /en \d+ ticks viene un voluntario/, "dice cuánto falta para que venga alguien a ayudar");
+    g.tick = F.lastArrival + AYUDA_CADA;
+    const v = g.agents[g.join("Voluntario", "", { llegada: "Casa Prueba" }).id];
+    assert.equal(v.fortress, F.key, "el voluntario entra a la casa sin cama libre ni comida guardada");
+    assert.ok(g.log.some(e => e.type === "llegada" && /quedaban pocos/.test(e.text)), "el registro dice por qué vino");
+    assert.ok(!g.arrivalStatus(F).ok, "el próximo tarda");
+    delete g.agents[v.id]; F.members = m; F.lastArrival = la; g.tick = t; g.chests[g.key(ck.x, ck.y)] = cof;
+  }
   // territorio que crece con el renombre del pueblo, dueño de cada cofre por territorio e inventario de la casa
   assert.equal(g.radiusOf(F), 10, "arranca con radio 10");
   A.renown = 45; g.tick++;

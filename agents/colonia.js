@@ -343,13 +343,13 @@ async function mantenerPueblo(P) {
         }
         porQue = null;
         fs.writeFileSync(path.join(STATE, `${slug(s.name)}.json`), JSON.stringify({ token: j.token, base: BASE }));
-        console.log(`[reino] ${s.name} llegó a vivir a ${casa} (cama libre y comida guardada).`);
+        console.log(`[reino] ${s.name} llegó a vivir a ${casa}.`);
       } else r.fundadores++;
       nombresTomados.add(s.name.toLowerCase());
       r.seguidores.push(s);
       P.save();
       console.log(`[reino] ${s.name} (${s.rasgo}) se suma al pueblo de ${r.rey.name} como ${s.papel}${falta === "llegada" ? " (llegada)" : ""}.`);
-      P.diario.push(falta === "llegada" ? `${s.name} (${s.rasgo}) llegó a vivir a mi casa como ${s.papel}: había cama libre y comida guardada.` : `${s.name} (${s.rasgo}) se sumó a mi pueblo como ${s.papel}.`);
+      P.diario.push(falta === "llegada" ? `${s.name} (${s.rasgo}) llegó a vivir a mi casa como ${s.papel}.` : `${s.name} (${s.rasgo}) se sumó a mi pueblo como ${s.papel}.`);
       seguidorLoop(P, s);
       await pausa(5000);
       continue;

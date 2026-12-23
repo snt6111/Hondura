@@ -118,7 +118,9 @@ RESOURCES.water.extra = { snow: null }; // la nieve se derrite en la mano: agua 
 // de dónde sale un recurso: la casilla principal primero y después las demás
 export const sourceTiles = res => [res.tile, ...Object.keys(res.extra || {})];
 RESOURCES.stone.dig = true;
-const DIGGABLE = { rock: "stone", wet_rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
+// piedra suelta del pedregal, sin pico: una casa lejos de la roca levanta igual sus muros. Queda tierra, y tarda en volver a asomar.
+RESOURCES.stone.extra = { gravel: { to: "dirt", after: 600 } };
+export const DIGGABLE = { rock: "stone", wet_rock: "stone", ore: "ore", copper_ore: "copper_ore", tin_ore: "tin_ore", coal_seam: "coal", silver_ore: "silver_ore", gem_vein: "rough_gem" };
 
 // Comida: cuánto baja el hambre.
 export const FOOD = { fish: 20, dirty_water: 5, berries: 15, meal: 45, water: 5, meat: 20, stew: 60, tuber: 25, mushroom: 20, smoked_meat: 18, brew: 10, salted_meat: 18, milk: 10, egg: 15, cheese: 40 };
@@ -306,6 +308,9 @@ export const ZONA_RADIO = 8, ZONA_DIAS = 3;
 // miembros) y LLEGADA_COMIDA de comida de verdad en sus cofres, que se gasta al recibir al recién llegado. Como mucho una
 // llegada cada LLEGADA_CADA ticks por casa. Así crecer es una decisión: cuesta tablas (la cama) y comida guardada.
 export const LLEGADA_COMIDA = 10, LLEGADA_CADA = TICKS_PER_DAY / 2;
+// Voluntarios: a una casa que quedó con menos de POCOS miembros no le dan las manos para levantar un dormitorio, y sin él no
+// llegaba nadie nunca más. A esa casa va alguien a ayudar sin pedir cama ni comida, pero tarda: uno cada AYUDA_CADA ticks.
+export const POCOS = 3, AYUDA_CADA = 3 * TICKS_PER_DAY;
 // Reservas de la casa: lo que conviene tener guardado en los cofres para cubrir una necesidad sin salir a buscarlo.
 // por: unidades por miembro, min: como mínimo. El capataz las repone solo (agents/capataz.js, reserveJob).
 export const RESERVAS = { curacion: { item: "bandage", por: 1, min: 2, desc: "vendas para cortar un sangrado" },
@@ -957,7 +962,9 @@ export class World {
     const wait = f.lastArrival != null ? f.lastArrival + LLEGADA_CADA - this.tick : 0;
     const why = f.members.length >= MAX ? `está completa (${MAX} miembros en esta etapa)` : free <= 0 ? `no tiene cama libre (${beds} camas en cuartos cerrados, ${f.members.length} miembros): hace falta otro dormitorio (plano dormitorio)`
       : food < LLEGADA_COMIDA ? `tiene ${food} de comida guardada y para recibir a alguien hacen falta ${LLEGADA_COMIDA} en el cofre (deposit)` : wait > 0 ? `acaba de llegar alguien: faltan ${wait} ticks` : null;
-    return { ok: !why, why, beds, free_beds: Math.max(0, free), food, food_needed: LLEGADA_COMIDA };
+    const falta = f.members.length && f.members.length < POCOS ? Math.max(f.lastArrival ?? 0, f.tick) + AYUDA_CADA - this.tick : null;
+    if (why && falta != null && falta <= 0) return { ok: true, why: null, ayuda: true, beds, free_beds: Math.max(0, free), food, food_needed: LLEGADA_COMIDA };
+    return { ok: !why, why: why && falta != null ? `${why}; como son pocos, en ${falta} ticks viene un voluntario igual` : why, beds, free_beds: Math.max(0, free), food, food_needed: LLEGADA_COMIDA };
   }
   // Dónde está cada estación de la casa, en el piso que sea: { forge: { x, y } } (la más cercana al centro).
   stationsOf(f) {
@@ -1335,11 +1342,13 @@ export class World {
     const heirFort = opts.heirOf?.diedIn && this.fortresses[opts.heirOf.diedIn];
     const heirHome = heirFort && heirFort.members.length < this.maxMembersOf(heirFort) ? heirFort : null;
     // llegada a una casa (solo la colonia la pide): cama libre y comida guardada, que se gasta al recibirlo
+    let ayuda = false;
     const arrival = opts.llegada ? this.fortresses[String(opts.llegada).toLowerCase()] : null;
     if (opts.llegada) {
       if (!arrival) throw new Error("No existe esa fortaleza.");
       const g = this.arrivalStatus(arrival);
       if (!g.ok) throw new Error(`${arrival.name} no puede recibir a nadie todavía: ${g.why}.`);
+      ayuda = !!g.ayuda;
     }
     const home = birth ? (parents.find(p => p.alive) || birth) : heirHome ? { x: heirHome.x, y: heirHome.y } : arrival ? { x: arrival.x, y: arrival.y } : this.spawn;
     const spot = this.arrivalSpot(home);
@@ -1385,13 +1394,13 @@ export class World {
       this.chronicle(opts.heirOf, `Su heredero/a es ${name}.`);
     }
     if (arrival) {
-      const eaten = this.takeStoredFood(arrival, LLEGADA_COMIDA);
+      const eaten = ayuda ? {} : this.takeStoredFood(arrival, LLEGADA_COMIDA), causa = ayuda ? "quedaban pocos y vino a ayudar" : "había cama libre y comida guardada";
       arrival.lastArrival = this.tick; arrival.arrivals = (arrival.arrivals || 0) + 1;
       arrival.members.push(id); a.fortress = arrival.key; a.memberSince = this.tick; (a.joinedForts ||= []).push(arrival.key);
-      for (const mid of arrival.members) if (mid !== id && this.agents[mid]?.alive) this.notify(this.agents[mid], `${name} llegó a ${arrival.name}: había cama libre y comida guardada (se gastaron ${fmtInv(eaten)}).`);
+      for (const mid of arrival.members) if (mid !== id && this.agents[mid]?.alive) this.notify(this.agents[mid], `${name} llegó a ${arrival.name}: ${causa}${ayuda ? "" : ` (se gastaron ${fmtInv(eaten)})`}.`);
       this.fortressLog(arrival, `${name} llegó a vivir a la casa.`);
       this.chronicle(a, `Llegó a vivir a ${arrival.name}.`);
-      this.emit("llegada", `${name} llegó a vivir a ${arrival.name}: había cama libre y comida guardada.`, { agent: id });
+      this.emit("llegada", `${name} llegó a vivir a ${arrival.name}: ${causa}.`, { agent: id, ayuda: ayuda || undefined });
     }
     if (birth) {
       this.births = this.births.filter(b => b !== birth);
