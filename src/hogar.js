@@ -2,8 +2,8 @@
 //
 // - Encargos de colonia: mientras alguien no tenga fortaleza, su encargo es fundarla (el de más estima entre los que
 //   andan sueltos) o unirse a la que ya existe. Van antes que los de oficio.
-// - Encargos de hogar: una vez adentro, la fortaleza pide lo básico de una casa, en orden: fogón, una cama por miembro,
-//   un cofre común con comida, una parcela sembrada y una puerta o un muro. Cada paso cumplido da méritos a todos los
+// - Encargos de hogar: una vez adentro, la fortaleza pide lo básico de una casa, en orden: fogón,
+//   un cofre común con comida, un dormitorio cerrado, una parcela sembrada, una sala y la muralla. Cada paso cumplido da méritos a todos los
 //   miembros y prestigio (honor) a la fortaleza. Lo cumplido queda cumplido aunque después se rompa algo.
 // - Ventajas de vivir adentro: se duerme mejor en una cama propia y el heredero de un miembro nace adentro, ya unido.
 //
@@ -17,12 +17,14 @@ export const HOME_BED_ENERGY = 3.2; // energía por tick durmiendo en una cama d
 export const HOME_SLEEP_MOOD = 4;   // ánimo extra por dormir en casa
 
 // Pasos del hogar, en orden. need(f) dice cuántos hacen falta; el mundo cuenta cuántos hay (src/world.js, homeStatus).
+// obra: el paso se cumple levantando un plano (src/cuartos.js); el capataz trabaja en la obra que marca el mundo.
 export const HOME_STEPS = [
   { key: "fogon", text: "Encendé un fogón dentro de la fortaleza (build campfire).", need: () => 1 },
-  { key: "camas", text: "Que haya una cama por miembro dentro de la fortaleza (build bed).", need: f => Math.max(1, f.members.length) },
   { key: "cofre", text: `Armá un cofre común dentro de la fortaleza y guardá ${HOME_FOOD} de comida (build chest y deposit).`, need: () => HOME_FOOD },
+  { key: "dormitorio", obra: true, text: "Que haya una cama por miembro en cuartos cerrados (obra dormitorio: my_fortress.work dice qué pieza va y dónde).", need: f => Math.max(1, f.members.length) },
   { key: "huerta", text: "Sembrá una parcela dentro de la fortaleza (build plot y plant).", need: () => 1 },
-  { key: "defensa", text: "Poné una puerta o un muro en la fortaleza (build door o wall).", need: () => 1 },
+  { key: "sala", obra: true, text: "Levantá una sala cerrada con mesa y altar (obra sala: my_fortress.work).", need: () => 1 },
+  { key: "muralla", obra: true, text: "Cerrá la muralla de la fortaleza con sus puertas (obra muralla: my_fortress.work).", need: () => 1 },
 ];
 
 // El encargo de un rey sin casa propia (empieza como el de fundar: el capataz lo reconoce por "Fundá la fortaleza").

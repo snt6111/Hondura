@@ -24,13 +24,13 @@ const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS || 400);
 // (el mismo en las dos apps de Fly). Con la clave, un enano entra aunque el mundo esté lleno (hasta COLONY_EXTRA lugares más),
 // y nadie más puede usar el nombre de un linaje de la colonia (COLONY_NAMES: Brasa, Brasa II, Brasa III…).
 const COLONY_KEY = process.env.COLONY_KEY || "";
-const COLONY_EXTRA = Number(process.env.COLONY_EXTRA || 16); // 3 reyes y sus seguidores (ver agents/reino.js), con margen
+const COLONY_EXTRA = Number(process.env.COLONY_EXTRA || 40); // 3 reyes con hasta 11 seguidores cada uno (ver agents/reino.js), con margen
 // La colonia trae su propio pueblo (los seguidores de cada rey, ver agents/reino.js): con la clave no usa el cupo de
 // habitantes nuevos por red (JOINS_PER_IP), sino uno propio y más alto, para que un reino nuevo no tarde horas en llegar.
-const COLONY_JOINS_PER_HOUR = Number(process.env.COLONY_JOINS_PER_HOUR || 24); // alcanza para entrar dos veces la colonia entera en una hora (por ejemplo, con un mapa nuevo)
-// Pedidos de la colonia (con su clave): cuentan aparte del límite por red (RATE_PER_10S), porque los 3 reyes y sus 9 seguidores
-// salen todos de la misma máquina y juntos hacen unos 25 a 40 pedidos cada 10 s.
-const COLONY_RATE_PER_10S = Number(process.env.COLONY_RATE_PER_10S || 120);
+const COLONY_JOINS_PER_HOUR = Number(process.env.COLONY_JOINS_PER_HOUR || 48); // alcanza para entrar dos veces la colonia entera en una hora (por ejemplo, con un mapa nuevo)
+// Pedidos de la colonia (con su clave): cuentan aparte del límite por red (RATE_PER_10S), porque los 3 reyes y sus seguidores
+// salen todos de la misma máquina y juntos hacen unos 25 a 40 pedidos cada 10 s con 12 habitantes, y unos 120 con los 36 de tres reinos completos.
+const COLONY_RATE_PER_10S = Number(process.env.COLONY_RATE_PER_10S || 240);
 const COLONY_NAMES = new Set(String(process.env.COLONY_NAMES || "").split(",").map(n => n.trim().toLowerCase()).filter(Boolean));
 const digest = s => crypto.createHash("sha256").update(String(s)).digest();
 const isColony = req => !!COLONY_KEY && crypto.timingSafeEqual(digest(req.headers["x-colony-key"] || ""), digest(COLONY_KEY));

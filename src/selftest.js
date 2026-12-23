@@ -1,6 +1,7 @@
 // Prueba rápida de las reglas sociales, sin servidor: node src/selftest.js
 import assert from "node:assert/strict";
 import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
+import { missingOf, cellsOf, CUARTOS, PLANOS, ETAPAS, roomAt, quedaAbierto } from "./cuartos.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,6 +16,10 @@ const w = World.create(123);
 const A = w.agents[w.join("Ama", "", { vocation: "constructor" }).id];
 const B = w.agents[w.join("Beto", "", { vocation: "excavador" }).id];
 const C = w.agents[w.join("Cira", "").id];
+// completa una obra de una vez (para las pruebas): cava lo que haya que cavar y pone cada pieza
+const levantar = (g, f, p) => { for (let i = 0; i < 3; i++) for (const c of missingOf(g, f, p)) if (c.do === "dig") g.setTile(c.x, c.y, "grass"); else g.structures[g.key(c.x, c.y)] = { type: c.do, by: "Ana", tick: g.tick, hp: 60 }; };
+// un dormitorio con dos camas y lugar para otra
+const cuartoDeCamas = (g, f, by) => { const p = g.addPlan(f, "dormitorio"); levantar(g, f, p); const ks = cellsOf(f, p).filter(c => c.pieza === "bed").map(c => g.key(c.x, c.y)); for (const k of ks.slice(2)) delete g.structures[k]; f.planos = []; g.tick++; return { otra: ks[2] }; };
 const place = (a, x, y) => { a.x = x; a.y = y; };
 const run = n => { for (let i = 0; i < n; i++) w.step(); };
 // poner a todos juntos en un lugar libre
@@ -423,6 +428,97 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.match(structuresBrief(r.structures), /door \(plank 2\): pasan habitantes, no criaturas/, "la puerta explica que frena a las criaturas");
 }
 
+// cuartos, planos y etapas (src/cuartos.js): cada uno dice para qué sirve y tiene un efecto que el mundo usa
+{
+  for (const [k, c] of Object.entries(CUARTOS)) {
+    assert.ok(c.use && c.has.length, `el cuarto ${k} dice para qué sirve`);
+    assert.ok(Object.keys(c.da).every(e => ["descanso", "animo", "conserva", "trabajo"].includes(e)) && Object.keys(c.da).length, `el cuarto ${k} da un efecto que el mundo conoce`);
+    for (const h of c.has) assert.ok(STRUCTURES[h], `${h} existe`);
+  }
+  for (const [k, p] of Object.entries(PLANOS)) {
+    assert.ok(p.use, `el plano ${k} dice qué se levanta`);
+    if (!p.anillo) assert.ok(CUARTOS[k].has.some(h => p.muebles.some(m => m[0] === h)), `el plano ${k} da un cuarto de ese tipo`);
+  }
+  assert.ok(ETAPAS.every((e, i) => !i || e.max >= ETAPAS[i - 1].max), "cada etapa da lugar para igual o más gente");
+
+  const g = World.create(31);
+  const J = g.agents[g.join("Jara", "", { vocation: "constructor", reino: { name: "Jara", cargo: "rey" } }).id];
+  const c = g.nearest(g.spawn, (x, y) => levelOfY(y) === 0 && g.passable(x, y) && !g.structureAt(x, y), false, 30);
+  for (const k in g.creatures) delete g.creatures[k];
+  for (let dy = -14; dy <= 14; dy++) for (let dx = -14; dx <= 14; dx++) { g.setTile(c.x + dx, c.y + dy, "grass"); delete g.structures[g.key(c.x + dx, c.y + dy)]; }
+  place(J, c.x, c.y);
+  assert.ok(g.act(J, "found_fortress", { name: "Jaral", type: "bastion" }).ok);
+  const f = Object.values(g.fortresses)[0];
+  // el rey elige una obra; la acción inválida dice qué se puede
+  assert.match(g.act(J, "plano", { kind: "palacio" }).message, /dormitorio.*muralla/);
+  assert.ok(g.act(J, "plano", { kind: "dormitorio" }).ok);
+  const p = f.planos[0];
+  assert.equal(roomAt(g, p.x, p.y), null, "sin muros no es un cuarto");
+  // una mata o un árbol en el lugar de la obra se sacan con dig y después se construye
+  const w0 = missingOf(g, f, p).find(m => m.do === "wall"); g.setTile(w0.x, w0.y, "tree");
+  assert.ok(missingOf(g, f, p).some(m => m.do === "dig" && m.x === w0.x && m.y === w0.y), "un árbol en el medio hay que talarlo");
+  // lo que no es de la obra no se apoya en su lugar: se construye al lado
+  const w1 = missingOf(g, f, p).filter(m => m.do === "wall").at(-1); J.inventory.wood = 3;
+  const bf = g.act(J, "build", { structure: "campfire", x: w1.x, y: w1.y }); assert.ok(bf.ok && /es de una obra/.test(bf.message), bf.message);
+  assert.ok(!(J.task.tx === w1.x && J.task.ty === w1.y)); J.task = null;
+  const total = missingOf(g, f, p).length;
+  levantar(g, f, p); g.tick++;
+  assert.equal(missingOf(g, f, p).length, 0, `se levantaron las ${total} piezas`);
+  const room = roomAt(g, p.x, p.y);
+  assert.equal(room.type, "dormitorio"); assert.equal(room.cells.length, 9); assert.equal(room.items.bed, 6);
+  // si una criatura rompe un muro, deja de ser cuarto y esa pieza vuelve a faltar
+  const m0 = cellsOf(f, p).find(x => x.pieza === "wall"); const muro = g.structures[g.key(m0.x, m0.y)]; delete g.structures[g.key(m0.x, m0.y)];
+  assert.equal(roomAt(g, p.x, p.y), null, "con una esquina abierta entra cualquiera");
+  assert.deepEqual(missingOf(g, f, p), [{ do: "wall", x: m0.x, y: m0.y }]);
+  assert.equal(g.workFor(f, J).plan, "dormitorio", "y la casa la vuelve a pedir");
+  g.structures[g.key(m0.x, m0.y)] = muro;
+  // etapas: villa con dormitorio y depósito; fortaleza con sala y muralla; cada una da más lugar y territorio
+  const r0 = g.radiusOf(f);
+  for (const k of ["deposito", "sala", "muralla"]) { const q = g.addPlan(f, k); assert.ok(q, k); levantar(g, f, q); }
+  g.tick++; g.worksStep(); g.tick++; assert.equal(g.stageOf(f).name, "villa");
+  g.worksStep(); g.tick++; assert.equal(g.stageOf(f).name, "fortaleza");
+  assert.equal(g.maxMembersOf(f), 10); assert.equal(g.radiusOf(f), r0 + 2);
+  assert.match(g.observe(J).my_fortress.stage, /para ser reino falta 10 miembros/);
+  assert.ok(g.log.some(e => e.type === "etapa") && g.log.some(e => e.type === "obra"), "queda en el registro, para saber si lo usan");
+  // la puerta de la casa frena a los de afuera y no a los suyos
+  const Z = g.agents[g.join("Zeta", "").id];
+  place(Z, f.x, f.y - 12); assert.equal(g.path(Z, { x: f.x + 1, y: f.y }), null, "un extraño no pasa la muralla");
+  const Y = g.agents[g.join("Yuyo", "").id]; place(Y, f.x + 1, f.y); assert.ok(g.act(Y, "join_fortress", { name: "Jaral" }).ok); place(Y, f.x, f.y - 12);
+  assert.ok(g.path(Y, { x: f.x + 1, y: f.y }), "uno de la casa sí");
+  // parte del territorio: solo el que manda; recursos con su lado y lo que ven los suyos aunque él no lo vea
+  g.setTile(f.x - 11, f.y, "ore"); g.tick++;
+  const sp = g.species.findIndex(s => s.aggro >= 1 && !s.tame && s.traits.at(-1) !== "dócil");
+  const cr = g.spawnCreature(sp, f.x, f.y - 15); cr.asleep = false; g.discover(sp);
+  const parte = g.observe(J).my_fortress.territory;
+  assert.match(parte.resources, new RegExp(`ore \\(hierro\\) 1, oeste \\(${f.x - 11},${f.y}\\)`));
+  assert.match(parte.rooms, /1 dormitorio/);
+  assert.match(parte.seen?.[0] || "", /al norte.*la ve Yuyo/, JSON.stringify(parte));
+  assert.equal(g.observe(Y).my_fortress.territory, undefined, "un miembro común no lo recibe");
+  place(Y, f.x + 1, f.y); assert.equal(g.observe(J).my_fortress.territory.seen, undefined, "lo que nadie mira no figura");
+  // una obra no puede dejar encerrado un cuarto ni el centro de la casa: con agua alrededor de una salida única, no se tapa
+  {
+    const f2 = { ...f, planos: [] }, tapa = { kind: "dormitorio", x: f.x + 3, y: f.y, r: 2, doors: [`${f.x + 5},${f.y}`] };
+    assert.ok(quedaAbierto(g, f2, tapa), "en campo abierto se puede");
+    const antes = new Map();
+    const pone = (x, y) => { antes.set(`${x},${y}`, [x, y, g.tile(x, y), g.structures[g.key(x, y)]]); g.setTile(x, y, "water"); delete g.structures[g.key(x, y)]; };
+    for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) if (Math.max(Math.abs(x), Math.abs(y)) === 4 && !(x === 4 && Math.abs(y) <= 1)) pone(f.x + x, f.y + y);
+    assert.ok(!quedaAbierto(g, f2, tapa), "si tapa la única salida, no");
+    for (const [x, y, t, st] of antes.values()) { g.setTile(x, y, t); if (st) g.structures[g.key(x, y)] = st; }
+  }
+  // el tablero le aclara al rey que su pueblo no lo lee
+  assert.match(g.act(J, "post_order", { text: "a trabajar" }).message, /herramienta ordenes/);
+  // lo que ve la web: cuartos, etapa y lo que falta de cada obra
+  const v = g.snapshot().fortresses[0];
+  assert.equal(v.stage, "fortaleza"); assert.ok(v.rooms.some(r => r.type === "sala")); assert.ok(Array.isArray(v.works));
+  g.structures[g.key(m0.x, m0.y)] = undefined; delete g.structures[g.key(m0.x, m0.y)];
+  assert.deepEqual(g.snapshot().fortresses[0].works[0].missing, [{ x: m0.x, y: m0.y, type: "wall" }]);
+  // tope de lo que lee cada enano, con la casa llena y todo levantado (el mundo chico de más arriba no lo detectaba)
+  for (let i = 0; i < 9 && f.members.length < 10; i++) { const a = g.agents[g.join(`Vecino ${["Uno", "Dos", "Tres", "Cuatro", "Cinco", "Seis", "Siete", "Ocho", "Nueve"][i]}`, "").id]; place(a, f.x + (i % 3), f.y + 1 + Math.floor(i / 3)); a.fortress = f.key; f.members.push(a.id); a.inventory = { berries: 4, stone: 3, wood: 5, bandage: 1, berry_seed: 2, spores: 1 }; a.task = { type: "x", label: "construir wall en (100,100)" }; }
+  for (let i = 0; i < 6; i++) g.fortressLog(f, `Obra terminada: dormitorio número ${i}, con la ayuda de Vecino Uno y Vecino Dos.`);
+  J.inventory = { berries: 9, stone: 7, wood: 5, bandage: 2, berry_seed: 2, spores: 1, spear: 1, plank: 3 };
+  for (const a of [J, Y]) { const o = g.observe(a); delete o.map.legend; const n = JSON.stringify(o).length; if (process.env.CAPATAZ_DEBUG) console.log("percepción con la casa llena:", a.name, n, Object.entries(o).map(([k, v]) => `${k}:${JSON.stringify(v)?.length || 0}`).join(" "), "| casa", Object.entries(o.my_fortress).map(([k, v]) => `${k}:${JSON.stringify(v)?.length || 0}`).join(" ")); assert.ok(n <= 6000, `con la casa llena, ${a.name} lee ${n} caracteres (tope 6000)`); }
+}
+
 // refugio: ante una criatura brava, la percepción avisa y señala adónde no llega
 {
   const g = World.create(5151);
@@ -720,7 +816,12 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   // dormir en una cama con cosas de valor alrededor
   w.structures[w.key(mx, my)] = { type: "bed", by: "t", hp: 15 };
   w.structures[w.key(mx - 1, my)] = { type: "statue", by: "t", hp: 100 };
+  M.energy = 50; let sr = w.act(M, "sleep", {});
+  assert.match(sr.message, /cuarto cerrado/, `una cama a la intemperie rinde como el suelo, y el mensaje dice por qué: ${sr.message}`);
+  M.task = null; M.feelings = M.feelings.filter(x => !/durmió/.test(x.t));
+  const cerco = []; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (Math.max(Math.abs(dx), Math.abs(dy)) === 2) { const k = w.key(mx + dx, my + dy); cerco.push(k); w.structures[k] = { type: dx === 0 && dy === 2 ? "door" : "wall", by: "t", hp: 60 }; }
   M.energy = 99; assert.ok(w.act(M, "sleep", {}).ok); w.advanceTask(M);
+  for (const k of cerco) delete w.structures[k];
   assert.ok(M.feelings.some(x => x.t === "durmió en un dormitorio lindo" && x.d >= 10), JSON.stringify(M.feelings));
   // el ánimo se acerca a lo que vive y trabajar contento rinde más
   for (let i = 0; i < 40; i++) w.moodStep(M);
@@ -1042,23 +1143,21 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   const bm = B.merit;
   put("campfire"); g.homeStep();
   assert.ok(f.homeDone.includes("fogon") && f.honor === 5 && B.merit === bm + 5, "el paso da méritos a todos y prestigio");
-  assert.match(g.observe(A).you.goal.text, /una cama por miembro/);
-  put("bed"); g.homeStep();
-  assert.ok(!f.homeDone.includes("camas"), "hacen falta dos camas para dos miembros");
-  put("bed"); g.homeStep();
-  assert.ok(f.homeDone.includes("camas"));
   const ck = put("chest"); g.chests[ck] = { berries: 4, stone: 9 }; g.homeStep();
   assert.ok(!f.homeDone.includes("cofre"), "la piedra no es comida");
   g.chests[ck].meat = 2; g.homeStep();
   assert.ok(f.homeDone.includes("cofre"));
   put("plot"); g.homeStep(); assert.ok(!f.homeDone.includes("huerta"), "la parcela tiene que estar sembrada");
   put("plot", { crop: "berries" }); g.homeStep();
-  put("door"); g.homeStep();
-  assert.deepEqual(f.homeDone, ["fogon", "camas", "cofre", "huerta", "defensa"]);
+  put("bed"); put("bed"); g.homeStep();
+  assert.ok(!f.homeDone.includes("dormitorio"), "camas en el pasto no cuentan: tienen que estar en un cuarto cerrado");
+  for (const kind of ["dormitorio", "sala", "muralla"]) { const p = g.addPlan(f, kind); assert.ok(p, `hay lugar para ${kind}`); levantar(g, f, p); }
+  g.tick++; g.homeStep();
+  assert.deepEqual(f.homeDone, ["fogon", "cofre", "huerta", "dormitorio", "sala", "muralla"]);
   assert.equal(g.colonyGoal(A), null);
   assert.ok(!/fortaleza/.test(g.observe(A).you.goal.text), "con la casa completa vuelve a su oficio");
   assert.match(g.observe(A).you.home, /Casa completa/);
-  g.homeStep(); assert.equal(f.honor, 25, "cada paso paga una sola vez");
+  g.homeStep(); assert.equal(f.honor, 30, "cada paso paga una sola vez");
   // dormir en una cama de casa rinde más
   A.x = f.x; A.y = f.y; A.energy = 50; A.task = { type: "sleep", bed: true }; g.advanceTask(A);
   assert.equal(A.energy, 53.2);
@@ -1224,17 +1323,13 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.deepEqual(pc.args.steps.slice(-2), [{ action: "withdraw", args: { item: "bandage", qty: 1 } }, { action: "treat", args: { who: A.name } }], "va al cofre, saca una venda y se trata");
   A.wounds = [];
   // 4. llegada de gente: hace falta cama libre y comida guardada; se gasta la comida y entra como miembro
-  assert.throws(() => g.join("Recién", "", { llegada: "Casa Prueba" }), /no tiene cama libre.*build bed/, "sin cama libre, dice qué hacer");
-  for (const d of [[1, 0], [-1, 0]]) g.structures[g.key(F.x + d[0], F.y + 3)] = { type: "bed", by: A.name, tick: g.tick, hp: 15 };
+  assert.throws(() => g.join("Recién", "", { llegada: "Casa Prueba" }), /no tiene cama libre.*plano dormitorio/, "sin cama libre, dice qué hacer");
+  const camas = cuartoDeCamas(g, F, A.name);
   assert.throws(() => g.join("Recién", "", { llegada: "Casa Prueba" }), new RegExp(`hacen falta ${LLEGADA_COMIDA} en el cofre`), "sin comida guardada, dice cuánta falta");
-  assert.match(g.observe(A).my_fortress.newcomers, /^2 camas y 1 miembros \(camas libres: 1\); comida guardada 0 de 10\. Cada cama libre con 10 de comida en el cofre trae a alguien nuevo\. Falta: .*comida/, "el rey ve la regla de crecimiento con los números de su casa");
+  assert.match(g.observe(A).my_fortress.newcomers, /^2 camas y 1 miembros \(camas libres: 1\); comida guardada 0 de 10\. Falta: .*comida/, "el rey ve la regla de crecimiento con los números de su casa");
   assert.ok(g.observe(A).my_fortress.reserves?.some(r => r.need === "gente" && r.item === "comida"), "con cama libre, la comida para recibir gente pasa a ser reserva (el capataz la junta)");
   g.chests[g.key(ck.x, ck.y)].berries = LLEGADA_COMIDA + 2;
   assert.match(g.observe(A).my_fortress.newcomers, /Ahora puede llegar alguien\.$/);
-  g.chests[g.key(ck.x, ck.y)].berries = 0; delete g.structures[g.key(F.x + 1, F.y + 3)]; delete g.structures[g.key(F.x - 1, F.y + 3)];
-  g.chests[g.key(ck.x, ck.y)].berries = LLEGADA_COMIDA;
-  assert.ok(g.observe(A).my_fortress.reserves?.some(r => r.item === "cama"), "con la comida guardada y sin cama libre, la reserva es otra cama");
-  for (const d of [[1, 0], [-1, 0]]) g.structures[g.key(F.x + d[0], F.y + 3)] = { type: "bed", by: A.name, tick: g.tick, hp: 15 };
   g.chests[g.key(ck.x, ck.y)].berries = LLEGADA_COMIDA + 2;
   const nuevo = g.agents[g.join("Recién", "", { llegada: "Casa Prueba" }).id];
   assert.equal(nuevo.fortress, F.key, "entra como miembro de la casa");
@@ -1243,7 +1338,7 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   assert.ok(g.log.some(e => e.type === "llegada" && /Recién/.test(e.text)), "queda en el registro");
   g.chests[g.key(ck.x, ck.y)].berries = 50;
   assert.throws(() => g.join("Otro Más", "", { llegada: "Casa Prueba" }), /no tiene cama libre|acaba de llegar/, "una cama por recién llegado");
-  g.structures[g.key(F.x, F.y + 4)] = { type: "bed", by: A.name, tick: g.tick, hp: 15 };
+  g.structures[camas.otra] = { type: "bed", by: A.name, tick: g.tick, hp: 15 };
   assert.throws(() => g.join("Otro Más", "", { llegada: "Casa Prueba" }), /acaba de llegar/, "y una llegada cada tanto");
   g.tick += LLEGADA_CADA;
   assert.ok(g.join("Otro Más", "", { llegada: "Casa Prueba" }).id, "pasado el rato, llega otro");

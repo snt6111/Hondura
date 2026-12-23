@@ -31,7 +31,7 @@ const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 // La criatura peligrosa más cercana (despierta, no dócil, a dangerRadius casillas o menos), o null.
 export function threatOf(o, radius = PILOT_DEFAULTS.dangerRadius) {
   const near = (o.nearby_creatures || [])
-    .filter(c => !c.asleep && c.temper !== "dócil" && cheb(c, o.you) <= radius)
+    .filter(c => !c.asleep && c.tame === undefined && c.temper !== "dócil" && cheb(c, o.you) <= radius)
     .sort((p, q) => cheb(p, o.you) - cheb(q, o.you));
   return near[0] || null;
 }
@@ -151,7 +151,21 @@ export function gatherFood(o, s, why) {
 // Lo que está haciendo ya es juntar comida (juntar berries en (x,y), juntar mushroom…).
 const gatheringFood = (doing, food = {}) => { const m = /^juntar (\S+)/.exec(doing || ""); return !!m && (food[m[1]] || 0) > 0 && m[1] !== "water"; };
 
+// Si fue a usar algo y no había camino (una puerta ajena, un muro nuevo), esa necesidad se cubre de otra forma por 6 horas de juego.
+// Antes insistía con la misma cama hasta morirse de agotamiento, cuando podía dormir en el suelo.
 export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
+  const tick = o.time?.tick ?? 0, near = o.needs_near || {};
+  if (s.yendo && /No hay camino/.test(o.last_result || "")) (s.sinPaso ||= {})[s.yendo] = tick + 36;
+  const libre = Object.fromEntries(Object.entries(near).filter(([need]) => !(s.sinPaso?.[need] > tick)));
+  const r = decidir(o.needs_near ? { ...o, needs_near: libre } : o, s, ctx, cfg);
+  if (r) {
+    const paso = r.act === "plan" && r.args.steps[0]?.action === "move_to" && r.args.steps[0].args;
+    s.yendo = paso ? Object.keys(libre).find(k => libre[k].x === paso.x && libre[k].y === paso.y) || null : null;
+  }
+  return r;
+}
+
+function decidir(o, s, ctx, cfg) {
   const you = o.you, now = ctx.now ?? Date.now();
   const idle = !you.doing;
   const sleeping = /dorm/i.test(you.doing || "");
@@ -160,6 +174,27 @@ export function pilot(o, s, ctx = {}, cfg = PILOT_DEFAULTS) {
   const threat = threatOf(o, cfg.dangerRadius);
   // 1. Peligro. Huir por reglas si está flojo, desarmado ante algo fuerte o sin tope; si puede pelear, que decida el modelo.
   if (threat) {
+    // Sitiado: está donde la criatura no llega (o ya no aguanta más). Comer y dormir siguen valiendo, y sin comida hay que
+    // salir a pelear antes de no tener fuerzas. Antes el peligro tapaba el hambre y el sueño: con una criatura rondando la
+    // casa, un pueblo entero se quedó escondido hasta morir de hambre.
+    const refugio = o.danger?.creature === threat.id && o.danger.refuge?.steps === 0;
+    if (!/^pelear/.test(you.doing || "") && (refugio || you.hunger >= 90 || you.energy <= 5)) {
+      const hay = foodsOf(you.inventory, ctx.food);
+      if (hay.length && you.hunger >= cfg.eatAt && (idle || you.hunger >= 75)) return { act: "eat", args: { item: hay[0] }, why: "hambre (sitiado)" };
+      if (!sleeping && you.energy <= cfg.sleepAt) return { act: "sleep", args: {}, why: "cansancio (sitiado)" };
+      if (!hay.length && you.hunger >= (cfg.starveAt ?? 80) && you.health >= 40) {
+        const u = refugio && !(s.siegeTry > (o.time?.tick ?? 0)) && usar(o, "comida", 6, "sitiado: comida a mano");
+        if (u) { s.siegeTry = (o.time?.tick ?? 0) + 24; return u; }
+        return { act: "attack", args: { target: threat.id }, why: `sitiado y sin comida: salir a pelear con ${threat.species || "la criatura"}` };
+      }
+      // malherido y muerto de hambre: pelear no puede y quedarse es morir; sale a buscar comida aunque haya peligro
+      if (!hay.length && you.hunger >= 90) {
+        if (gatheringFood(you.doing, ctx.food) || /orden larga/.test(you.doing || "") || (o.time?.tick ?? 0) < (s.salirTry || 0)) return null;
+        s.salirTry = (o.time?.tick ?? 0) + 6;
+        return usar(o, "comida", cfg.needFar, "sitiado y muerto de hambre") || gatherFood(o, s, "sitiado y muerto de hambre: salir a buscar comida");
+      }
+      if (sleeping && refugio) return null;
+    }
     const weak = you.health < cfg.fleeHealth || (!armed(you.inventory, ctx.weapons) && (threat.danger || 0) >= cfg.fleeDanger);
     // huir no sirve si la criatura lo sigue lastimando: con 15 de salud menos desde que empezó a huir, que decida el modelo
     const fleeingFails = (s.fleeFails || 0) >= 2 || (s.fleeHealth0 != null && you.health <= s.fleeHealth0 - 15);

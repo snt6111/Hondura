@@ -7,6 +7,7 @@
 // Para sumar una estructura que cubre una necesidad: ponerle serves: [{ need, how }] en STRUCTURES, con un how de USOS.
 // Para sumar una forma de uso nueva: agregarla a USOS (con su reach, cuándo sirve y qué acciones hacer).
 import { FOOD, RECIPES } from "./world.js";
+import { roomEffect } from "./cuartos.js";
 import { worstWound, supplyFor } from "./wounds.js";
 
 // Lo que le puede faltar a un habitante. desc: lo que lee el enano.
@@ -29,7 +30,7 @@ const realFoods = inv => Object.keys(FOOD).filter(k => (inv[k] || 0) > 0 && FOOD
 export const USOS = {
   acostarse: {
     desc: "acostarse encima (sleep)", reach: 0, gain: 2,
-    ok: (w, a, st) => !Object.values(w.agents).some(o => o.alive && o.id !== a.id && o.x === st.x && o.y === st.y && o.task?.type === "sleep"),
+    ok: (w, a, st) => !!roomEffect(w, st.x, st.y, "descanso") && !Object.values(w.agents).some(o => o.alive && o.id !== a.id && o.x === st.x && o.y === st.y && o.task?.type === "sleep"),
     steps: () => [{ action: "sleep" }],
   },
   sacar_comida: {
@@ -109,6 +110,8 @@ export function needsNear(w, a, seeRadius, levelOf, STRUCTURES) {
     const [x, y] = k.split(",").map(Number);
     const st = { x, y, type: s.type };
     if (levelOf(y) !== lvl) continue;
+    const suya = w.fortressAt(x, y);
+    if (suya && suya !== home && suya.planos?.length) continue; // detrás de las puertas de otra casa: no lo dejan pasar
     const d0 = cheb(st, a);
     const mine = home && cheb(st, home) <= 10;
     if (d0 > (mine ? FAR : seeRadius * 2)) continue;
