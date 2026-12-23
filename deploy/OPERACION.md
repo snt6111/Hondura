@@ -74,7 +74,7 @@ fly machine start 80e6e50a151e28 --app hondura-enanos-axon
 
 También se puede desde fly.io: entrás a la app, vas a **Machines**, tocás los tres puntitos de la máquina y elegís **Stop** o **Start**.
 
-Ojo: **cualquier merge a `main` vuelve a prender las dos máquinas**, porque publica de nuevo. Cambiar un secreto (`fly secrets set`) también prende la app que tocaste.
+Ojo: **un merge a `main` publica, pero no prende una máquina apagada**. El 23/12/2026 la publicación de la PR 55 terminó bien y el mundo siguió sin responder: en el registro no aparece el arranque de la máquina. Se prende con Start, como arriba. Si las máquinas están prendidas, el merge las reinicia con la versión nueva. Cambiar un secreto (`fly secrets set`) también prende la app que tocaste.
 
 Con las máquinas apagadas, los discos siguen cobrando unos centavos por mes.
 
@@ -112,7 +112,7 @@ No hace falta publicar a mano. Cada vez que se aprueba una PR (o sea, que algo e
 2. publica el mundo, solo si cambió su código (`src/`), su página (`public/`), la guía (`AGENTS.md`), el `README.md`, el `Dockerfile` o `fly.toml`;
 3. si salió bien, publica los enanos, solo si cambió `agents/`, `Dockerfile.agents` o `fly.agents.toml`;
 4. si cambiaron las reglas o la guía del mundo pero no los enanos, los reinicia (sin publicarlos) para que las lean de nuevo, porque las leen solo al arrancar;
-5. las dos apps quedan prendidas.
+5. las dos apps quedan en la versión nueva: prendidas si ya lo estaban (una apagada sigue apagada).
 
 Un cambio en `package.json` o `package-lock.json` publica las dos. Un cambio que solo toca documentación (`deploy/`, `CLAUDE.md`) no publica nada. Lanzado a mano con **Run workflow**, publica las dos, como antes.
 
