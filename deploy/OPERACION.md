@@ -76,6 +76,8 @@ También se puede desde fly.io: entrás a la app, vas a **Machines**, tocás los
 
 Ojo: **un merge a `main` publica, pero no prende una máquina apagada**. El 23/12/2026 la publicación de la PR 55 terminó bien y el mundo siguió sin responder: en el registro no aparece el arranque de la máquina. Se prende con Start, como arriba. Si las máquinas están prendidas, el merge las reinicia con la versión nueva. Cambiar un secreto (`fly secrets set`) también prende la app que tocaste.
 
+**Nunca dejes el mundo prendido con los enanos apagados.** El tiempo del mundo sigue corriendo y nadie los maneja: se quedan quietos y se mueren de hambre o de agotamiento en menos de media hora. El 23/12/2026 pasó con 12. Prendé las dos máquinas con menos de un minuto entre una y otra; si la de los enanos no arranca, pará el mundo.
+
 Con las máquinas apagadas, los discos siguen cobrando unos centavos por mes.
 
 ## Ver qué está pasando
