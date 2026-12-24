@@ -115,13 +115,15 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
     assert.ok(Math.max(Math.abs(f.args.x - cr.x), Math.abs(f.args.y - cr.y)) > 2, "y se aleja");
     P.inventory = { iron_spear: 1 };
     const ps2 = newPilotState();
-    assert.deepEqual(pilot(look(), ps2, ctx()), { think: "peligro", about: cr.id }, "armado, piensa");
+    assert.deepEqual(pilot(look(), newPilotState(), ctx()).args, { target: cr.id }, "si la cuenta del mundo dice que gana, pelea sin preguntar");
+    const duda = () => { const o = look(); delete o.needs_near?.defensa; return o; }; // cuando no gana seguro
+    assert.deepEqual(pilot(duda(), ps2, ctx()), { think: "peligro", about: cr.id }, "armado, piensa");
     askedAbout(ps2, cr.id, P.health, 1e9);
-    assert.equal(pilot(look(), ps2, ctx({ now: 1e9 + 60_000 })), null, "no vuelve a preguntar por la misma criatura enseguida");
+    assert.equal(pilot(duda(), ps2, ctx({ now: 1e9 + 60_000 })), null, "no vuelve a preguntar por la misma criatura enseguida");
     P.health = 85;
-    assert.equal(pilot(look(), ps2, ctx({ now: 1e9 + 60_000 })).think, "peligro", "salvo que lo lastime");
+    assert.equal(pilot(duda(), ps2, ctx({ now: 1e9 + 60_000 })).think, "peligro", "salvo que lo lastime");
     P.health = 100;
-    assert.equal(pilot(look(), newPilotState(), ctx({ canUrge: false, canThink: false })).act, "move_to", "sin tope, huye igual");
+    assert.equal(pilot(duda(), newPilotState(), ctx({ canUrge: false, canThink: false })).act, "move_to", "sin tope, huye igual");
     P.health = 30;
     assert.equal(pilot(look(), newPilotState(), ctx()).act, "move_to", "herido huye aunque esté armado");
     delete w.creatures[cr.id]; P.health = 100; P.inventory = {};
@@ -248,6 +250,8 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const resHas = nextJob(K, { ...full, you: { ...full.you, inventory: { berries: 6, bandage: 4 } } }, newCapatazState(), 1e9);
   assert.deepEqual(resHas.args.steps.map(st => st.action), ["move_to", "deposit"], "si ya tiene vendas, las guarda");
   w.chests[w.key(ch.x, ch.y)] = { bandage: 2 };
+  assert.equal(w.observe(C).my_fortress.reserves[0].item, "spear", "con las vendas listas, sigue un arma para cada uno");
+  w.chests[w.key(ch.x, ch.y)].spear = 9;
   assert.ok(!w.observe(C).my_fortress.reserves, "con la reserva completa no hay nada que reponer (y no aparece en lo que percibe)");
   delete w.chests[w.key(ch.x, ch.y)];
   delete full.my_fortress.reserves; // las pruebas de guardar que siguen son sin reserva pendiente

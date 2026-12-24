@@ -247,7 +247,7 @@ De la 14 a la 54 ya están todas unidas. El plan de fortalezas, sociedad, arte y
 2. **Fortalezas bajo tierra**: escalera de la casa, cuartos tallados en la roca, galerías hasta las vetas, herrería con herramientas para los que construyen, y el rey que ve las vetas de cada piso. No pide secretos ni reiniciar el mapa: las casas de hoy marcan su escalera cuando tienen dormitorio y depósito.
 3. **Sociedad**: trato, charlas, fiestas, entierros, hijos, ideal del pueblo y lealtad (`src/sociedad.js`). No pide secretos ni reiniciar el mapa. Para ver si lo usan: los eventos `charla`, `vinculo`, `fiesta`, `ideal` y `birth` del registro.
 4. **Arte**: grabados, tapices, esculturas y canciones sobre hechos de la crónica (`src/arte.js`). No pide secretos ni reiniciar el mapa. Para ver si lo usan: los eventos `arte` del registro y la sección Arte de la web.
-5. Ejército contra los pueblos vecinos. Todavía no está hecha.
+5. **Ejército** contra los pueblos vecinos (`src/ejercito.js`): armas para todos, defensa en grupo, cuartel, campamentos y expediciones. No pide secretos ni reiniciar el mapa. Para ver si lo usan: los eventos `practica`, `campamento` y `expedicion` del registro.
 
 La lista al día está en la pestaña **Pull requests** del repo.
 
