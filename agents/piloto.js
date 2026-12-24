@@ -287,7 +287,12 @@ function decidir(o, s, ctx, cfg) {
 
   // 5b. Otras necesidades, todas igual: si la tiene y hay algo a mano que la cubre, va y lo usa.
   //     Frío: arrimarse a un fuego. Ánimo bajo: una mesa para comer o un altar. Con hambre y algo para cocinar, cocinarlo.
+  //     La gente de la casa: a la fiesta van todos y se quedan; y si hace rato que no charla con nadie, va y charla.
+  const fiesta = o.needs_near?.fiesta, junto = o.needs_near?.compania;
+  if (fiesta?.dist === 0 && !(junto?.dist <= 3)) return null; // ya está en la fiesta: se queda
   for (const [need, when, why] of [
+    ["fiesta", fiesta && fiesta.dist > 0, "hay fiesta"],
+    ["compania", junto, "charlar un rato"],
     ["calor", you.cold, "frío"],
     ["animo", moodNum(you) < cfg.lowMood, "ánimo bajo"],
     ["comida", you.hunger >= cfg.eatAt / 2 && o.needs_near?.comida?.use?.some(x => x.action === "craft"), "cocinar lo que lleva"],

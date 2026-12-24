@@ -391,25 +391,28 @@ async function seguidorLoop(P, s) {
       }
       const cfg = R.cfgSeguidor(P.r, s, PILOT, CAPATAZ_DEFAULTS);
       const casa = R.casaDe(P.rey);
-      P.estado[s.name] = { health: o.you.health, doing: o.you.doing, trabado: P.estado[s.name]?.trabado, meta: R.avance(o, s), lejos: !!casa && lej(o.you, casa) > 10 };
+      P.estado[s.name] = { health: o.you.health, doing: o.you.doing, trabado: P.estado[s.name]?.trabado, rebelde: o.you.loyalty === "descontento", meta: R.avance(o, s), lejos: !!casa && lej(o.you, casa) > 10 };
       if (s.name === P.r.heredero) P.heredero = { x: o.you.x, y: o.you.y };
       if ((s.sinCamino || 0) - o.time.tick > R.SIN_CAMINO_TICKS) s.sinCamino = 0; // mundo nuevo (el reloj volvió a empezar)
       const ctx = { now: reloj(), food: rules.food, weapons: rules.combat?.weapons, heredero: P.heredero, sinCamino: o.time.tick < (s.sinCamino || 0) };
-      let rule = R.reglaSeguidor(o, s, P.r, P.rey, cfg, ctx), step = null, key = null;
-      const peleando = s.papel === "guardia" && o.you.health >= 40 && /pelear/.test(o.you.doing || "");
-      if (rule?.act === "attack") step = rule;
-      else if (!peleando) {
-        const p = pilot(o, s.ps, { ...ctx, canThink: false, canUrge: false, thinkDue: false }, cfg.pilot);
-        if (p?.act) step = p;
-        else if (p?.work) {
-          if (rule) step = rule;
-          else {
-            let j = nextJob(K, o, s.cs, reloj(), cfg.capataz);
-            if (R.alejaDeCasa(j, cfg)) { jobRefused(s.cs, j.key, reloj()); j = nextJob(K, o, s.cs, reloj(), cfg.capataz); if (R.alejaDeCasa(j, cfg)) { jobRefused(s.cs, j.key, reloj()); j = null; } }
-            if (j) { step = R.enSuLugar(j, s, o.you); key = j.key; }
+      let step = null, key = null;
+      R.conOrdenes(s, o.you.loyalty !== "descontento", () => {
+        const rule = R.reglaSeguidor(o, s, P.r, P.rey, cfg, ctx);
+        const peleando = s.papel === "guardia" && o.you.health >= 40 && /pelear/.test(o.you.doing || "");
+        if (rule?.act === "attack") step = rule;
+        else if (!peleando) {
+          const p = pilot(o, s.ps, { ...ctx, canThink: false, canUrge: false, thinkDue: false }, cfg.pilot);
+          if (p?.act) step = p;
+          else if (p?.work) {
+            if (rule) step = rule;
+            else {
+              let j = nextJob(K, o, s.cs, reloj(), cfg.capataz);
+              if (R.alejaDeCasa(j, cfg)) { jobRefused(s.cs, j.key, reloj()); j = nextJob(K, o, s.cs, reloj(), cfg.capataz); if (R.alejaDeCasa(j, cfg)) { jobRefused(s.cs, j.key, reloj()); j = null; } }
+              if (j) { step = R.enSuLugar(j, s, o.you); key = j.key; }
+            }
           }
         }
-      }
+      });
       if (!step) continue;
       const res = await act(step.act, step.args);
       countPilot("seguidor");

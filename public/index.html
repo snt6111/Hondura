@@ -282,7 +282,7 @@ const PULSE_MS = 90000; // cuánto late una construcción nueva
 
 // qué está haciendo cada enano, en un dibujito (lo mismo que hacía Smallville con sus emojis)
 const ACTS = [[/dorm/, "💤"], [/constru/, "🔨"], [/excav/, "⛏️"], [/juntar wood|talar/, "🪓"], [/juntar (berries|fiber|mushroom)/, "🧺"], [/juntar/, "⛏️"],
-  [/cosech|sembr|plant/, "🌾"], [/fabric/, "⚒️"], [/pele/, "⚔️"], [/revis/, "🔍"], [/trat/, "🩹"], [/enseñ/, "📖"], [/domar/, "🐾"], [/com/, "🍖"], [/beb/, "💧"]];
+  [/cosech|sembr|plant/, "🌾"], [/fabric/, "⚒️"], [/pele/, "⚔️"], [/revis/, "🔍"], [/trat/, "🩹"], [/enseñ/, "📖"], [/domar/, "🐾"], [/charl/, "💬"], [/com/, "🍖"], [/beb/, "💧"]];
 const actIcon = d => d ? (ACTS.find(([re]) => re.test(d)) || [])[1] : null;
 
 // ---- dibujo ----
@@ -368,7 +368,7 @@ function draw() {
   if (LV === 0) state.regions.forEach((r, i) => { const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
     if (!state.regions.slice(0, i).some(o => cx >= o.x0 && cx < o.x1 && cy >= o.y0 && cy < o.y1)) ctx.fillText(r.name, X(cx), Y(cy)); });
   for (const f of fortsHere()) {
-    const label = `${f.name}${f.stage ? ` · ${f.stage}` : ""} · ${f.prestige} ✦`, fy = f.y - off();
+    const label = `${f.name}${f.stage ? ` · ${f.stage}` : ""} · ${f.prestige} ✦${f.party ? " · 🎉 fiesta" : ""}`, fy = f.y - off();
     ctx.font = "bold 12px ui-monospace, Consolas, monospace"; const w = ctx.measureText(label).width + 12;
     const lx = X(f.x - rad(f)), ly = Y(fy - rad(f)) - 20;
     ctx.fillStyle = "#14110fdd"; ctx.fillRect(lx, ly, w, 17);
@@ -407,7 +407,8 @@ function draw() {
   for (const a of gente) {
     if (!a.alive) continue;
     const px = X(a.x), py = Y(a.y - off()), col = agentCol(a), rey = enReino(a) && a.reino.cargo === "rey";
-    const icon = c >= 9 ? actIcon(a.doing) : null, label = agentLabel(a);
+    const fiesta = state.fortresses.find(f => f.name === a.fortress)?.party, enF = fiesta && Math.max(Math.abs(a.x - fiesta.x), Math.abs(a.y - fiesta.y)) <= 3;
+    const icon = c < 9 ? null : a.said ? "💬" : enF ? "🎉" : actIcon(a.doing), label = agentLabel(a) + (a.said && c >= 14 ? `: ${a.said}` : "");
     ctx.font = `bold ${rey ? 12 : 11}px ui-monospace, Consolas, monospace`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
     const tw = ctx.measureText(label).width, w = tw + 4 + (icon ? 16 : 0), cy = py + c / 2;
     const spots = [[px + c + 1, cy - 7], [px - w - 1, cy - 7], [px + c / 2 - w / 2, py - 15], [px + c / 2 - w / 2, py + c + 1]];
@@ -527,6 +528,8 @@ function panels() {
      <div class="muted">${esc(f.type)} · ${esc(f.region)} · fundada por ${esc(f.founder)}</div>
      ${pueblosEn(f)}
      ${f.stage_next ? `<div class="built">🏰 ${esc(f.stage_next)} · ${f.members.length} de ${f.max_members} lugares</div>` : ""}
+     ${f.ideal ? `<div class="built">⚖️ ideal: ${esc(f.ideal)}</div>` : ""}
+     ${f.party ? `<div class="built">🎉 fiesta en la sala: ${esc(f.party.por)}</div>` : ""}
      ${f.rooms?.some(r => r.type) ? `<div class="built">🚪 cuartos: ${esc(f.rooms.filter(r => r.type).map(r => r.type + (r.cells[0][1] >= state.stride ? " (tallado abajo)" : "")).join(", "))}</div>` : ""}
      ${f.works?.length ? `<div class="built">🧱 en obra: ${esc(f.works.map(w => `${w.kind} (faltan ${w.missing.length} piezas)`).join(", "))}</div>` : ""}
      <div class="built">🏗 ${esc(builtIn(f))}</div>
@@ -560,7 +563,7 @@ function detail() {
   const o = findSel(), d = document.getElementById("detail");
   if (!o) { d.className = "muted"; d.textContent = "Tocá un habitante o una criatura en el mapa."; return; }
   d.className = "";
-  if (selected.kind === "a") d.innerHTML = `<b style="color:${agentCol(o)}">${esc(o.alive ? agentLabel(o) : o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\n${o.reino ? `${esc(cargoText(o))}\n` : ""}En (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}${o.rank ? ` · ${esc(o.rank)} (estima ${o.estima})` : ""}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger}\n<div id="hist" class="muted">cargando…</div>`;
+  if (selected.kind === "a") d.innerHTML = `<b style="color:${agentCol(o)}">${esc(o.alive ? agentLabel(o) : o.name)}</b> ${o.alive ? "" : "(muerto)"} · ${esc(o.vocation)} · generación ${o.generation}\n${o.reino ? `${esc(cargoText(o))}\n` : ""}En (${o.x},${o.y}) · ${esc(o.doing || "sin hacer nada")}\nFortaleza: ${esc(o.fortress || "ninguna")}${o.role ? ` (${esc(o.role)})` : ""} · renombre ${o.renown}${o.rank ? ` · ${esc(o.rank)} (estima ${o.estima})` : ""}\nSalud ${o.health} · Energía ${o.energy} · Hambre ${o.hunger} · Ánimo ${o.mood}${o.loyalty && o.loyalty !== "conforme" ? ` · ${esc(o.loyalty)} con su rey` : ""}${o.bonds ? `\nLazos: ${esc(o.bonds)}` : ""}\n<div id="hist" class="muted">cargando…</div>`;
   if (selected.kind === "a") loadHistory(o.id);
   else if (selected.kind === "s") {
     const f = state.fortresses.find(f => (levelOf(f) === levelOf(o) || f.floors?.includes(levelOf(o))) && Math.max(Math.abs(f.x - o.x), Math.abs(f.y % state.stride - o.y % state.stride)) <= (f.radius || 10));

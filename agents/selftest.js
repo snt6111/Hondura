@@ -334,7 +334,8 @@ const dist2 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const fo = w.fortresses[C.fortress], pd = fo.planos?.find(p => p.kind === "dormitorio"), faltan = pd ? missingOf(w, fo, pd).length : Infinity;
   assert.ok(done.includes("fogon") && (done.includes("dormitorio") || faltan < 25), `la casa avanzó solo con el capataz: ${done.join(", ")}, al dormitorio le faltan ${faltan} piezas (${jobs} trabajos)`);
   // con el capataz trabajando, cuando le toca pensar se llama al modelo aunque esté ocupado; con una orden del modelo, no
-  const ob = w.observe(C);
+  // sin lo que haya quedado cerca al final (una criatura, una fiesta): la prueba fallaba una de cada veinte veces por eso
+  const ob = { ...w.observe(C), nearby_creatures: [], danger: undefined, needs_near: {} };
   const busyO = { ...ob, you: { ...ob.you, doing: "juntar wood (orden larga)" } };
   assert.deepEqual(pilot(busyO, { ...newPilotState(), source: "capataz" }, { now: 1, canThink: true, canUrge: true, thinkDue: true }), { think: "ritmo" });
   assert.equal(pilot(busyO, { ...newPilotState(), source: "modelo" }, { now: 1, canThink: true, canUrge: true, thinkDue: true }), null);

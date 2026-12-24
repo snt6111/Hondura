@@ -23,6 +23,7 @@ import { CUARTOS, PLANOS, ETAPAS, MIEMBROS_MAX, MURALLA_R, MAX_OBRAS, REINTENTO,
 import { parteTerritorio } from "./territorio.js";
 import { HOME_STEPS, HOME_HONOR, FOUND_MERITS, JOIN_MERITS, HOME_FOOD, HOME_BED_ENERGY, HOME_SLEEP_MOOD, NO_HOME, FOUND_KING_TEXT } from "./hogar.js";
 import { MERIT_PER_JOB, MERIT_PER_GOAL, TRAIN_COOLDOWN_DAYS, RANKS, trainCost, trainGain, estimaOf, rankOf, titleOf, baseOf, progressOf, currentGoal, isLastOfChain } from "./merits.js";
+import { acercar, trato, puedeCharlar, companiaDe, charlaTerminada, fiestaPara, faltaFiesta, empezarFiesta, sociedadStep, sociedadDay, sociedadView, idealDa, ponerIdeal, padresPosibles, LUGAR_HIJOS, lealtad, lazosDe, IDEALES, IDEAL_CADA, CHARLA_CADA, CHARLA_TICKS } from "./sociedad.js"; // trato, charlas, fiestas, entierros e ideal
 import { needsNear } from "./necesidades.js"; // cada estructura dice qué necesidad cubre (serves) y el mundo arma la más cercana
 
 // El mundo grande: cada piso mide 256×256 casillas y se arma solo a partir de la semilla, por zonas de 32×32
@@ -708,7 +709,7 @@ export class World {
   worksView(f) {
     return {
       stage: this.stageOf(f).name, stage_next: this.stageView(f), max_members: this.maxMembersOf(f),
-      rooms: this.roomsOf(f).map(r => ({ type: r.type, cells: r.cells })), floors: this.piesDe(f).map(p => p.lvl),
+      rooms: this.roomsOf(f).map(r => ({ type: r.type, cells: r.cells })), floors: this.piesDe(f).map(p => p.lvl), ideal: f.ideal?.kind, party: f.fiesta || undefined,
       works: (f.planos || []).map(p => {
         const missing = missingOf(this, f, p).map(c => ({ x: c.x, y: c.y, type: c.do }));
         const total = cellsOf(f, p).filter(c => c.pieza || p.celdas).length; // en la escalera y las galerías, cavar es la obra
@@ -721,18 +722,20 @@ export class World {
     for (const f of Object.values(this.fortresses)) {
       if (!f.members.some(id => this.agents[id]?.alive)) continue;
       let open = 0;
+      sociedadStep(this, f);
       for (const p of f.planos || []) {
-        if (missingOf(this, f, p).length) { open++; continue; }
+        if (missingOf(this, f, p).length) { if (p.kind !== "tumba") open++; continue; }
         if (p.done) continue;
         p.done = this.tick; f.honor = (f.honor || 0) + 5;
         this.fortressLog(f, `Obra terminada: ${p.kind}.`);
         this.emit("obra", `${f.name} terminó su ${p.kind} en (${p.x},${p.y}).`, { fortress: f.key });
         this.tstat("obras", p.kind);
+        if (["sala", "muralla", "herreria"].includes(p.kind)) f.motivo = `terminaron la ${p.kind}`; // se festeja cuando se pueda (src/sociedad.js)
       }
       if (!open && (f.homeDone || []).includes("fogon")) { const k = neededPlan(this, f, this.roomsOf(f), this.maxMembersOf(f)); if (k) this.addPlan(f, k); }
       const next = ETAPAS[(f.etapa || 0) + 1];
       if (next && !next.falta(this.stageStatus(f))) {
-        f.etapa = (f.etapa || 0) + 1; f.honor = (f.honor || 0) + 20;
+        f.etapa = (f.etapa || 0) + 1; f.honor = (f.honor || 0) + 20; f.motivo = `ya son ${next.name}`;
         this.fortressLog(f, `${f.name} ya es ${next.name}.`);
         this.tellFortress(f, `${f.name} subió de etapa: ahora es ${next.name}. Entran hasta ${next.max} miembros y el territorio crece.`);
         this.emit("etapa", `${f.name} subió de etapa: ahora es ${next.name}.`, { fortress: f.key });
@@ -861,6 +864,8 @@ export class World {
     if (t.type === "craft" && RECIPES[t.recipe]?.station) r *= roomEffect(this, a.x, a.y, "trabajo") || 1; // en un taller cerrado
     const skill = skillOfTask(t, RECIPES);
     if (skill) r += skillLevel(a, skill) * SPEED_PER_LEVEL;
+    const mio = this.fortressOf(a);
+    if (mio) r *= idealDa(mio, "trabajo") * (a.lealtad === "leal" ? 1.05 : 1); // el ideal de su pueblo y cómo se lleva con su rey
     return r * workFactor(a) * moodFactor(a.mood) * diseaseFactor(a);
   }
 
@@ -955,16 +960,18 @@ export class World {
     }
     return out;
   }
+  comidaLlegada(f) { return Math.ceil(LLEGADA_COMIDA * idealDa(f, "llegada")); }
   // ¿Puede recibir a alguien nuevo? { ok, why, beds, free_beds, food, food_needed }
   arrivalStatus(f) {
-    const beds = bedsIndoors(this.roomsOf(f)), MAX = this.maxMembersOf(f); // solo cuentan las camas en un cuarto cerrado
-    const free = beds - f.members.length, food = this.storedFood(f);
+    // solo cuentan las camas en un cuarto cerrado; el hijo de una pareja de la casa entra aunque esté completa
+    const beds = bedsIndoors(this.roomsOf(f)), MAX = this.maxMembersOf(f) + (padresPosibles(this, f) ? LUGAR_HIJOS : 0);
+    const free = beds - f.members.length, food = this.storedFood(f), pide = this.comidaLlegada(f);
     const wait = f.lastArrival != null ? f.lastArrival + LLEGADA_CADA - this.tick : 0;
     const why = f.members.length >= MAX ? `está completa (${MAX} miembros en esta etapa)` : free <= 0 ? `no tiene cama libre (${beds} camas en cuartos cerrados, ${f.members.length} miembros): hace falta otro dormitorio (plano dormitorio)`
-      : food < LLEGADA_COMIDA ? `tiene ${food} de comida guardada y para recibir a alguien hacen falta ${LLEGADA_COMIDA} en el cofre (deposit)` : wait > 0 ? `acaba de llegar alguien: faltan ${wait} ticks` : null;
+      : food < pide ? `tiene ${food} de comida guardada y para recibir a alguien hacen falta ${pide} en el cofre (deposit)` : wait > 0 ? `acaba de llegar alguien: faltan ${wait} ticks` : null;
     const falta = f.members.length && f.members.length < POCOS ? Math.max(f.lastArrival ?? 0, f.tick) + AYUDA_CADA - this.tick : null;
-    if (why && falta != null && falta <= 0) return { ok: true, why: null, ayuda: true, beds, free_beds: Math.max(0, free), food, food_needed: LLEGADA_COMIDA };
-    return { ok: !why, why: why && falta != null ? `${why}; como son pocos, en ${falta} ticks viene un voluntario igual` : why, beds, free_beds: Math.max(0, free), food, food_needed: LLEGADA_COMIDA };
+    if (why && falta != null && falta <= 0) return { ok: true, why: null, ayuda: true, beds, free_beds: Math.max(0, free), food, food_needed: pide };
+    return { ok: !why, why: why && falta != null ? `${why}; como son pocos, en ${falta} ticks viene un voluntario igual` : why, beds, free_beds: Math.max(0, free), food, food_needed: pide };
   }
   // Dónde está cada estación de la casa, en el piso que sea: { forge: { x, y } } (la más cercana al centro).
   stationsOf(f) {
@@ -1000,7 +1007,10 @@ export class World {
     }).filter(r => r.have < r.want);
     // con una cama libre, la comida para recibir a alguien nuevo también es reserva de la casa (item "comida": cualquiera de verdad)
     const g = this.arrivalStatus(f);
-    if (g.free_beds > 0 && g.food < LLEGADA_COMIDA) out.push({ need: "gente", item: "comida", have: g.food, want: LLEGADA_COMIDA, desc: "comida para recibir a alguien nuevo" });
+    if (g.free_beds > 0 && g.food < g.food_needed) out.push({ need: "gente", item: "comida", have: g.food, want: g.food_needed, desc: "comida para recibir a alguien nuevo" });
+    // el pedido del cabecilla, si es un objeto (las obras van en build). Al final: primero lo que salva y lo que hace crecer
+    const q = f.request;
+    if (q && !this.requestMet(f, q)) out.push(q.build ? { need: "pedido", build: q.build, have: 0, want: 1, desc: "pedido del cabecilla" } : { need: "pedido", item: q.item, have: chests.reduce((n, [, it]) => n + (it[q.item] || 0), 0), want: q.qty, desc: "pedido del cabecilla" });
     return out;
   }
   // La línea "tu casa" de lo que percibe.
@@ -1077,6 +1087,7 @@ export class World {
     a.skills ||= {};
     const s = a.skills[skill] ||= { xp: 0, peak: 0, used: this.tick };
     const before = levelOf(s.xp);
+    if (!silent) amount *= idealDa(this.fortressOf(a), "xp"); // un pueblo que valora el saber aprende más rápido
     s.xp = Math.round((s.xp + amount) * 10) / 10;
     s.used = this.tick;
     const after = levelOf(s.xp);
@@ -1394,13 +1405,23 @@ export class World {
       this.chronicle(opts.heirOf, `Su heredero/a es ${name}.`);
     }
     if (arrival) {
-      const eaten = ayuda ? {} : this.takeStoredFood(arrival, LLEGADA_COMIDA), causa = ayuda ? "quedaban pocos y vino a ayudar" : "había cama libre y comida guardada";
+      const eaten = ayuda ? {} : this.takeStoredFood(arrival, this.comidaLlegada(arrival)), causa = ayuda ? "quedaban pocos y vino a ayudar" : "había cama libre y comida guardada";
       arrival.lastArrival = this.tick; arrival.arrivals = (arrival.arrivals || 0) + 1;
       arrival.members.push(id); a.fortress = arrival.key; a.memberSince = this.tick; (a.joinedForts ||= []).push(arrival.key);
       for (const mid of arrival.members) if (mid !== id && this.agents[mid]?.alive) this.notify(this.agents[mid], `${name} llegó a ${arrival.name}: ${causa}${ayuda ? "" : ` (se gastaron ${fmtInv(eaten)})`}.`);
       this.fortressLog(arrival, `${name} llegó a vivir a la casa.`);
       this.chronicle(a, `Llegó a vivir a ${arrival.name}.`);
       this.emit("llegada", `${name} llegó a vivir a ${arrival.name}: ${causa}.`, { agent: id, ayuda: ayuda || undefined });
+      // si en la casa hay una pareja, el que llega nace como su hijo (src/sociedad.js)
+      const padres = padresPosibles(this, arrival);
+      if (padres) {
+        a.parents = padres.map(p => p.name); a.generation = Math.max(...padres.map(p => p.generation || 1)) + 1;
+        for (const p of padres) { p.children.push(id); p.lastChild = this.tick; p.renown += 2; acercar(this, a, p, "cura"); this.chronicle(p, `Nació su hijo/a ${name}.`); feel(p, `nació ${name}`, 12, this.tick + 4 * TICKS_PER_DAY); }
+        this.chronicle(a, `Nació en ${arrival.name}, hijo/a de ${a.parents.join(" y ")}.`);
+        this.fortressLog(arrival, `Nació ${name}, hijo/a de ${a.parents.join(" y ")}.`);
+        this.emit("birth", `Nació ${name}, hijo/a de ${a.parents.join(" y ")}, en ${arrival.name}.`, { agent: id });
+        arrival.motivo = `nació ${name}`;
+      }
     }
     if (birth) {
       this.births = this.births.filter(b => b !== birth);
@@ -1751,6 +1772,33 @@ export class World {
         if (!p) return fail(`No hay lugar para ${kind} cerca del centro: hace falta un cuadrado libre de 5×5 (sin agua, árboles ni construcciones). Talá o derribá algo con demolish.`);
         return ok(`Marcaste ${kind} en (${p.x},${p.y}): ${missingOf(this, f, p).length} piezas. Tu gente la levanta sola con piedra y tablones; vos podés ayudar con my_fortress.work.`);
       }
+      case "charlar": {
+        const b = this.findAgent(args.with), f = this.fortressOf(agent);
+        if (!b?.alive || b === agent) return fail("No hay nadie vivo con ese nombre para charlar.");
+        if (!f || b.fortress !== agent.fortress) return fail(`${b.name} no es de tu fortaleza: para hablarle a alguien de afuera usá say.`);
+        if ((agent.charla ?? -1e9) + CHARLA_CADA > this.tick) return fail("Ya charlaste hace un rato: esperá medio día.");
+        if (!puedeCharlar(this, agent, b)) return fail(`${b.name} ahora no puede: duerme, pelea o charló hace poco.`);
+        const p = this.path(agent, b, true);
+        if (!p) return fail(`No hay camino hasta ${b.name}.`);
+        agent.task = { type: "charlar", with: b.id, path: p, work: CHARLA_TICKS, label: `charlar con ${b.name}` };
+        return ok(`Vas a charlar con ${b.name}.`);
+      }
+      case "fiesta": case "ideal": {
+        const f = this.fortressOf(agent);
+        if (!f || this.roleOf(agent) !== "cabecilla") return fail("Eso lo decide el cabecilla de una fortaleza.");
+        if (action === "fiesta") {
+          const falta = faltaFiesta(this, f);
+          if (falta) return fail(`No se puede festejar: ${falta}.`);
+          empezarFiesta(this, f, textoLimpio(args.por || "", 80) || "porque sí");
+          return ok(`Empieza la fiesta en la sala (${f.fiesta.x},${f.fiesta.y}): tu gente libre va sola. Andá vos también.`);
+        }
+        if (!IDEALES[args.kind]) return fail(`Ideal desconocido. Opciones: ${Object.keys(IDEALES).join(", ")}.`);
+        if (f.ideal?.kind === args.kind) return fail(`${args.kind} ya es el ideal de tu pueblo.`);
+        const espera = f.ideal ? f.ideal.tick + IDEAL_CADA - this.tick : 0;
+        if (espera > 0) return fail(`Un pueblo no cambia de ideal todos los días: esperá ${Math.ceil(espera / TICKS_PER_DAY)} días.`);
+        ponerIdeal(this, f, args.kind, `lo decidió ${agent.name}`);
+        return ok(`El ideal de tu pueblo es ${args.kind}: ${IDEALES[args.kind].use}.`);
+      }
       case "send_envoy": {
         const f = this.fortressOf(agent);
         if (!f || f.roles[agent.id] !== "cabecilla") return fail("Solo el cabecilla manda enviados a los pueblos vecinos.");
@@ -1820,6 +1868,7 @@ export class World {
         const known = Object.keys(agent.skills || {}).filter(k => skillLevel(agent, k) >= TEACH_MIN_LEVEL);
         if (!known.length) return fail(`Para enseñar hay que ser al menos ${LEVELS[TEACH_MIN_LEVEL]} en algo. Tus habilidades: ${JSON.stringify(skillsView(agent))}.`);
         agent.task = { type: "teach", student: st.id, label: `enseñarle a ${st.name}` };
+        if (agent.ensena !== st.id) { agent.ensena = st.id; acercar(this, agent, st, "ensena"); }
         this.notify(st, `${agent.name} te está enseñando. Mientras trabajes a 2 casillas o menos en algo que sepa mejor que vos (${known.join(", ")}), aprendés el doble de rápido.`);
         return ok(`Te quedás enseñándole a ${st.name}. Aprende el doble mientras trabaje cerca tuyo en: ${known.join(", ")}. Seguís hasta que hagas otra cosa o se aleje.`);
       }
@@ -1935,7 +1984,7 @@ export class World {
         if ((inv[args.item] || 0) < qty) return fail(`No tenés ${qty} ${args.item}.`);
         take(inv, { [args.item]: qty }); put(to.inventory, { [args.item]: qty });
         this.passQuality(agent.quality, inv, (to.quality ||= {}), args.item);
-        this.notify(to, `${agent.name} te dio ${qty} ${args.item}.`);
+        this.notify(to, `${agent.name} te dio ${qty} ${args.item}.`); acercar(this, agent, to, "regalo");
         this.emit("give", `${agent.name} le dio ${qty} ${args.item} a ${to.name}.`, { agent: agent.id });
         return ok(`Le diste ${qty} ${args.item} a ${to.name}.`);
       }
@@ -2086,10 +2135,11 @@ export class World {
       this.chests[this.key(a.x, a.y)] = a.inventory; a.inventory = {};
       if (a.quality && Object.keys(a.quality).length) { (this.chestQuality ||= {})[this.key(a.x, a.y)] = a.quality; a.quality = {}; }
     }
+    if (a.pareja && this.agents[a.pareja]) this.agents[a.pareja].pareja = null;
     const f = this.fortressOf(a);
     if (f) {
       a.diedIn = f.key;
-      for (const id of f.members) if (id !== a.id && this.agents[id]?.alive) feel(this.agents[id], `murió ${a.name}`, -15, this.tick + 3 * TICKS_PER_DAY);
+      for (const id of f.members) if (id !== a.id && this.agents[id]?.alive) feel(this.agents[id], `murió ${a.name}`, -Math.round(Math.min(25, 15 + trato(this.agents[id], a)) * idealDa(f, "duelo")), this.tick + 3 * TICKS_PER_DAY); // a un amigo se lo llora más
       this.removeMember(f, a, "murió"); this.fortressLog(f, `${a.name} murió ${cause}.`);
     }
     // donde alguien muere atacado o desangrado queda una zona peligrosa unos días (gather la evita, y quien entra lo sabe)
@@ -2580,6 +2630,7 @@ export class World {
   }
   // Cada 6 ticks: el ánimo se acerca a lo que pide lo que vive; rezar junto a un altar levanta.
   moodStep(a) {
+    a.lealtad = lealtad(this, a);
     a.mood ??= MOOD_START;
     const altar = this.nearStructure(a, "altar", 2);
     if (altar && !(a.feelings || []).some(x => x.t === "rezó en el templo" && x.until > this.tick)) feel(a, "rezó en el templo", 4 + Math.min(8, Math.floor(this.roomValue(altar.x, altar.y) / 4) + (roomEffect(this, a.x, a.y, "animo") || 0)), this.tick + 2 * TICKS_PER_DAY);
@@ -2609,7 +2660,8 @@ export class World {
         else feel(a, `como ${role} exige ${dem.text}`, -10, day);
       }
       const unburied = Object.values(this.agents).filter(d => !d.alive && !d.buried && d.diedIn === f.key && this.tick - (d.diedAt || 0) >= TICKS_PER_DAY);
-      if (unburied.length) for (const a of members) feel(a, "hay compañeros sin enterrar", -Math.min(15, 5 * unburied.length), day);
+      if (unburied.length) for (const a of members) feel(a, "hay compañeros sin enterrar", -Math.min(15, 5 * unburied.length * idealDa(f, "sin_enterrar")), day);
+      sociedadDay(this, f, day);
     }
   }
   // Al terminar una lápida (tomb): entierra al muerto sin enterrar más cercano a 20 casillas o menos.
@@ -2623,7 +2675,12 @@ export class World {
     const f = d.diedIn && this.fortresses[d.diedIn];
     if (f) {
       this.fortressLog(f, `${by.name} enterró a ${d.name}.`);
-      for (const id of f.members) if (this.agents[id]?.alive) feel(this.agents[id], `enterraron a ${d.name}`, 5, this.tick + 2 * TICKS_PER_DAY);
+      for (const id of f.members) if (this.agents[id]?.alive) {
+        const m = this.agents[id], pena = (m.feelings || []).find(x => x.t === `murió ${d.name}`);
+        if (pena) pena.d = Math.round(pena.d / 2); // despedirlo alivia
+        feel(m, `enterraron a ${d.name}`, 5, this.tick + 2 * TICKS_PER_DAY);
+      }
+      f.honor = (f.honor || 0) + idealDa(f, "honor_tumba", 0);
     }
     this.emit("burial", `${by.name} enterró a ${d.name} en (${x},${y}).`, { agent: by.id });
   }
@@ -2844,9 +2901,18 @@ export class World {
     }
     f.nextRequest ??= day + REQUEST_EVERY;
     if (day < f.nextRequest) return;
-    const q = REQUESTS[Math.floor(rnd() * REQUESTS.length)];
+    const pool = REQUESTS.filter(q => q.build ? Object.keys(STRUCTURES[q.build].cost || {}).every(i => this.fabricable(f, i)) : this.fabricable(f, q.item)); // solo pide lo que su gente puede hacer
+    if (!pool.length) return;
+    const q = pool[Math.floor(rnd() * pool.length)];
     f.request = { ...q, ...(q.build && { base: this.countBuilt(f, q.build) }), due: this.tick + REQUEST_DAYS * TICKS_PER_DAY };
     this.tellFortress(f, `El cabecilla de ${f.name} pide ${this.requestView(f)}. Cumplirlo da prestigio; no cumplirlo baja el ánimo.`);
+  }
+  // ¿La casa puede conseguir este objeto? Se junta, o hay una receta con sus estaciones en pie y sus ingredientes.
+  fabricable(f, item, prof = 0) {
+    if (RESOURCES[item]) return true;
+    if (prof > 4) return false;
+    const st = this.stationsOf(f);
+    return Object.values(RECIPES).some(r => r.out?.[item] && (!r.station || st[r.station]) && Object.keys(r.in || {}).every(i => this.fabricable(f, i, prof + 1)));
   }
   requestMet(f, r) {
     if (r.build) return this.countBuilt(f, r.build) > r.base;
@@ -3177,6 +3243,15 @@ export class World {
     if (t.type === "move") { a.task = null; a.lastResult = `Llegaste a (${a.x},${a.y}).`; return; } // una caminata sin pasos (de un guardado viejo) termina
     const inv = a.inventory;
     switch (t.type) {
+      case "charlar": {
+        const b = this.agents[t.with];
+        if (b?.alive && dist(a, b) > 3 && (t.tries = (t.tries || 0) + 1) <= 3) { const p = this.path(a, b, true); if (p) { t.path = p; return; } } // se movió: va de nuevo
+        if (!b?.alive || dist(a, b) > 3 || !puedeCharlar(this, a, b)) { a.task = null; a.charla = this.tick - CHARLA_CADA + 12; a.lastResult = `${b?.name || "Esa persona"} se fue o está en otra cosa: no pudieron charlar.`; return; }
+        if ((t.work -= 1) > 0) return;
+        a.task = null; a.lastResult = `Charlaste con ${b.name}: ${charlaTerminada(this, a, b)}.`;
+        this.notify(b, `Charlaste con ${a.name}: ${a.dijo.t}.`);
+        return;
+      }
       case "gather": {
         const res = RESOURCES[t.resource];
         const was = t.tt || res.tile; // de qué casilla se saca (puede ser otra que la principal)
@@ -3379,7 +3454,7 @@ export class World {
         if (!self) a.stats.treated = (a.stats.treated || 0) + 1;
         a.lastResult = `Trataste ${self ? "tu herida" : `la herida de ${pt.name}`} (${w.zone}).`;
         if (!self) {
-          this.notify(pt, `${a.name} te trató la herida (${w.zone}).`);
+          this.notify(pt, `${a.name} te trató la herida (${w.zone}).`); acercar(this, a, pt, "cura");
           if (w.severity >= 2) { a.renown += 1; this.chronicle(a, `Le trató una herida ${w.severity === 3 ? "grave" : "seria"} a ${pt.name}.`); }
         }
         return;
@@ -3451,12 +3526,12 @@ export class World {
       // crecer: quién puede llegar a vivir acá (cama libre y comida guardada) y lo que le falta a la reserva de la casa
       const g = this.arrivalStatus(f);
       // la regla de crecimiento con los números de la casa: cada cama libre con LLEGADA_COMIDA de comida guardada trae a alguien
-      myFortress.newcomers = `${g.beds} camas y ${f.members.length} miembros (camas libres: ${g.free_beds}); comida guardada ${g.food} de ${LLEGADA_COMIDA}. ${g.ok ? "Ahora puede llegar alguien." : `Falta: ${g.why}.`}`;
+      myFortress.newcomers = `${g.beds} camas y ${f.members.length} miembros (camas libres: ${g.free_beds}); comida guardada ${g.food} de ${g.food_needed}. ${g.ok ? "Ahora puede llegar alguien." : `Falta: ${g.why}.`}`;
       myFortress.stage = this.stageView(f);
       const work = this.workFor(f, agent);
       if (work) myFortress.work = work;
       const rs = this.reservesOf(f);
-      if (rs.length) myFortress.reserves = rs.map((r, i) => ({ need: r.need, item: r.item, have: r.have, want: r.want, ...(!i && r.item !== "comida" && (c => c && { chest: c })(this.materialesDe(f, r.item, agent))) }));
+      if (rs.length) myFortress.reserves = rs.map((r, i) => ({ need: r.need, item: r.item, ...(r.build && { build: r.build }), have: r.have, want: r.want, ...(!i && r.item && r.item !== "comida" && (c => c && { chest: c })(this.materialesDe(f, r.item, agent))) }));
       // las estaciones de la casa que no tiene a la vista (en otro piso o lejos): para fabricar, va hasta ahí
       const lejos = Object.entries(this.stationsOf(f)).filter(([t]) => t !== "campfire" && !nearbyStructures.some(s => s.type === t));
       if (lejos.length) myFortress.stations = Object.fromEntries(lejos);
@@ -3466,6 +3541,7 @@ export class World {
       if (tc) myFortress.tribute = { to: tc.name, value: f.tribute.value, paid: f.tribute.paid, due_day: Math.floor(f.tribute.due / TICKS_PER_DAY) + 1 };
       if (f.request) myFortress.request = this.requestView(f);
       if (role === "cabecilla") myFortress.territory = parteTerritorio(this, f, agent); // la vista de conjunto del que manda (src/territorio.js)
+      if (role === "cabecilla") myFortress.society = sociedadView(this, f); // cómo está su gente (src/sociedad.js)
       if (role === "cabecilla") myFortress.neighbors = this.civs.map(c => `${c.name} (${c.kind}): ${relationWord(this.relation(f, c))}`).join("; ");
       // inventario de la casa: todo lo guardado en sus cofres, sumado (lo ven todos los miembros)
       myFortress.inventory = this.fortressInventory(f);
@@ -3487,6 +3563,7 @@ export class World {
         ...(() => { const w = worstWound(agent); return w && (w.bleeding || w.infected) ? { treat_with: supplyFor(w) || "las manos" } : {}; })(),
         ...(() => { const z = this.dangerZoneAt(agent.x, agent.y); return z ? { danger_zone: `acá cerca murió ${z.who} ${z.cause}: mejor trabajar en otro lado` } : {}; })(),
         renown: agent.renown, generation: agent.generation, parents: agent.parents, children: agent.children.map(id => this.agents[id]?.name),
+        ...((l, b) => ({ ...(l && l !== "conforme" && { loyalty: l }), ...(b && { bonds: b }) }))(lealtad(this, agent), lazosDe(this, agent)),
         fortress: f ? f.name : null, home: this.homeView(agent), role, crew_bonus: this.hasCrew(agent),
         ...(() => { const e = this.enclosure(agent); return e ? { enclosed: `Quedaste encerrado: caminando no salís. Podés derribar con demolish uno de estos muros: ${e.slice(0, 4).map(w => `${w.type} (${w.x},${w.y})`).join(", ")}.` } : {}; })(),
         pending_proposal_from: Object.values(this.agents).filter(o => o.proposal?.with === agent.id && this.tick - o.proposal.tick < 60).map(o => o.name),
@@ -3509,6 +3586,13 @@ export class World {
     };
   }
 
+  // Cómo se lleva y cómo está cada uno, para la web (igual en el cuadro en vivo y en la vista completa).
+  socialPublico(a) {
+    return {
+      mood: Math.round(a.mood ?? MOOD_START), bonds: lazosDe(this, a, 5) || undefined, said: a.dijo && this.tick - a.dijo.tick < 6 ? a.dijo.t : undefined, loyalty: a.lealtad || undefined,
+    };
+  }
+
   // Vista completa para el observador humano (sin secretos).
   // Cuadro liviano para el observador en vivo: lo que cambia en cada tick.
   // Mapa, estructuras y bestiario van solo si cambiaron; la crónica, solo los eventos nuevos.
@@ -3519,6 +3603,7 @@ export class World {
     const frame = {
       delta: true, tick: this.tick, clock: this.clock(), night: this.isNight,
       agents: Object.values(this.agents).map(a => ({
+        ...this.socialPublico(a),
         id: a.id, name: a.name, x: a.x, y: a.y, alive: a.alive,
         hunger: Math.round(a.hunger), energy: Math.round(a.energy), health: Math.round(a.health),
         doing: doingOf(a), online: this.tick - a.lastSeenTick < 30,
@@ -3555,6 +3640,7 @@ export class World {
         inventory: a.inventory, doing: doingOf(a), stats: a.stats,
         online: this.tick - a.lastSeenTick < 30, fortress: a.fortress ? this.fortresses[a.fortress]?.name : null,
         role: this.roleOf(a), vocation: a.vocation, generation: a.generation, parents: a.parents, renown: a.renown,
+        ...this.socialPublico(a),
         rank: rankOf(a), estima: estimaOf(a), title: titleOf(a), merits: a.merit || 0, goal: this.goalOf(a)?.text || null, reino: a.reino || null,
       })),
       regions: this.regions.map(r => ({ name: r.name, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 })),
