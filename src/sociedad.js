@@ -10,6 +10,7 @@
 // - Lealtad: con el ánimo por el piso y sin trato con su rey, un seguidor deja de cumplir órdenes y hace lo suyo.
 import { feel, MOOD_START } from "./mood.js";
 import { reservada } from "./cuartos.js";
+import { cantar } from "./arte.js";
 
 export const TRATO_MAX = 20;
 export const TRATO_POR = { charla: 3, fiesta: 1, regalo: 1, cura: 3, ensena: 2 };
@@ -124,7 +125,8 @@ function terminarFiesta(w, f) {
     w.takeStoredFood(f, Math.ceil(van.length * idealDa(f, "comida_fiesta")));
     for (const a of van) { a.hunger = Math.max(0, a.hunger - 25); feel(a, `fiesta: ${por}`, FIESTA_ANIMO, w.tick + 3 * 144); }
     van.forEach((a, i) => { for (const b of van.slice(i + 1)) acercar(w, a, b, "fiesta"); });
-    w.fortressLog(f, `Fiesta en la sala (${por}): fueron ${van.map(a => a.name).join(", ")}.`);
+    const canto = cantar(w, f, van); // la mejor canción de la casa, si hay (src/arte.js)
+    w.fortressLog(f, `Fiesta en la sala (${por}): fueron ${van.map(a => a.name).join(", ")}.${canto}`);
   }
   w.emit("fiesta", van.length ? `Terminó la fiesta de ${f.name}: fueron ${van.length}.` : `A la fiesta de ${f.name} no fue nadie.`, { fortress: f.key });
   f.fiesta = null;

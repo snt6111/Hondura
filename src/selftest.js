@@ -2,8 +2,10 @@
 import assert from "node:assert/strict";
 import { World, STRUCTURES, TOTAL_H, STRIDE, levelOfY, W, H, DEPTHS, LEGEND, RAID_STAY, TICKS_PER_DAY, LLEGADA_COMIDA, LLEGADA_CADA, AYUDA_CADA, ZONA_DIAS, RENOMBRE_POR_CASILLA, RADIO_MAX } from "./world.js";
 import { missingOf, cellsOf, CUARTOS, PLANOS, ETAPAS, roomAt, quedaAbierto } from "./cuartos.js";
-import { validate as valida } from "./actions.js";
+import { rules, validate as valida } from "./actions.js";
 import { IDEALES, GRADOS, TRATO_POR, trato, acercar, lealtad, sociedadStep } from "./sociedad.js";
+import { FORMAS, artistaDe, encargoDe, hechoDe, arteStep, verArte, cancionViaja } from "./arte.js";
+import { nextJob, prepare, newCapatazState } from "../agents/capataz.js";
 import { pilot, newPilotState } from "../agents/piloto.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -1555,6 +1557,61 @@ assert.match(C.lastResult, /fueron de .* cayeron en el año -\d+/, "las ruinas c
   f.request = { item: "wood", qty: 5, by: "Jara" };
   assert.ok(g.reservesOf(f).some(x => x.need === "pedido" && x.item === "wood"));
   assert.ok(g.fabricable(f, "plank")); assert.ok(!g.fabricable(f, "bronze"), "sin fundición, no se pide bronce");
+}
+
+// arte (src/arte.js): cada obra cuenta algo que pasó, tiene efecto, se ve y se puede perder
+{
+  for (const [k, F] of Object.entries(FORMAS)) assert.ok(F.use && F.ticks > 0, `${k} dice para qué sirve y cuesta tiempo`);
+  const g = World.create(31), c = g.nearest(g.spawn, (x, y) => levelOfY(y) === 0 && g.passable(x, y) && !g.structureAt(x, y), false, 30);
+  const limpiar = () => { for (const k in g.creatures) delete g.creatures[k]; }; limpiar();
+  for (let dy = -16; dy <= 16; dy++) for (let dx = -16; dx <= 16; dx++) { g.setTile(c.x + dx, c.y + dy, "grass"); delete g.structures[g.key(c.x + dx, c.y + dy)]; }
+  const alta = (n, voc, reino) => { const a = g.agents[g.join(n, "", { vocation: voc, ...(reino && { reino }) }).id]; place(a, c.x, c.y + Object.keys(g.agents).length); return a; };
+  const J = alta("Jara", "herrero", { name: "Jara", cargo: "rey" }), P = alta("Paco", "constructor"), Q = alta("Quima", "cazador");
+  assert.match(g.act(J, "crear", { forma: "grabado" }).message, /primero fundá/);
+  assert.ok(g.act(J, "found_fortress", { name: "Jaral", type: "bastion" }).ok);
+  const f = Object.values(g.fortresses)[0]; for (const a of [P, Q]) assert.ok(g.act(a, "join_fortress", { name: "Jaral" }).ok);
+  const terminar = a => { for (let i = 0; i < 90 && a.task; i++) { limpiar(); a.hunger = 0; a.energy = 100; g.step(); } };
+  assert.match(g.act(P, "crear", { forma: "oleo" }).message, /grabado, tapiz/);
+  assert.match(g.act(P, "crear", { forma: "grabado" }).message, /falta una pared libre/);
+  const sala = g.addPlan(f, "sala"); levantar(g, f, sala); f.etapa = 1;
+  assert.match(g.act(P, "crear", { forma: "grabado", sobre: "dragones" }).message, /no hay nada sin contar sobre «dragones»/);
+  assert.match(g.act(P, "crear", { forma: "tapiz" }).message, /Te falta: .*cloth/);
+
+  // la casa se la encarga a uno solo (al que más sabe; el rey no) y su capataz la hace sin que nadie se lo diga
+  const X = artistaDe(g, f); assert.equal(X, P, "el que tiene talento"); assert.equal(encargoDe(g, f, Q), null);
+  const o = g.observe(P); assert.equal(o.my_fortress.art_work.forma, "grabado");
+  const cs = newCapatazState(); cs.prio = ["arte"]; const K = prepare(rules());
+  o.my_fortress.work = undefined; o.my_fortress.reserves = [];
+  const j = nextJob(K, o, cs); assert.match(j.key, /^arte:grabado/); assert.ok(!valida(j.act, j.args), "el servidor acepta lo que arma el capataz"); assert.ok(g.act(P, j.act, j.args).ok);
+  const hon = f.honor || 0; terminar(P); if (P.plan) terminar(P);
+  const [k, obra] = Object.entries(g.arte)[0]; assert.equal(obra.titulo, "La fundación de Jara"); assert.equal(obra.autor, "Paco");
+  assert.ok((f.honor || 0) > hon, "da prestigio"); assert.ok(P.skills.arte.xp > 0, "se aprende haciendo"); assert.ok(g.log.some(e => e.type === "arte"));
+  assert.equal(encargoDe(g, f, P), null, "no encarga otra enseguida");
+  assert.notEqual(hechoDe(g, f)?.titulo, obra.titulo, "cada hecho se cuenta una vez");
+  assert.equal(g.snapshot().art[0].title, obra.titulo, "la web la ve"); assert.ok(g.liveFrame().frame.art.length);
+  assert.match(g.observe(J).my_fortress.art, /1 obras/); assert.equal(g.observe(Q).my_fortress.art, undefined);
+
+  // verla levanta el ánimo, más al que aparece en ella; y los enanos la leen
+  const [ax, ay] = k.split(",").map(Number); Q.feelings = []; J.feelings = [];
+  place(Q, ax, ay); verArte(g, Q); place(J, ax, ay); verArte(g, J);
+  const da = a => a.feelings.find(x => x.t === "vio una obra de arte").d; assert.ok(da(Q) > 0 && da(J) > da(Q), "Jara la fundó: le dice más");
+  assert.match(g.observe(Q).art_here, /La fundación de Jara/);
+
+  // la de un muerto alivia el duelo; una canción se canta y viaja con la caravana
+  g.fortressLog(f, "Rufa murió de frío."); Q.feelings = [{ t: "murió Rufa", d: -16, until: g.tick + 999 }];
+  P.task = null; P.plan = null; assert.ok(g.act(P, "crear", { forma: "escultura", sobre: "Rufa" }).message.includes("stone"));
+  P.inventory.stone = 6; const e1 = g.act(P, "crear", { forma: "escultura", sobre: "Rufa" }); assert.ok(e1.ok, e1.message); terminar(P);
+  const [ek, est] = Object.entries(g.arte).find(([, o]) => o.forma === "escultura"); assert.equal(est.titulo, "La muerte de Rufa"); assert.ok(!P.inventory.stone);
+  const [ex, ey] = ek.split(",").map(Number); place(Q, ex + 1, ey); verArte(g, Q); verArte(g, Q);
+  assert.equal(Q.feelings.find(x => x.t === "murió Rufa").d, -8, "alivia una sola vez");
+  P.inventory.stone = 9; assert.match(g.act(P, "build", { structure: "wall", x: ex, y: ey }).message, /Ahí está «La muerte de Rufa»|obra de/);
+  g.fortressLog(f, "Jaral ya es villa."); assert.ok(g.act(P, "crear", { forma: "cancion" }).ok); terminar(P);
+  assert.equal(f.canciones[0].titulo, "El día que fuimos villa"); assert.match(f.canciones[0].letra, /villa/);
+  const civ = g.civs[0], rel = g.relation(f, civ); cancionViaja(g, f, civ); assert.ok(g.relation(f, civ) > rel); const r2 = g.relation(f, civ); cancionViaja(g, f, civ); assert.equal(g.relation(f, civ), r2, "a cada pueblo, una vez");
+
+  // si cae el muro, se pierde y duele
+  delete g.structures[k]; arteStep(g); assert.ok(!g.arte[k] && Q.feelings.some(x => /^se perdió/.test(x.t)));
+  assert.ok(JSON.parse(JSON.stringify(g)).arte, "se guarda con el mundo");
 }
 
 console.log("Historia de Beto:"); for (const h of w.profile(B.id).history) console.log("  ", h.clock, h.text);

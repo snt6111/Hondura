@@ -25,7 +25,7 @@ export const CAPATAZ_DEFAULTS = {
 };
 
 // Prioridades que el modelo puede poner, en orden. Las genéricas y las que nombran algo concreto.
-export const WORKS = ["comida", "meta", "encargo", "reserva", "obra", "guardar", "oficio", "explorar"];
+export const WORKS = ["comida", "meta", "encargo", "reserva", "obra", "arte", "guardar", "oficio", "explorar"];
 export const DEFAULT_PRIO = ["comida", "meta", "reserva", "obra", "encargo", "guardar", "oficio"];
 const SPECIFIC = /^(juntar|fabricar|construir):([a-z_]+)$/;
 
@@ -305,6 +305,19 @@ function obraJob(K, o, cfg) {
   return null;
 }
 
+// La obra de arte que la casa le encarga a su artista (my_fortress.art_work): junta lo que pide y la hace.
+function artJob(K, o, cfg) {
+  const w = o.my_fortress?.art_work;
+  if (!w) return null;
+  const inv = { ...(o.you.inventory || {}) }, steps = [], first = [], stations = stationsOf(o);
+  if (w.chest) {
+    first.push({ action: "move_to", args: { x: w.chest.x, y: w.chest.y } });
+    for (const [item, qty] of Object.entries(w.chest.has)) { first.push({ action: "withdraw", args: { item, qty } }); inv[item] = (inv[item] || 0) + qty; }
+  }
+  for (const [item, q] of Object.entries(w.cost || {})) if (!supply(K, item, q, inv, steps, stations)) return null;
+  return job([...first, ...toPlan(steps, stations, cfg), { action: "crear", args: { forma: w.forma } }].slice(0, cfg.maxSteps), `arte: ${w.forma}`, `arte:${w.forma}`);
+}
+
 function homeJob(K, o, key, cfg) {
   const f = fortressOf(o);
   if (!f) return null;
@@ -517,6 +530,7 @@ export function nextJob(K, o, s, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
   if (!prio.includes("reserva")) { const i = prio.indexOf("meta") >= 0 ? prio.indexOf("meta") + 1 : prio[0] === "comida" ? 1 : 0; prio.splice(i, 0, "reserva"); }
   // la obra de la casa, después de la reserva: también en las prioridades que el rey puso antes de que existieran las obras
   if (!prio.includes("obra")) prio.splice(prio.indexOf("reserva") + 1, 0, "obra");
+  if (!prio.includes("arte")) prio.splice(prio.indexOf("obra") + 1, 0, "arte"); // solo tiene trabajo el artista de la casa, cuando hay encargo
   const abajo = /piso -/.test(o.you.level || "") && fortressOf(o);
   for (const p of [...prio, "oficio", "explorar"]) {
     let j = null;
@@ -534,6 +548,7 @@ export function nextJob(K, o, s, now = Date.now(), cfg = CAPATAZ_DEFAULTS) {
     else if (p === "guardar") j = haulJob(K, o, cfg);
     else if (p === "reserva") for (const r of o.my_fortress?.reserves || []) { j = reserveJob(K, o, cfg, r); if (j && !s.fails[j.key]) break; } // si la primera no sale, la que sigue
     else if (p === "obra") j = obraJob(K, o, cfg);
+    else if (p === "arte") j = artJob(K, o, cfg);
     else if (p === "oficio") j = tradeJob(K, o, s, cfg);
     else if (p === "explorar") j = exploreJob(o, s);
     if (j && !s.fails[j.key]) { s.last = j.key; s.lastMeta = !!j.meta; return j; }
